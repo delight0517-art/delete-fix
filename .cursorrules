@@ -1,0 +1,13 @@
+# Delete Fix — Cursor agent hints
+
+**Self-healing by default (umbrella rule):** Every diagnosis must produce a self-healing system — root-cause fix at the generator + runtime self-recovery + in-app detection. No one-off cached-script edits. See **`.cursor/rules/self-healing-by-default.mdc`** (`alwaysApply: true`).
+
+**Build identity:** Every screen shows **name · version+build** (corner badge + AppBar footer). Job/failure logs include **time + version**. **Every agent reply must end with `version+build`** so the user can tell if their installed app is current — see `.cursor/rules/delete-fix-build-identity-and-blueprint.mdc`. Rebuild: `./scripts/build_release.sh`.
+
+**Installs:** After substantive Delete Fix edits, agents **always** run **`./scripts/build_release.sh`** — see **`.cursor/rules/user-builds-delete-fix.mdc`**.
+
+Full protocol: **`.cursor/rules/always-current-deployment.mdc`** (`alwaysApply: true`).
+
+- **Mac shortcut:** `Delete Fix (Mac version)` on Desktop → `/Applications/Delete Fix.app`
+- **iPhone workflow shortcut:** `Delete Fix (iPhone version)` → same Mac app (labels the companion tool for phone work; no separate iOS Delete Fix app in-repo)
+- **Do not** rely on `flutter run -d macos` for daily launching if the user closes Terminal.

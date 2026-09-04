@@ -1,0 +1,72 @@
+---
+description: When a Delete Fix-generated Terminal script (iphone_build_*.sh, mac_build_*.sh) misbehaves, fix the generator AND the runtime safety net — never just patch the cached script.
+alwaysApply: true
+---
+
+# Delete Fix — generated-script self-healing protocol
+
+Delete Fix writes bash scripts into `~/Library/Caches/dev.rogan.deletefix/`
+and asks Terminal.app to `exec bash …` them. When the user reports an error
+in one of those scripts, the cached `.sh` is a **downstream artifact** — the
+real bug is upstream in the Dart generator. Fix it once at the source and
+add a runtime guard so the same class of bug can't reach the user again.
+
+## The two-layer fix (always do both)
+
+For every script-side failure you diagnose:
+
+1. **Fix the generator** in `lib/desktop/` so future scripts are correct:
+   - `iphone_build_terminal.dart` — assembly of the iPhone build script
+   - `ios_manual_terminal_recipe.dart` — recipe blocks (alignment, install, launch)
+   - `mac_build_terminal.dart` — Mac build script
+   - `native_ios_terminal_orchestrator.dart` — native Xcode iOS path
+
+2. **Add a runtime safety net** so the bug is caught even if a stale cached
+   script lingers OR a future generator regression sneaks in:
+   - **Detect** in `failure_patterns.dart` — add a `failureLogLooksLike…`
+     matcher for the exact log signature.
+   - **Explain** in `failure_hints.dart` — append a `▌` line that tells the
+     user what happened and to re-run "Terminal에서 빌드" to regenerate.
+   - **Validate at write time** — `iphone_build_terminal.dart` runs `bash -n`
+     on the generated script before launching it; if validation fails, the
+     script is overwritten with a diagnostic body so the user sees a clear
+     error message instead of a half-built install.
+
+## Self-correcting bash blocks
+
+When a generated block reads project state and decides whether to patch
+something (e.g. `PRODUCT_BUNDLE_IDENTIFIER` in `project.pbxproj`), never
+make the decision off a **single** value. Xcode targets have multiple
+build configurations (Debug / Release / Profile); any one of them can
+drift. The block must:
+
+- Enumerate **all** relevant occurrences (e.g. `awk … | sort -u`)
+- Decide "needs patch" if **any** value ≠ target
+- Patch **every** non-matching value, not just the first
+- Re-verify **all** values equal target after patching
+
+Reference implementation: `_alignAndVerifyBlock` in
+`ios_manual_terminal_recipe.dart`.
+
+## Anti-patterns
+
+- **Editing only the cached `.sh`** in `~/Library/Caches/dev.rogan.deletefix/`.
+  That helps this one user this one time; the next regeneration brings the
+  bug back. Always fix `lib/desktop/*.dart`.
+- **First-match-only heuristics** when checking project state. A `pbxproj`
+  with `Debug=A`, `Profile=A`, `Release=B` will silently pass a first-match
+  alignment check. Sweep all matches.
+- **Generating bash without validation.** `bash -n` is cheap and catches
+  every syntax-level generator typo (orphan `||`, missing `fi`, dangling
+  heredoc). Run it before handing the script to Terminal.
+
+## Past incidents this rule encodes
+
+- **Orphan `|| DELETEFIX_STATUS=$?`** — `$body` had a trailing newline, so
+  the `||` landed on its own line. Fixed: `${body.trimRight()} || …` in
+  `iphone_build_terminal.dart`, plus `bash -n` self-check + diagnostic
+  rewrite if validation fails.
+- **Pbxproj alignment passed only the first Runner config** — Profile/Debug
+  were aligned, Release wasn't, build came out with the base bundle ID and
+  the post-build verifier aborted install. Fixed: `_df_read_all_main_bundle_ids`
+  sweeps all non-excluded configs and patches each one.

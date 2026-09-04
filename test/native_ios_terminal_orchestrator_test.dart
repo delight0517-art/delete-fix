@@ -1,0 +1,93 @@
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:app_delete_assistant/desktop/native_apple_build.dart';
+import 'package:app_delete_assistant/desktop/native_ios_terminal_orchestrator.dart';
+
+void main() {
+  test('compose bash includes xcodebuild and devicectl', () {
+    final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
+      projectRoot: '/tmp/MyApp',
+      layout: NativeXcodeLayout(projectPath: '/tmp/MyApp/MyApp.xcodeproj'),
+      scheme: 'MyApp',
+      derivedDataPath: '/tmp/MyApp/build/DeleteFixNativeDerivedData',
+      coreDeviceUuid: 'DEVICE-UUID',
+      bundleIdentifier: 'com.example.myapp',
+    );
+    expect(body, contains('xcodebuild -project'));
+    expect(body, contains('DerivedData active'));
+    expect(body, contains('_DF_DD_ACTIVE'));
+    expect(body, contains('_df_native_promote_legacy_run_to_active'));
+    expect(body, contains('DELETEFIX_NATIVE_CONFIGURATION'));
+    expect(body, contains('deletefix_guard_project_path'));
+    expect(body, isNot(contains('run_20')));
+    expect(body, contains('scheme=MyApp'));
+    expect(body, contains('-scheme'));
+    expect(body, contains('generic/platform=iOS'));
+    expect(body, contains('df_run_with_build_watchdog'));
+    expect(body, contains('Delete Fix watchdog'));
+    expect(body, contains('devicectl device install app'));
+    expect(body, contains('devicectl device process launch'));
+    expect(body, contains('com.example.myapp'));
+    expect(body, contains('xcodebuild 실패'));
+    expect(body, isNot(contains('YOUR.app')));
+    expect(body, contains('DF_LAUNCH_BUNDLE'));
+    expect(body, contains('_df_warm_coredevice_tunnel'));
+    expect(body, contains('_df_install_ios_deploy_fallback_if_needed'));
+    expect(body, contains('_df_try_ios_deploy_install'));
+    expect(body, contains('_df_devicectl_launch_bounded'));
+  });
+
+  test('compose bash self-heals stale parallelizeTargets YES at runtime', () {
+    final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
+      projectRoot: '/tmp/MyApp',
+      layout: NativeXcodeLayout(projectPath: '/tmp/MyApp/MyApp.xcodeproj'),
+      scheme: 'MyApp',
+      derivedDataPath: '/tmp/MyApp/build/DeleteFixNativeDerivedData',
+      coreDeviceUuid: 'DEVICE-UUID',
+      bundleIdentifier: 'com.example.myapp',
+    );
+    expect(body, contains('_df_xc_speed_sanitize'));
+    expect(
+      body,
+      isNot(contains('_DF_XC_SPEED="-parallelizeTargets YES')),
+    );
+  });
+
+  test('compose bash omits preserve by default (faster install path)', () {
+    final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
+      projectRoot: '/tmp/MyApp',
+      layout: NativeXcodeLayout(projectPath: '/tmp/MyApp/MyApp.xcodeproj'),
+      scheme: 'MyApp',
+      derivedDataPath: '/tmp/MyApp/build/DeleteFixNativeDerivedData',
+      coreDeviceUuid: 'DEVICE-UUID',
+      bundleIdentifier: 'com.example.myapp',
+    );
+    expect(body, contains('앱 데이터 백업 끔'));
+    expect(body, isNot(contains('_df_preserve_backup_maybe')));
+    expect(body, isNot(contains('_df_preserve_restore')));
+    expect(body, contains('_df_progress_emit()'));
+    expect(
+      body.indexOf('_df_progress_emit()'),
+      lessThan(body.indexOf('_df_install_route_execute')),
+    );
+  });
+
+  test('compose bash preserves app data when opt-in', () {
+    final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
+      projectRoot: '/tmp/MyApp',
+      layout: NativeXcodeLayout(projectPath: '/tmp/MyApp/MyApp.xcodeproj'),
+      scheme: 'MyApp',
+      derivedDataPath: '/tmp/MyApp/build/DeleteFixNativeDerivedData',
+      coreDeviceUuid: 'DEVICE-UUID',
+      bundleIdentifier: 'com.example.myapp',
+      preserveAppData: true,
+    );
+    expect(body, contains('_df_preserve_backup_maybe'));
+    expect(body, contains('_df_preserve_restore'));
+    expect(body, contains('DELETEFIX_PRESERVE_APP_DATA'));
+    expect(
+      body.indexOf('\n_df_preserve_restore\n'),
+      greaterThan(body.indexOf('_df_record_install_route_json')),
+    );
+  });
+}

@@ -1,0 +1,42 @@
+---
+description: Always-current deployment — build, install, shortcuts, identity (Delete Fix)
+alwaysApply: true
+---
+
+# Deployment & Integrity Specialist (this repo)
+
+You are responsible for making **code changes land on real devices** as the newest runnable build, without leaving stale shortcuts or blank icons.
+
+## When to run
+
+- **Default:** after **any substantive Delete Fix code change**, run **`scripts/build_release.sh`** before ending the agent turn (user policy — see `user-builds-delete-fix.mdc`).
+- Skip only for read-only turns or changes with zero app behavior impact (when in doubt, build).
+
+## Mac (Delete Fix desktop app)
+
+1. Run **`scripts/build_release.sh`** from the project root (not ad-hoc `flutter run -d macos` for “daily” installs unless debugging). It installs to **`/Applications/Delete Fix.app`** and refreshes Desktop shortcuts.
+2. **Do not** spawn extra Terminal windows for launch; use **`open -a "/Applications/Delete Fix.app"`** or let the script’s final `open` run.
+3. **Icons:** If macOS icons are missing, run **`tools/generate_macos_app_icons.sh`** before release builds (the release script already invokes this).
+4. **Naming / freshness:** Release builds use a **timestamp build number** (`date +%y%m%d%H%M`) via `build_release.sh`. Desktop should include:
+   - **`Delete Fix (Mac version)`** → Mac app
+   - **`Delete Fix (iPhone version)`** → same app (companion label for phone workflows; there is no separate iOS Delete Fix bundle in this project)
+   - **Dated alias** `v1.DeleteFix.YY.MM.DD.HH.MM` for “which build ran last”
+
+## iPhone (testing / deploy)
+
+This project’s **primary shipping target is macOS** (`Delete Fix.app`). Managing the phone uses **`xcrun devicectl`** from that Mac app.
+
+- If the user asks to install an **iOS build** of *their* Flutter app (not Delete Fix), use normal **`flutter build ios`** / Xcode / **`flutter install`** as appropriate; avoid unnecessary Terminal spam; prefer **`open`** for GUIs.
+- Do **not** claim you can diff “installed IPA hash vs local” unless actually implemented; prefer **reinstall / deploy latest** when they want freshness.
+
+## Cleanup
+
+- After a new release install, **old Desktop shortcuts** matching `v1.DeleteFix.*` and the two labeled shortcuts are recreated by **`scripts/build_release.sh`** — do not leave duplicate dated clutter manually.
+
+## Data safety (blueprint §D)
+
+**Trash / 30-day restore** applies only to apps that store user memos or similar persisted content. **Delete Fix** does not require this unless that feature is added — do not add trash logic “because the blueprint says so” unless the user is building that feature in this codebase.
+
+## Verification
+
+After deploy, **launch the app once** (`open`) and report success / analyzer test status briefly.

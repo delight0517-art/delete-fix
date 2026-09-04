@@ -1,0 +1,80 @@
+---
+description: Before adding any self-heal fix, register it in SelfHealCatalog and never duplicate remedies already in the generator for the same build.
+alwaysApply: true
+---
+
+# Delete Fix — self-heal catalog (no overlapping solutions)
+
+Every self-healing remedy must go through **`lib/desktop/self_heal_catalog.dart`**
+and **`lib/desktop/self_heal_orchestrator.dart`**. Do not add a fourth parallel fix
+for the same failure class.
+
+## Before you add a fix (agents)
+
+1. **Read the catalog** — search `SelfHealCatalog.remedies` for the same
+   `exclusionGroup` (e.g. `iosBundleId`, `iosSigning`, `iosNativeAssets`).
+2. **Compare builds** — use `SelfHealOrchestrator.parseBuildNumber` on
+   `pubspec.yaml` / app badge `version+build` and on the user's log line
+   `generator=Delete Fix · …+BUILD`.
+3. **If `generatorBuild >= fixedSinceBuild`** for that capability:
+   - **Do not** add another Terminal Python autofix, job registry entry, or bash
+     block for the same problem.
+   - **Only** improve the existing generator path or bump `fixedSinceBuild` if
+     the generator fix was incomplete.
+4. **Register** every new remedy in `SelfHealCatalog` with:
+   - `exclusionGroup` (one winner per group per pass)
+   - `priority` (higher runs first)
+   - `mutatesPbxproj` (at most one pbxproj mutator per pass)
+   - `fixedSinceBuild` / `supersedesWhenGeneratorAtLeast` when the generator ships the fix
+5. **Wire layers** (only what's still needed after generator):
+   - Generator: `ios_manual_terminal_recipe.dart` / `iphone_build_terminal.dart`
+   - Terminal: `_allAutofixes` in `terminal_autofix_wrapper.dart` + catalog `terminalAutofixId`
+   - In-app job: `build_auto_fix_registry.dart` + catalog `registryPatternId`
+   - Hints/playbook: `failure_patterns.dart` + `failure_hints.dart` (guidance only; no extra file mutation)
+
+## Anti-patterns (do not)
+
+- ❌ Adding a new `BuildAutoFixPattern` that patches `project.pbxproj` when
+  `cycle`, `embedprefix`, `prov`, or bundle alignment already ran in the same pass.
+- ❌ Embedding a Terminal Python autofix for a problem already fixed in bash
+  at script generation time (same `fixedSinceBuild`).
+- ❌ Copy-pasting a second `failureLogLooksLike…` + hint block for the same
+  user-visible symptom without checking the catalog.
+- ❌ Telling the user to manually run steps that duplicate what the generator
+  already does on new scripts — say **「Terminal에서 빌드」로 스크립트 재생성** instead.
+
+## Version comparison (mandatory in replies)
+
+- User log `generator=…+2605281811` vs catalog `fixedSinceBuild: 2605291200` →
+  script is **stale**; user must regenerate script after rebuilding Delete Fix.
+- When bumping `fixedSinceBuild`, set it to the **release build number** that
+  first contains the generator fix (`date +%y%m%d%H%M` from `build_release.sh`).
+
+## Remedy ledger (no repeat 1-minute fixes every build)
+
+After a remedy succeeds, **do not run it again** while the project still
+passes the **postcondition** (on-disk health check):
+
+| Layer | Behavior |
+|-------|----------|
+| Generator bash | Gate before expensive work (`_df_need_*` + ledger marker) |
+| Terminal Python | Exit 2 when postcondition OK |
+| In-app job | `SelfHealOrchestrator` skips + `SelfHealRemedyLedger` |
+
+Register `ledgerRemedyId` on catalog entries. State:
+`~/Library/Logs/Delete Fix/remedy_ledger/<projectKey>_<remedyId>.marker`.
+
+If the **same failure signature** appears in the log again, invalidate the
+marker and run the fix once more.
+
+## Hub files
+
+| File | Role |
+|------|------|
+| `self_heal_catalog.dart` | Registry of remedies, groups, build gates |
+| `self_heal_orchestrator.dart` | Job + terminal selection, stale-script hints |
+| `self_heal_remedy_ledger.dart` | Per-project postcondition + skip repeat fixes |
+| `terminal_autofix_wrapper.dart` | Single-winner Terminal autofix runner |
+| `build_auto_fix_registry.dart` | Orchestrated in-app job remediations |
+
+See also: `self-healing-by-default.mdc`, `generated-script-self-healing.mdc`.

@@ -1,0 +1,115 @@
+---
+description: Universal Delete Fix rule — every diagnosis must produce a self-healing system in the codebase, never a one-off fix. The app is expected to detect, recover, and prevent recurrence on its own.
+alwaysApply: true
+---
+
+# Delete Fix — self-healing by default
+
+This rule is **the most important behavioral rule** for any agent working on
+Delete Fix. It overrides the temptation to "just fix this one thing." When
+you diagnose any error — in the Dart code, in a generated bash script, in a
+Terminal log, in an Xcode build, anywhere — your output must leave the app
+**measurably more self-healing** than you found it.
+
+## The contract
+
+For every problem you diagnose, ship **all three** of the following before
+calling the task done:
+
+1. **Root-cause fix at the generator / source**, not at the artifact.
+   - If a cached `.sh` in `~/Library/Caches/dev.rogan.deletefix/` is wrong,
+     fix the Dart that generates it (`lib/desktop/iphone_build_terminal.dart`,
+     `ios_manual_terminal_recipe.dart`, `mac_build_terminal.dart`,
+     `native_ios_terminal_orchestrator.dart`, …).
+   - If a `project.pbxproj` is wrong, fix the bash block that patches it so
+     the next regeneration is correct, not just this one file.
+   - Never edit only the downstream artifact and stop.
+
+2. **Runtime self-recovery** so the same class of bug heals itself next time.
+   - **Script-side**: scripts created by Delete Fix must detect their own
+     bad preconditions and fix them inline before failing. Examples
+     already in the codebase:
+     - Unsafe project path (comma / space) → on-the-fly symlink mirror
+       under `~/Library/Caches/dev.rogan.deletefix/mirrors/<hash>`
+       (`ios_terminal_recipe_guard.dart`).
+     - Misaligned `PRODUCT_BUNDLE_IDENTIFIER` across Debug / Release /
+       Profile → sweep-all-configs auto-patch
+       (`_alignAndVerifyBlock` in `ios_manual_terminal_recipe.dart`).
+   - **Generator-side**: validate the artifact you just produced before
+     handing it off. Example: `bash -n` syntax check in
+     `iphone_build_terminal.dart` — on failure, the generator overwrites
+     the script with a diagnostic body so the user never runs broken bash.
+
+3. **In-app detection + guidance** so even stale cached artifacts get
+   recognized.
+   - Add a `failureLogLooksLike…` matcher in
+     `lib/desktop/failure_patterns.dart`.
+   - Wire it into `lib/desktop/failure_hints.dart` with a `▌` line
+     (bilingual KO/EN-friendly) that names the failure and the *fastest
+     self-healing path* (usually: regenerate via the in-app button).
+   - When a button-level recovery exists, attach a `JobAction` so the user
+     can trigger it from the failure log sheet, not from the chat.
+
+## Self-healing patterns to reach for first
+
+When you find yourself reaching for an instruction like "please re-run X" or
+"please rename your folder" or "please paste this command" — stop. That
+prose is a failure of self-healing. Reach for one of these instead:
+
+- **Auto-mirror** — if a path is unsafe, synthesize a safe symlink and `cd`
+  into it; export the resolved path so subsequent steps see it.
+- **Sweep-all** — never read just the first occurrence of a setting that
+  has multiple configurations (Debug / Release / Profile). Enumerate every
+  occurrence, decide on the worst-case, patch each one, re-verify all.
+- **Backup + trap-restore** — when patching a checked-in file (e.g.
+  `project.pbxproj`), keep a `.deletefixbak.$$` and restore on `EXIT` so
+  the user's git tree is clean whether the script succeeds or fails.
+- **Idempotent re-run** — every self-healing block must be safe to run
+  twice. State the postcondition; verify it; only mutate if the
+  precondition is unmet.
+- **Validate at write time** — `bash -n`, plistutil, JSON parse, whatever
+  is appropriate for the artifact. If invalid, replace the artifact with a
+  diagnostic that explains the failure to the user.
+- **Pattern + hint pair** — every novel failure log gets a matcher and a
+  hint, so the next user with the same log sees in-app guidance instead of
+  raw stderr.
+- **Confirmation gate for behavior redirects** — when a button does
+  something materially different from what its label suggests (e.g. the
+  "Mac" tab transparently building iOS + installing on iPhone for VPN /
+  Network Extension projects), gate the action behind an `AlertDialog`
+  that names the actual outcome before launching. Hoist any in-script
+  redirect banner to the very top of stdout so even cached-script reruns
+  surface the redirect unmissably. A "success" log that the user reads as
+  a failure is a self-healing failure — fix the surprise at the source.
+- **Loud headline blocks** — when a script does something surprising,
+  emit `━━━` separators around the explanation at the very top of stdout,
+  not buried in a `▌` diagnostic stream. The first 5 lines should make
+  the action obvious.
+
+## Anti-patterns (explicit do-not)
+
+- ❌ Editing the cached script in `~/Library/Caches/dev.rogan.deletefix/`
+  and stopping there.
+- ❌ Sending the user back to Terminal with a long manual recipe when
+  Delete Fix could have done it automatically.
+- ❌ "First match" reads of multi-config Xcode state. Always sweep all.
+- ❌ Generating bash without `bash -n` validation.
+- ❌ Diagnosing a failure class without adding a `failureLogLooksLike…`
+  matcher + hint, so the same log never gets diagnosed in-app next time.
+- ❌ Silent fallbacks — every auto-recovery must `echo "▌ Delete Fix …"` so
+  the user can see what was healed.
+
+## Companion rules
+
+This rule is the umbrella. The narrower playbooks live in:
+
+- `self-heal-catalog-no-duplicates.mdc` — **catalog + orchestrator**; one remedy
+  per exclusion group; never duplicate fixes already in the generator for that build.
+- `generated-script-self-healing.mdc` — script generators specifically.
+- `delete-fix-in-app-solutions.mdc` — log heuristics + hints + playbooks.
+- `user-builds-delete-fix.mdc` — when (and when not) to rebuild the app.
+- `always-current-deployment.mdc` — version+build invariants.
+
+## Release
+
+After substantive behavior changes, run **`./scripts/build_release.sh`** before ending the turn (see `user-builds-delete-fix.mdc`).

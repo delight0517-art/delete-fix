@@ -1,0 +1,27 @@
+---
+description: Terminal/build failures must auto-heal in generator, runtime, and in-app hints.
+alwaysApply: true
+---
+
+# Terminal Self-Heal First
+
+When handling any Delete Fix Terminal/build error, do all three in the same change:
+
+1. **Generator fix** in `lib/desktop/*_terminal*.dart` so newly generated scripts are correct.
+2. **Runtime fallback** inside generated bash so stale IDs/paths are auto-corrected before fail.
+3. **In-app diagnosis** via `failure_patterns.dart` + `failure_hints.dart`/`failure_playbook.dart`.
+
+## Required behavior
+
+- Never leave a one-shot manual chat recipe as the only fix.
+- Prefer idempotent retries:
+  - stale iPhone/CoreDevice identifier -> rescan devices and retry once
+  - unsafe path (space/comma/tab) -> auto-switch to mirror path
+- If `flutter install` fails, do **not** abort before `devicectl` fallback install path.
+- Emit clear `▌ Delete Fix self-heal ...` log lines so users can see what auto-corrected.
+
+## Do not
+
+- Do not patch only cached scripts under `~/Library/Caches/dev.rogan.deletefix/`.
+- Do not stop after “build succeeded” if install/launch failed.
+- Do not require users to manually inspect hidden build output directories when the app can report them.

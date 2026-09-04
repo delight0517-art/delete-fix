@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls /Users/rogan/Desktop/appDev/Blocker/4vpnBlocker/ && ls /Users/rogan/Desktop/appDev/devtool/17AppDelete/)",
+      "Bash(flutter --version)",
+      "Bash(dart analyze *)",
+      "Bash(find /Users/rogan/Desktop/appDev -maxdepth 4 -iname \"install_iphone.sh\" 2>/dev/null)",
+      "Bash(flutter analyze *)"
+    ]
+  }
+}

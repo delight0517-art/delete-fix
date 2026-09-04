@@ -1,0 +1,29 @@
+---
+description: Agents always release-build Delete Fix after substantive app edits (user policy)
+alwaysApply: true
+---
+
+# Delete Fix — agent-owned release builds (user policy)
+
+The user wants **every substantive Delete Fix code change** followed by a **release install** so `/Applications/Delete Fix.app` and Desktop shortcuts stay current.
+
+## Agents must (after substantive edits to this repo)
+
+- Run **`./scripts/build_release.sh`** from the project root before ending the turn (default **`--fast`**; **`--full-clean`** only when needed for stale artifacts / version drift).
+- Use the script’s final **`open`** (or `open -a "/Applications/Delete Fix.app"`) once — do not spawn extra Terminal windows for daily launch.
+- End substantive replies with the **actual `version+build`** from the build you just ran (corner badge / `pubspec` build number).
+
+## Skip release build only when
+
+- The turn was **read-only** (questions, review, no file changes).
+- Changes were **non-app** only (e.g. user’s Flutter project under test, docs with zero Dart/shell behavior change) — when in doubt, build.
+
+## Agents should still
+
+- Implement fixes and in-app recovery (FailureHints, playbook, jobs) in the repo — not Terminal-only recipes.
+- Refresh Desktop shortcuts via the release script (do not hand-create duplicate `v1.DeleteFix.*` clutter).
+
+## Do not
+
+- Rely on ad-hoc **`flutter run -d macos`** as the “installed” Delete Fix for the user.
+- Re-download or reinstall unrelated tooling “to keep the agent current.”

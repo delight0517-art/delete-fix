@@ -1,0 +1,25 @@
+---
+description: When fixing Delete Fix, mirror agent solutions into the app (hints, playbooks, UI) — not only chat prose.
+alwaysApply: true
+---
+
+# Delete Fix — ship solutions inside the app
+
+When you (the Cursor agent) diagnose a user-facing failure for **Delete Fix** or its Flutter/macOS/iOS workflows, **do not stop at telling the user what to run in Terminal.** Also **encode the same fix path into the codebase** so the next person sees it **in the app**, next to raw logs.
+
+## What to add in-repo
+
+1. **Log heuristics** — Extend `lib/desktop/failure_patterns.dart` with small, testable string matchers for the failure class.
+2. **Job log prose + buttons** — In `lib/desktop/failure_hints.dart` / `onJobFailed`, append short Korean (or bilingual) `▌` guidance lines and attach `JobAction` rows (open URL, copy commands, open Terminal/Xcode, etc.).
+3. **Playbook recipes** — In `lib/desktop/failure_playbook.dart`, add copy-paste blocks prefixed with `▌` and a clear line that **only shell commands** belong in Terminal (not narrative sentences).
+4. **UI affordances** — If the gap is configuration (API keys, permissions), add or improve **in-app** screens: empty states, buttons that open the right settings sheet, secondary windows so the main UI stays usable, etc.
+5. **Automation already in the project** — Prefer extending `FailureHints`, `FailurePlaybook`, `RecoveryPrefs`, and job `PATH` / tool detection (`lib/desktop/jobs.dart`, `scripts/build_release.sh`) before adding one-off docs.
+
+## Anti-patterns
+
+- Giving the user long Terminal instructions in chat **without** adding a matching playbook entry or hint when the failure type is likely to recur.
+- Markdown or English prose blocks that users might paste into `zsh` as if they were commands (lead to `command not found: If`). In copy-paste bundles, **commands only**, one per line, with comments prefixed by `#`.
+
+## Release
+
+After substantive behavior changes, run **`./scripts/build_release.sh`** so `/Applications/Delete Fix.app` and Desktop shortcuts stay current (see `.cursor/rules/always-current-deployment.mdc`).

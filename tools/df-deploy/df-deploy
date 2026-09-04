@@ -1,0 +1,595 @@
+#!/usr/bin/env bash
+# df-deploy — lightweight per-project deploy CLI for Flutter / iOS / macOS.
+#
+# Design goal: replace Delete Fix's in-process build pipeline with a small
+# shell tool so deployments survive on a 16 GB Mac without competing with
+# Xcode for RAM. Delete Fix's GUI stays for scanning / diagnosing — the
+# heavy work moves here.
+#
+# Layout:
+#   ~/.deletefix/projects.json   ← project manifest (added via `df-deploy add`)
+#   ~/.deletefix/scripts/<name>.sh  ← generated per-project deploy script
+#   ~/.deletefix/logs/<name>-<utc>.log  ← run logs
+#
+# Subcommands:
+#   df-deploy add <path> [--name N] [--device UDID]
+#   df-deploy ls
+#   df-deploy run <name>      (alias: df-deploy <name>)
+#   df-deploy edit <name>     (open generated script in $EDITOR)
+#   df-deploy logs <name>     (tail latest log)
+#   df-deploy doctor          (probe USB+CoreDevice layers, RAM, disk)
+#   df-deploy rm <name>
+#
+# Exit codes:
+#   0  success
+#   2  usage / not found
+#   3  failure during deploy
+
+set -euo pipefail
+
+DF_HOME="${DF_HOME:-$HOME/.deletefix}"
+DF_MANIFEST="$DF_HOME/projects.json"
+DF_SCRIPTS="$DF_HOME/scripts"
+DF_LOGS="$DF_HOME/logs"
+DF_VERSION="0.1.0"
+
+# ─── helpers ────────────────────────────────────────────────────────────
+
+_die() { echo "✗ $*" >&2; exit 2; }
+_say() { echo "▌ $*"; }
+
+_jq_or_python() {
+  if command -v jq >/dev/null 2>&1; then
+    jq "$@"
+  else
+    # Fallback when jq isn't installed — uses python's json module.
+    # Only supports the queries we actually use below.
+    python3 -c "
+import json, sys
+data = json.load(sys.stdin)
+q = sys.argv[1]
+if q == '.projects | keys[]':
+    for k in data.get('projects', {}).keys():
+        print(k)
+elif q.startswith('.projects[\"'):
+    name = q.split('\"')[1]
+    rest = q.split('\"]')[1].lstrip('.')
+    p = data.get('projects', {}).get(name, {})
+    if not rest:
+        print(json.dumps(p))
+    else:
+        print(p.get(rest, ''))
+elif q == '.':
+    print(json.dumps(data, indent=2))
+" "$@"
+  fi
+}
+
+_init_dirs() {
+  mkdir -p "$DF_SCRIPTS" "$DF_LOGS"
+  if [[ ! -f "$DF_MANIFEST" ]]; then
+    echo '{"version":1,"projects":{}}' > "$DF_MANIFEST"
+  fi
+}
+
+# Returns 0 + sets _MIRROR if the project path has commas/spaces that break
+# Xcode define-flags (well-known Delete Fix lesson).
+_compute_mirror_if_needed() {
+  local src="$1"
+  if [[ "$src" == *,* ]] || [[ "$src" == *" "* ]]; then
+    local hash
+    hash=$(echo -n "$src" | shasum -a 1 | cut -c1-8)
+    echo "$HOME/Library/Caches/DeleteFix/flutter_space_safe_paths/$hash/mirror"
+  else
+    echo ""
+  fi
+}
+
+_probe_usbmuxd() {
+  ioreg -p IOUSB -l -w 0 2>/dev/null | grep -qE '"USB Product Name" *= *"(iPhone|iPad|iPod)' \
+    && return 0 || return 1
+}
+
+_probe_coredevice() {
+  local udid="${1:-}"
+  local out
+  out=$(xcrun devicectl list devices 2>/dev/null || true)
+  [[ -z "$out" ]] && return 1
+  if [[ -n "$udid" ]]; then
+    echo "$out" | grep -F "$udid" >/dev/null && return 0 || return 1
+  else
+    echo "$out" | grep -iE 'iPhone|iPad' | grep -iE 'connected|available|paired' >/dev/null
+  fi
+}
+
+_free_ram_mb() {
+  # Pages free × page size / 1MB. Returns integer.
+  local stat page_size pages
+  stat=$(vm_stat 2>/dev/null || true)
+  [[ -z "$stat" ]] && { echo 0; return; }
+  page_size=$(echo "$stat" | awk -F'[ .]' '/page size of/ {print $8}')
+  page_size=${page_size:-4096}
+  pages=$(echo "$stat" | awk '/Pages free:/ {gsub(/\./,"",$3); print $3}')
+  pages=${pages:-0}
+  echo $(( pages * page_size / 1024 / 1024 ))
+}
+
+# ─── subcommand: doctor ─────────────────────────────────────────────────
+
+cmd_doctor() {
+  _say "df-deploy doctor ($DF_VERSION) · $(date '+%Y-%m-%d %H:%M:%S')"
+  echo ""
+  _say "1) Memory"
+  local ram; ram=$(_free_ram_mb)
+  echo "   여유 RAM: ${ram} MB"
+  if (( ram < 500 )); then
+    echo "   ⚠ RAM 부족 — 빌드 시작 전 다른 앱(Chrome/Cursor 등)을 닫으세요."
+  else
+    echo "   ✓ 여유 ${ram} MB — 빌드 시작 가능"
+  fi
+  echo ""
+  _say "2) Disk"
+  df -h / | tail -1 | awk '{printf "   루트 파일시스템: 여유 %s / 전체 %s\n", $4, $2}'
+  echo ""
+  _say "3) iPhone — lockdownd / Finder 계층 (ioreg)"
+  if _probe_usbmuxd; then
+    echo "   ✓ iPhone/iPad 가 USB 트리에 보임"
+  else
+    echo "   ✗ iPhone/iPad 가 USB 트리에 없음 — 케이블·잠금·신뢰 확인"
+  fi
+  echo ""
+  _say "4) iPhone — CoreDevice 계층 (devicectl)"
+  if _probe_coredevice ""; then
+    echo "   ✓ CoreDevice 가 보고 있음"
+  else
+    echo "   ✗ CoreDevice 가 못 봄 — ios-deploy 폴백 권장"
+  fi
+  echo ""
+  _say "5) Tooling"
+  for bin in flutter xcodebuild pod ios-deploy; do
+    if command -v "$bin" >/dev/null 2>&1; then
+      echo "   ✓ $bin → $(command -v "$bin")"
+    else
+      case "$bin" in
+        ios-deploy) echo "   - $bin 없음 (선택). brew install ios-deploy 권장 (CoreDevice 우회용)" ;;
+        *)          echo "   ✗ $bin 없음 — 빌드 실패 위험" ;;
+      esac
+    fi
+  done
+  echo ""
+  _say "6) Manifest"
+  if [[ -f "$DF_MANIFEST" ]]; then
+    local n
+    n=$(_jq_or_python '.projects | keys[]' < "$DF_MANIFEST" | wc -l | tr -d ' ')
+    echo "   ✓ $DF_MANIFEST · 등록된 프로젝트: $n"
+  else
+    echo "   - 매니페스트 없음 — 'df-deploy add <path>' 로 첫 프로젝트 추가"
+  fi
+}
+
+# ─── subcommand: add ────────────────────────────────────────────────────
+
+cmd_add() {
+  local path="${1:-}"
+  shift || true
+  [[ -z "$path" ]] && _die "usage: df-deploy add <project-path> [--name NAME] [--device UDID] [--bundle ID]"
+  path="${path%/}"
+  [[ -d "$path" ]] || _die "디렉터리가 아님: $path"
+
+  local name="" device="" bundle=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --name)   name="$2";   shift 2 ;;
+      --device) device="$2"; shift 2 ;;
+      --bundle) bundle="$2"; shift 2 ;;
+      *) _die "알 수 없는 옵션: $1" ;;
+    esac
+  done
+
+  name="${name:-$(basename "$path")}"
+
+  local platform=""
+  if [[ -f "$path/pubspec.yaml" ]] && [[ -d "$path/ios" ]]; then
+    platform="ios"
+  elif [[ -f "$path/pubspec.yaml" ]] && [[ -d "$path/macos" ]]; then
+    platform="macos"
+  elif ls "$path"/*.xcodeproj >/dev/null 2>&1 || ls "$path"/*.xcworkspace >/dev/null 2>&1; then
+    platform="native_ios"
+  else
+    _die "Flutter / Xcode 프로젝트를 못 찾았어요: $path"
+  fi
+
+  # bundle id auto-detect for Flutter iOS
+  if [[ -z "$bundle" ]] && [[ "$platform" == "ios" ]] && [[ -f "$path/ios/Runner.xcodeproj/project.pbxproj" ]]; then
+    bundle=$(grep -E 'PRODUCT_BUNDLE_IDENTIFIER = [^;]+;' "$path/ios/Runner.xcodeproj/project.pbxproj" \
+             | head -1 \
+             | sed -E 's/.*= ([^;]+);.*/\1/' \
+             | tr -d '"' \
+             | xargs)
+  fi
+
+  # device auto-detect (first connected iPhone via devicectl)
+  if [[ -z "$device" ]] && [[ "$platform" == "ios" ]]; then
+    device=$(xcrun devicectl list devices 2>/dev/null \
+             | awk '/iPhone|iPad/ && /connected|available|paired/ {for (i=1;i<=NF;i++) if (length($i)==36 && $i ~ /-/) {print $i; exit}}' \
+             | head -1)
+  fi
+
+  _init_dirs
+
+  # Write manifest entry via python (handles json reliably).
+  python3 - <<PY
+import json, os, sys
+mf = os.environ['DF_MANIFEST']
+data = json.load(open(mf))
+data.setdefault('projects', {})
+data['projects']['$name'] = {
+    'rootPath': '$path',
+    'platform': '$platform',
+    'bundleId': '$bundle',
+    'deviceId': '$device',
+    'addedAt': '$(date -u +%Y-%m-%dT%H:%M:%SZ)',
+}
+json.dump(data, open(mf, 'w'), indent=2)
+PY
+
+  # Write the per-project deploy script.
+  _generate_script "$name"
+  _say "✓ 등록 완료 · $name ($platform)"
+  _say "  rootPath : $path"
+  _say "  bundleId : ${bundle:-(none)}"
+  _say "  deviceId : ${device:-(auto-detect at deploy time)}"
+  _say "  script   : $DF_SCRIPTS/$name.sh"
+  echo ""
+  _say "이제 어디서든:  df-deploy $name"
+}
+
+# ─── subcommand: ls ─────────────────────────────────────────────────────
+
+cmd_ls() {
+  _init_dirs
+  if [[ ! -s "$DF_MANIFEST" ]]; then
+    _say "매니페스트가 비어 있어요. df-deploy add <path> 로 추가하세요."
+    return
+  fi
+  python3 - <<PY
+import json, os
+mf = os.environ['DF_MANIFEST']
+data = json.load(open(mf))
+projs = data.get('projects', {})
+if not projs:
+    print('  (empty)')
+else:
+    for name, p in projs.items():
+        plat = p.get('platform', '?')
+        bundle = p.get('bundleId', '?') or '(no bundle)'
+        device = p.get('deviceId', '') or '(auto)'
+        root = p.get('rootPath', '?')
+        print(f"  {name:<24} {plat:<11} {bundle:<32} {device[:8]+'…' if len(device)>9 else device}")
+        print(f"  {'':<24} {root}")
+        print()
+PY
+}
+
+# ─── subcommand: run / <name> ───────────────────────────────────────────
+
+cmd_run() {
+  local name="${1:?usage: df-deploy run <name>}"
+  local script="$DF_SCRIPTS/$name.sh"
+  [[ -x "$script" ]] || {
+    # If manifest knows the project but script is missing, regenerate.
+    if python3 -c "import json,os;exit(0 if '$name' in json.load(open(os.environ['DF_MANIFEST'])).get('projects',{}) else 1)" 2>/dev/null; then
+      _say "스크립트가 없거나 실행 권한 없음 — 재생성합니다."
+      _generate_script "$name"
+    else
+      _die "등록된 프로젝트가 아님: $name. df-deploy ls 로 확인하세요."
+    fi
+  }
+  local ts; ts=$(date +%Y%m%dT%H%M%S)
+  local log="$DF_LOGS/$name-$ts.log"
+  _say "▶ $name · 로그: $log"
+  # tee both stdout and log file. Exit code propagates.
+  set +e
+  ( "$script" 2>&1 ) | tee "$log"
+  local rc=${PIPESTATUS[0]}
+  set -e
+  if (( rc == 0 )); then
+    _say "✓ 완료 · $name (exit 0)"
+  else
+    _say "✗ 실패 · $name (exit $rc) · 마지막 로그:"
+    tail -20 "$log" | sed 's/^/    /'
+  fi
+  exit "$rc"
+}
+
+# ─── subcommand: edit / logs / rm ──────────────────────────────────────
+
+cmd_edit() {
+  local name="${1:?usage: df-deploy edit <name>}"
+  local script="$DF_SCRIPTS/$name.sh"
+  [[ -f "$script" ]] || _die "스크립트 없음: $script"
+  "${EDITOR:-nano}" "$script"
+}
+
+cmd_logs() {
+  local name="${1:?usage: df-deploy logs <name>}"
+  local latest
+  latest=$(ls -t "$DF_LOGS"/"$name"-*.log 2>/dev/null | head -1)
+  [[ -n "$latest" ]] || _die "로그 없음: $name"
+  _say "tail: $latest"
+  tail -50 "$latest"
+}
+
+cmd_rm() {
+  local name="${1:?usage: df-deploy rm <name>}"
+  python3 - <<PY
+import json, os
+mf = os.environ['DF_MANIFEST']
+data = json.load(open(mf))
+projs = data.get('projects', {})
+if '$name' in projs:
+    del projs['$name']
+    json.dump(data, open(mf, 'w'), indent=2)
+    print('▌ 제거: $name')
+else:
+    print('✗ 없음: $name')
+    raise SystemExit(2)
+PY
+  rm -f "$DF_SCRIPTS/$name.sh"
+}
+
+# ─── per-project script generator ─────────────────────────────────────
+
+_generate_script() {
+  local name="$1"
+  local meta
+  meta=$(python3 - <<PY
+import json, os
+mf = os.environ['DF_MANIFEST']
+p = json.load(open(mf)).get('projects', {}).get('$name', {})
+print('|'.join([p.get('rootPath',''), p.get('platform',''), p.get('bundleId',''), p.get('deviceId','')]))
+PY
+)
+  IFS='|' read -r root platform bundle device <<<"$meta"
+  [[ -z "$root" ]] && _die "manifest에 없는 프로젝트: $name"
+
+  local tmpl
+  case "$platform" in
+    ios)        tmpl="$(_template_ios "$name" "$root" "$bundle" "$device")" ;;
+    macos)     tmpl="$(_template_macos "$name" "$root")" ;;
+    native_ios) tmpl="$(_template_native_ios "$name" "$root" "$bundle" "$device")" ;;
+    *) _die "지원 안 함: $platform" ;;
+  esac
+
+  local out="$DF_SCRIPTS/$name.sh"
+  printf '%s' "$tmpl" > "$out"
+  chmod +x "$out"
+}
+
+# Flutter iOS template — bakes in all the lessons:
+#   · path mirroring for comma/space paths
+#   · pod install before build
+#   · Generated.xcconfig path-fix
+#   · -allowProvisioningUpdates / -allowProvisioningDeviceRegistration
+#   · ios-deploy fallback when devicectl install hangs
+_template_ios() {
+  local name="$1" root="$2" bundle="$3" device="$4"
+  local mirror; mirror=$(_compute_mirror_if_needed "$root")
+  local build_dir="${mirror:-$root}"
+  cat <<EOS
+#!/usr/bin/env bash
+# Generated by df-deploy (v$DF_VERSION) · project: $name
+# Edit freely — df-deploy add will overwrite if you run it again.
+set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:\$PATH"
+SRC='$root'
+BUILD='$build_dir'
+DEVICE='$device'
+BUNDLE='$bundle'
+
+echo "▶ $name · iOS deploy · \$(date '+%H:%M:%S')"
+
+EOS
+  if [[ -n "$mirror" ]]; then
+    cat <<'EOS'
+# Path has spaces/commas — mirror to a Xcode-safe path first.
+mkdir -p "$BUILD"
+echo "▌ rsync mirror → $BUILD"
+rsync -a --delete \
+  --exclude '.dart_tool' --exclude 'build' --exclude '.fvm' --exclude '.git' \
+  "$SRC/" "$BUILD/"
+cd "$BUILD"
+EOS
+  else
+    cat <<'EOS'
+cd "$SRC"
+EOS
+  fi
+
+  cat <<'EOS'
+
+# Bounded RAM gate — 500MB before we kick off a heavy Xcode build.
+free_mb=$(vm_stat | awk '/page size of/ {ps=$8} /Pages free:/ {gsub(/\./,"",$3); pages=$3} END {print int(pages*ps/1024/1024)}')
+if [[ -n "$free_mb" ]] && (( free_mb < 500 )); then
+  echo "▌ ⚠ 여유 RAM ${free_mb}MB · 500MB 미만 — Chrome/Cursor 등을 닫고 30초 대기"
+  sleep 30
+fi
+
+echo "▌ pub get"
+flutter pub get
+
+echo "▌ pod install"
+( cd ios && pod install )
+
+# Install function that knows the framework-signature retry pattern.
+# When devicectl rejects with 0xe8008014 / ApplicationVerificationFailed,
+# the cause is almost always a stale embedded framework signature inside
+# build/ios/iphoneos/Runner.app/Frameworks/. The fix: nuke build/ios and
+# rebuild once. This block does that automatically on first failure.
+_build_ios() {
+  echo "▌ flutter build ios --release"
+  flutter build ios --release --no-pub
+  APP="$PWD/build/ios/iphoneos/Runner.app"
+  [[ -d "$APP" ]] || { echo "✗ .app 없음 · build 실패 추정"; exit 3; }
+}
+_build_ios
+
+# Install with sensible fallbacks. CoreDevice (devicectl) first.
+INSTALLED=0
+_try_install_devicectl() {
+  [[ -z "$DEVICE" ]] && return 1
+  echo "▌ devicectl install → $DEVICE"
+  local out rc
+  out=$(timeout 120 xcrun devicectl device install app --device "$DEVICE" "$APP" 2>&1) && rc=0 || rc=$?
+  echo "$out"
+  if [[ $rc -eq 0 ]]; then
+    INSTALLED=1; return 0
+  fi
+  # Detect framework-signature error (0xe8008014). One auto-retry after
+  # nuking build/ios and rebuilding.
+  if echo "$out" | grep -qE '0xe8008014|ApplicationVerificationFailed|Failed to verify code signature'; then
+    echo "▌ → Framework signature error 감지. build/ios 청소 후 1회 재빌드 시도."
+    rm -rf "$PWD/build/ios"
+    _build_ios
+    echo "▌ devicectl install (retry) → $DEVICE"
+    if timeout 120 xcrun devicectl device install app --device "$DEVICE" "$APP"; then
+      INSTALLED=1; return 0
+    fi
+    echo "⚠ 재빌드 + 재설치도 실패 — ios-deploy 폴백으로 전환"
+  fi
+  return 1
+}
+_try_install_devicectl
+if (( INSTALLED == 1 )); then
+  echo "✓ installed via devicectl"
+  exit 0
+fi
+
+# Fallback: ios-deploy (lockdownd path that Finder uses)
+if command -v ios-deploy >/dev/null 2>&1; then
+  if [[ -n "$DEVICE" ]]; then
+    ios-deploy --bundle "$APP" --id "$DEVICE" --justlaunch --no-wifi
+  else
+    ios-deploy --bundle "$APP" --justlaunch --no-wifi
+  fi
+  exit $?
+fi
+
+echo "✗ 설치 도구가 모두 실패. 해결책:"
+echo "  · iPhone 잠금 해제 · 신뢰 프롬프트 확인"
+echo "  · brew install ios-deploy (CoreDevice 우회용)"
+echo "  · 케이블/포트 교체"
+exit 3
+EOS
+}
+
+_template_macos() {
+  local name="$1" root="$2"
+  cat <<EOS
+#!/usr/bin/env bash
+# Generated by df-deploy (v$DF_VERSION) · project: $name (macOS)
+set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:\$PATH"
+SRC='$root'
+
+echo "▶ $name · macOS deploy · \$(date '+%H:%M:%S')"
+cd "\$SRC"
+
+echo "▌ pub get"
+flutter pub get
+
+echo "▌ flutter build macos --release --config-only (xcconfig 만 생성)"
+flutter build macos --release --config-only
+
+echo "▌ xcodebuild (with provisioning auto-update)"
+xcodebuild \\
+  -workspace macos/Runner.xcworkspace \\
+  -scheme Runner \\
+  -configuration Release \\
+  -destination "platform=macOS" \\
+  -allowProvisioningUpdates \\
+  -allowProvisioningDeviceRegistration \\
+  build
+
+APP="\$(find build/macos/Build/Products/Release -maxdepth 2 -name '*.app' -type d | head -1)"
+[[ -d "\$APP" ]] || { echo "✗ .app 못 찾음"; exit 3; }
+echo "✓ built: \$APP"
+echo "  실행:  open -W '\$APP'"
+EOS
+}
+
+_template_native_ios() {
+  local name="$1" root="$2" bundle="$3" device="$4"
+  cat <<EOS
+#!/usr/bin/env bash
+# Generated by df-deploy (v$DF_VERSION) · project: $name (native iOS)
+set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:\$PATH"
+cd '$root'
+
+WS=\$(ls *.xcworkspace 2>/dev/null | head -1 || true)
+PROJ=\$(ls *.xcodeproj 2>/dev/null | head -1 || true)
+if [[ -n "\$WS" ]]; then
+  TARGET=(-workspace "\$WS")
+else
+  TARGET=(-project "\$PROJ")
+fi
+
+SCHEME=\$(xcodebuild "\${TARGET[@]}" -list 2>/dev/null | awk '/Schemes:/{flag=1;next} flag && NF{print \$1; exit}')
+
+xcodebuild "\${TARGET[@]}" -scheme "\$SCHEME" -configuration Release \\
+  -destination generic/platform=iOS \\
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration \\
+  build
+
+APP=\$(find ~/Library/Developer/Xcode/DerivedData -name '*.app' -type d -newer "\${TARGET[1]}" 2>/dev/null | head -1)
+[[ -d "\$APP" ]] || { echo "✗ .app 못 찾음"; exit 3; }
+
+if [[ -n '$device' ]]; then
+  xcrun devicectl device install app --device '$device' "\$APP" \\
+    || (command -v ios-deploy >/dev/null && ios-deploy --bundle "\$APP" --id '$device' --justlaunch --no-wifi)
+fi
+EOS
+}
+
+# ─── main ───────────────────────────────────────────────────────────────
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  add)    cmd_add "$@" ;;
+  ls)     cmd_ls "$@" ;;
+  run)    cmd_run "$@" ;;
+  edit)   cmd_edit "$@" ;;
+  logs)   cmd_logs "$@" ;;
+  rm)     cmd_rm "$@" ;;
+  doctor) cmd_doctor "$@" ;;
+  ""|-h|--help|help)
+    cat <<HELP
+df-deploy v$DF_VERSION — lightweight per-project deploy CLI
+
+USAGE
+  df-deploy add <path> [--name N] [--device UDID] [--bundle ID]
+  df-deploy ls
+  df-deploy run <name>           (or: df-deploy <name>)
+  df-deploy edit <name>
+  df-deploy logs <name>
+  df-deploy rm <name>
+  df-deploy doctor
+
+FILES
+  ~/.deletefix/projects.json       manifest
+  ~/.deletefix/scripts/<name>.sh   generated deploy scripts
+  ~/.deletefix/logs/<name>-*.log   per-run logs
+
+WHY
+  Replaces Delete Fix's in-process build pipeline with a tiny shell tool
+  so deploys survive on a 16 GB Mac without competing with Xcode for RAM.
+  Delete Fix GUI stays for project scanning / connection diagnosis.
+HELP
+    ;;
+  *)
+    # Allow `df-deploy <name>` shorthand for `df-deploy run <name>`.
+    cmd_run "$cmd" "$@"
+    ;;
+esac

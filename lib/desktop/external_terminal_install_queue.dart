@@ -1,0 +1,627 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import 'app_navigator.dart';
+import 'build_routing_prefs.dart';
+import 'agent_live_context.dart';
+import 'external_terminal_log_mirror.dart';
+import 'external_terminal_runner.dart';
+import 'failure_patterns.dart';
+import 'ios_build_duration_budget.dart';
+import 'ios_runner_bundle_patch.dart';
+import 'job_retry.dart';
+import 'jobs.dart';
+import 'last_known_iphone_per_project.dart';
+import 'native_apple_build.dart';
+import 'silent_log.dart';
+import 'build_route_memory.dart';
+import 'ios_install_route_memory.dart';
+import 'ios_terminal_build_orchestrator.dart';
+import 'project_build_fast_path.dart';
+import 'terminal_build_log_diagnosis.dart';
+import 'terminal_job_commands.dart';
+import 'terminal_ram_gate.dart';
+
+/// One Terminal.app build+install pipeline (serialized — never parallel).
+class TerminalInstallRequest {
+  TerminalInstallRequest({
+    required this.jobId,
+    required this.projectRoot,
+    required this.deviceId,
+    required this.bundleId,
+    this.deviceNameHint,
+    this.siblingBundleSuffix,
+    this.productNameHint,
+    this.nativeIos = false,
+    this.deployBatchQueue = false,
+  });
+
+  final String jobId;
+  final String projectRoot;
+  final String deviceId;
+  final String bundleId;
+  final String? deviceNameHint;
+  final String? siblingBundleSuffix;
+  final String? productNameHint;
+  final bool nativeIos;
+  final bool deployBatchQueue;
+
+  String get projectLabel => projectRoot.split('/').last;
+}
+
+/// Runs external Terminal iOS installs **one at a time** with job-drawer queue UI.
+class ExternalTerminalInstallQueue extends ChangeNotifier {
+  ExternalTerminalInstallQueue._();
+  static final ExternalTerminalInstallQueue instance =
+      ExternalTerminalInstallQueue._();
+
+  final List<TerminalInstallRequest> _pending = <TerminalInstallRequest>[];
+  TerminalInstallRequest? _active;
+  bool _pumping = false;
+
+  List<TerminalInstallRequest> get pending => List.unmodifiable(_pending);
+  TerminalInstallRequest? get active => _active;
+  int get pendingCount => _pending.length;
+  bool get isBusy => _active != null || _pumping;
+
+  Job? _job(String id) {
+    for (final Job j in JobController.instance.jobs) {
+      if (j.id == id) return j;
+    }
+    return null;
+  }
+
+  /// Find an already-queued or running Terminal request that exactly matches
+  /// this install (project + device + bundle + sibling suffix). Used by the
+  /// enqueue path to dedup double-taps of 재설치.
+  TerminalInstallRequest? _findExisting({
+    required String projectRoot,
+    required String deviceId,
+    required String bundleId,
+    required String? suffix,
+  }) {
+    bool sameKey(TerminalInstallRequest r) {
+      if (r.projectRoot != projectRoot) return false;
+      if (r.deviceId != deviceId) return false;
+      if (r.bundleId != bundleId) return false;
+      final String? rs = r.siblingBundleSuffix?.trim();
+      return (rs ?? '') == (suffix ?? '');
+    }
+
+    if (_active != null && sameKey(_active!)) return _active;
+    for (final TerminalInstallRequest r in _pending) {
+      if (sameKey(r)) return r;
+    }
+    return null;
+  }
+
+  /// Enqueue (or start immediately) a Terminal install pipeline.
+  ///
+  /// UX policy:
+  /// - Direct per-project Terminal button: launch immediately (no waiting UI).
+  /// - Batch deploy queue: keep serialized queue semantics.
+  static Future<bool> enqueue({
+    required String projectRoot,
+    required String deviceId,
+    required String bundleId,
+    String? deviceNameHint,
+    String? siblingBundleSuffix,
+    String? productNameHint,
+    Job? attachJob,
+    bool deployBatchQueue = false,
+  }) async {
+    // Dedup: if the exact same install (project + device + bundle + suffix)
+    // is already active or already in the pending list, surface the existing
+    // job instead of spawning a duplicate Terminal window. Without this
+    // guard, double-tapping 재설치 spins up two Terminal windows racing
+    // for the same iPhone (and they both block each other on iOS install).
+    final String? normSuffix = siblingBundleSuffix?.trim();
+    final TerminalInstallRequest? existing = instance._findExisting(
+      projectRoot: projectRoot,
+      deviceId: deviceId,
+      bundleId: bundleId,
+      suffix: normSuffix,
+    );
+    if (existing != null) {
+      final Job? existingJob = instance._job(existing.jobId);
+      if (existingJob != null && !existingJob.wasCancelled) {
+        if (attachJob != null && attachJob.id != existing.jobId) {
+          attachJob.appendLine(
+            '▌ 같은 폰·같은 앱의 Terminal 빌드가 **이미 대기/실행 중**이라 '
+            '중복 실행하지 않습니다. 위의 작업을 따라가세요.',
+          );
+          attachJob.finishSuccess();
+        }
+        await SilentLog.info(
+          'terminal_queue',
+          'dedup_skipped existing_job=${existing.jobId} '
+              'project=${projectRoot.split('/').last}',
+        );
+        return true;
+      }
+    }
+
+    final bool nativeIos = !await isFlutterProjectFolder(projectRoot) &&
+        discoverNativeXcodeLayout(projectRoot) != null;
+    final Job job = attachJob ??
+        JobController.instance.add(
+          title: 'Terminal 빌드·설치',
+          subtitle: projectRoot.split('/').last,
+        );
+    void onJobUpdate() {
+      if (job.wasCancelled) {
+        job.removeListener(onJobUpdate);
+        instance.onJobCancelled(job.id);
+      }
+    }
+
+    job.addListener(onJobUpdate);
+    job.setRetrySpec(
+      JobRetrySpec(
+        kind: JobRetryKind.terminalInstall,
+        projectRoot: projectRoot,
+        bundleId: bundleId,
+        deviceId: deviceId,
+        deviceDisplayName: deviceNameHint,
+        siblingBundleSuffix: siblingBundleSuffix,
+        busyIosBundleId: bundleId,
+        productNameGuess: productNameHint ?? projectRoot.split('/').last,
+        nativeIos: nativeIos,
+      ),
+    );
+    final TerminalInstallRequest req = TerminalInstallRequest(
+      jobId: job.id,
+      projectRoot: projectRoot,
+      deviceId: deviceId,
+      bundleId: bundleId,
+      deviceNameHint: deviceNameHint,
+      siblingBundleSuffix: siblingBundleSuffix,
+      productNameHint: productNameHint ?? projectRoot.split('/').last,
+      nativeIos: nativeIos,
+      deployBatchQueue: deployBatchQueue,
+    );
+
+    // Remember this device for future fallback — if the in-app probe later
+    // says the iPhone is "not connected" but it's actually still plugged
+    // in, the Terminal-build command UI will use this record so the
+    // user can copy/run the command anyway.
+    unawaited(LastKnownIphonePerProject.remember(
+      projectRoot: projectRoot,
+      deviceId: deviceId,
+      deviceName: deviceNameHint,
+      bundleId: bundleId,
+    ));
+
+    // Per-project / multi-select 「Terminal」 buttons: open Terminal.app now
+    // (parallel). Do not block behind another project's long build.
+    if (!deployBatchQueue) {
+      job.appendLine(
+        '▌ Terminal 즉시 실행 — 다른 앱 빌드를 기다리지 않고 Terminal 창을 엽니다.',
+      );
+      unawaited(instance._runImmediate(req, job));
+      instance.notifyListeners();
+      return !job.wasCancelled;
+    }
+
+    final bool serialPref = await BuildRoutingPrefs.getSerialTerminalInstalls();
+    if (!serialPref) {
+      job.appendLine(
+        '▌ Terminal 즉시 실행 — 설정에서 「한 번에 하나」가 꺼져 있어 동시에 시작합니다.',
+      );
+      unawaited(instance._runImmediate(req, job));
+      instance.notifyListeners();
+      return !job.wasCancelled;
+    }
+
+    final bool mustWait =
+        instance.isBusy || instance.pendingCount > 0;
+
+    instance._pending.add(req);
+    if (mustWait) {
+      final int pos = instance.pendingCount;
+      job.setInstallQueueWait(true);
+      job.appendLine(
+        '▌ Terminal **대기열** ($pos번째) — 앞 Terminal 작업이 끝나면 자동 시작.\n'
+        '   노란 ⏸ = 대기 (오류·멈춤 아님). 빨간 ✕ = 대기 취소.\n'
+        '   여러 앱을 한꺼번에: 배포 창 **「Terminal 재설치」** 또는 설정에서 대기열 끄기.',
+      );
+    } else {
+      job.appendLine('▌ Terminal 대기열 — 곧 시작합니다…');
+    }
+    instance.notifyListeners();
+    unawaited(instance._pump());
+    return !job.wasCancelled;
+  }
+
+  Future<void> _runImmediate(TerminalInstallRequest req, Job job) async {
+    if (job.wasCancelled) return;
+    job.setInstallQueueWait(false);
+    job.bindProjectRoot(req.projectRoot);
+    TerminalJobCommands.ensureCopyTerminalAction(job);
+    await _runWithOptionalSiblingPatch(job, req);
+  }
+
+  void onJobCancelled(String jobId) {
+    _pending.removeWhere((TerminalInstallRequest r) => r.jobId == jobId);
+    if (_active?.jobId == jobId) {
+      // Active Terminal cannot be stopped from here — user closes Terminal window.
+    }
+    notifyListeners();
+  }
+
+  Future<void> _pump() async {
+    if (_pumping) return;
+    _pumping = true;
+    try {
+      while (_pending.isNotEmpty) {
+        final TerminalInstallRequest req = _pending.removeAt(0);
+        final Job? job = _job(req.jobId);
+        if (job == null || job.wasCancelled) continue;
+
+        _active = req;
+        job.setInstallQueueWait(false);
+        notifyListeners();
+
+        job.bindProjectRoot(req.projectRoot);
+        TerminalJobCommands.ensureCopyTerminalAction(job);
+        final bool ramOk = await TerminalRamGate.ensureSafeToLaunchTerminal(
+          job,
+          deployBatchQueue: req.deployBatchQueue,
+        );
+        if (!ramOk || job.wasCancelled) {
+          if (!job.wasCancelled) {
+            job.finishFailed();
+          }
+          continue;
+        }
+        job.appendLine(
+          '▌ Terminal에서 빌드·설치 시작 — ${req.projectLabel}',
+        );
+        await SilentLog.info(
+          'terminal_queue',
+          'start job=${req.jobId} project=${req.projectLabel}',
+        );
+
+        await _runWithOptionalSiblingPatch(job, req);
+
+        _active = null;
+        notifyListeners();
+      }
+    } finally {
+      _active = null;
+      _pumping = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _runWithOptionalSiblingPatch(
+    Job job,
+    TerminalInstallRequest req,
+  ) async {
+    final String? suffix = req.siblingBundleSuffix?.trim();
+    final bool useSibling =
+        suffix != null && suffix.isNotEmpty && isValidSiblingBundleSuffix(suffix);
+
+    Future<void> runPipeline() async {
+      await _runOneTerminalJob(job, req);
+    }
+
+    try {
+      if (useSibling) {
+        if (req.nativeIos) {
+          final NativeXcodeLayout? layout =
+              discoverNativeXcodeLayout(req.projectRoot);
+          final File? pbx = layout == null
+              ? null
+              : await resolveNativeMainPbxproj(
+                  layout: layout,
+                  productNameHint: req.productNameHint,
+                );
+          if (pbx == null) {
+            job.appendLine(
+              '✗ 별도 앱: project.pbxproj 를 찾지 못했어요.',
+            );
+            job.finishFailed();
+          } else {
+            await withPbxprojSiblingBundleId<void>(
+              pbxprojFile: pbx,
+              baseBundleId: req.bundleId,
+              suffixSegment: suffix,
+              log: job.appendLine,
+              work: (_) async => runPipeline(),
+            );
+          }
+        } else {
+          await withFlutterIosSiblingBundleId<void>(
+            projectRoot: req.projectRoot,
+            baseBundleId: req.bundleId,
+            suffixSegment: suffix,
+            log: job.appendLine,
+            work: (_) async => runPipeline(),
+          );
+        }
+      } else {
+        if (suffix != null && suffix.isNotEmpty) {
+          job.appendLine(
+            '✗ 별도 앱 접미사 형식 오류 — 영문으로 시작, 영문·숫자만(1~24자).',
+          );
+          job.finishFailed();
+        } else {
+          await runPipeline();
+        }
+      }
+    } catch (e) {
+      if (!job.wasCancelled) {
+        job.appendLine('✗ 별도 앱 pbxproj 패치 실패: $e');
+        job.finishFailed();
+      }
+    }
+  }
+
+  Future<void> _runOneTerminalJob(Job job, TerminalInstallRequest req) async {
+    final bool lightHandoff = await TerminalRamGate.shouldUseLightTerminalHandoff(
+      projectRoot: req.projectRoot,
+    );
+
+    job.setExternalTerminalMonitor(
+      active: true,
+      phase: 'Terminal 창 실행 중…',
+    );
+
+    AgentLiveContext.beginJob(
+      job,
+      terminalLogPath: ExternalTerminalRunner.logPathFor(req.projectLabel),
+      projectRoot: req.projectRoot,
+    );
+
+    if (lightHandoff) {
+      job.appendLine(
+        '▌ **RAM 절약 모드** — Terminal 전체 로그는 **Terminal 창**에서 보세요. '
+        '오류·빌드 진행 줄만 **작업 창 + 앱 콘솔**에 표시합니다.',
+      );
+    }
+
+    final ExternalTerminalJob? ext = await ExternalTerminalRunner.launch(
+      projectRoot: req.projectRoot,
+      coreDeviceUuid: req.deviceId,
+      bundleIdentifier: req.bundleId,
+      deviceNameHint: req.deviceNameHint,
+      productNameHint: req.productNameHint,
+      siblingBundleSuffix: req.siblingBundleSuffix,
+      skipHeavyDartPrep: lightHandoff,
+      log: lightHandoff ? null : job.appendLine,
+    );
+
+    if (job.wasCancelled) {
+      job.setExternalTerminalMonitor(active: false);
+      return;
+    }
+
+    if (ext == null) {
+      job.setExternalTerminalMonitor(active: false);
+      job.appendLine('✗ Terminal 창을 열지 못했어요.');
+      job.finishFailed();
+      return;
+    }
+
+    if (!lightHandoff) {
+      job.appendLine(
+        '▌ Terminal 출력이 **작업 창(│)** 과 **앱 콘솔(Terminal 태그)** 에 '
+        '실시간으로 복사됩니다 — Terminal 창을 안 봐도 진행을 볼 수 있어요.',
+      );
+    }
+    job.setExternalTerminalMonitor(
+      active: true,
+      phase: lightHandoff
+          ? 'Terminal에서 빌드 중 (앱은 대기만)…'
+          : 'Terminal에서 빌드·설치 중…',
+    );
+
+    bool succeeded = false;
+    final IosBuildDurationBudgetSnapshot budget =
+        await IosBuildDurationBudget.resolve(projectRoot: req.projectRoot);
+    if (!job.log.any((String l) => l.contains('긴 빌드 예산'))) {
+      job.appendLine(budget.terminalBudgetLogLineKo());
+    }
+
+    final ExternalTerminalJob terminalJob = ext;
+    Future<void> mirrorTick(ExternalTerminalTick tick) async {
+      if (job.wasCancelled) return;
+      ExternalTerminalLogMirror.mirrorLines(
+        job,
+        tick.newLogLines,
+        lightHandoff: lightHandoff,
+        terminalLogPath: terminalJob.logPath,
+        projectRoot: req.projectRoot,
+      );
+    }
+
+    succeeded = await terminalJob.watchUntilDone(
+      initialTimeout: budget.terminalAppWaitBudget,
+      interval: lightHandoff
+          ? const Duration(seconds: 5)
+          : const Duration(milliseconds: 1500),
+      onTick: (ExternalTerminalTick tick) {
+        unawaited(mirrorTick(tick));
+      },
+      onExtend: job.appendLine,
+    );
+
+    job.setExternalTerminalMonitor(active: false);
+
+    if (job.wasCancelled) return;
+
+    if (!succeeded) {
+      final String fullLogEarly = await ext.readFullLog();
+      final String joinedEarly = fullLogEarly.isNotEmpty
+          ? fullLogEarly
+          : job.log.join('\n');
+      if (failureLogLooksLikeTerminalAppWaitBudgetExpired(
+        joinedEarly,
+      )) {
+        job.appendLine(
+          '▌ Delete Fix self-heal: 앱 대기 한도에 걸렸지만 Terminal 로그가 '
+          '최근에 갱신됐어요 — **Terminal 창**에서 빌드가 계속될 수 있습니다.',
+        );
+      }
+      if (failureLogLooksLikeIosInstallSucceededLaunchLocked(joinedEarly)) {
+        succeeded = true;
+        job.appendLine(
+          '▌ Terminal · 빌드·설치 완료 · 자동 실행만 폰 잠금으로 실패 '
+          '(홈에서 앱 탭 또는 Delete Fix 「실행」)',
+        );
+      }
+    }
+
+    if (succeeded) {
+      if (ext.buildRouteId != null && ext.startedAt != null) {
+        final int wallSec =
+            DateTime.now().difference(ext.startedAt!).inSeconds;
+        await BuildRouteMemory.recordOutcome(
+          projectRoot: req.projectRoot,
+          bundleId: req.bundleId,
+          routeId: ext.buildRouteId!,
+          succeeded: true,
+          wallSec: wallSec,
+        );
+      }
+      job.appendLine('✓ Terminal 빌드·설치 완료');
+      await AgentLiveContext.recordTerminalOutcome(
+        job: job,
+        terminalLogPath: ext.logPath,
+        succeeded: true,
+        exitCode: 0,
+        projectRoot: req.projectRoot,
+      );
+      final String fullLogForRoute = await ext.readFullLog();
+      await IosInstallRouteMemory.recordFromTerminalLog(
+        projectRoot: req.projectRoot,
+        bundleId: req.bundleId,
+        deviceId: req.deviceId,
+        logText: fullLogForRoute.isNotEmpty
+            ? fullLogForRoute
+            : job.log.join('\n'),
+      );
+      job.appendLine(
+        await ProjectBuildFastPath.formatSummaryKo(
+          projectRoot: req.projectRoot,
+          bundleId: req.bundleId,
+        ),
+      );
+      job.appendLine(
+        await BuildRouteMemory.formatSummaryKo(
+          projectRoot: req.projectRoot,
+          bundleId: req.bundleId,
+        ),
+      );
+      job.finishSuccess();
+    } else {
+      if (ext.buildRouteId != null && ext.startedAt != null) {
+        final int wallSec =
+            DateTime.now().difference(ext.startedAt!).inSeconds;
+        await BuildRouteMemory.recordOutcome(
+          projectRoot: req.projectRoot,
+          bundleId: req.bundleId,
+          routeId: ext.buildRouteId!,
+          succeeded: false,
+          wallSec: wallSec,
+          exitCode: 1,
+        );
+      }
+      final String fullLog = await ext.readFullLog();
+      final String joined =
+          fullLog.isNotEmpty ? fullLog : job.log.join('\n');
+      final TerminalBuildRecoveryAdvice advice =
+          IosTerminalBuildOrchestrator.recoveryAdviceForLog(joined);
+      final TerminalBuildLogDiagnosis? dx = advice.diagnosis;
+      if (dx != null) {
+        job.appendLine('▌ **${dx.headlineKo}**');
+        job.appendLine('▌ ${dx.detailKo}');
+        if (dx.kind == TerminalBuildLogKind.terminalScriptSed) {
+          job.appendLine(
+            '▌ 자동 수정: Delete Fix 최신 빌드 후 다시 시도 '
+            '(더보기 → Delete Fix 자체 최신 빌드).',
+          );
+        }
+      } else {
+        job.appendLine('▌ **${advice.headlineKo}**');
+        job.appendLine('▌ ${advice.detailKo}');
+      }
+      if (advice.suggestInAppRebuild) {
+        job.appendLine(
+          req.nativeIos
+              ? '▌ **앱 내 자동 복구** — iPhone 탭에서 같은 프로젝트 '
+                  '「폰에 빌드 (Xcode)」를 누르면 앱이 xcodebuild·devicectl 을 '
+                  '대신 실행합니다.'
+              : '▌ **앱 내 자동 복구 가능** — 작업 로그 「재시도」 또는 iPhone 탭에서 '
+                  '같은 프로젝트 **재설치**를 누르면 define flag·Pods·PATH 복구 루프가 '
+                  '돌아갑니다 (Terminal보다 자동화가 많음).',
+        );
+      }
+      job.appendLine('▌ Terminal 로그: ${ext.logPath}');
+      job.appendLine(
+        '▌ Cursor용 라이브 컨텍스트: ${AgentLiveContext.globalMarkdownPath}',
+      );
+      await AgentLiveContext.recordTerminalOutcome(
+        job: job,
+        terminalLogPath: ext.logPath,
+        succeeded: false,
+        exitCode: 1,
+        projectRoot: req.projectRoot,
+      );
+      final String fullLogForRoute = await ext.readFullLog();
+      await IosInstallRouteMemory.recordInstallFailureFromLog(
+        projectRoot: req.projectRoot,
+        bundleId: req.bundleId,
+        deviceId: req.deviceId,
+        logText: fullLogForRoute.isNotEmpty
+            ? fullLogForRoute
+            : job.log.join('\n'),
+      );
+
+      var recovered = false;
+      if (ext.routePlan != null) {
+        for (final BuildRouteCandidate fallback in ext.routePlan!.fallbacks) {
+          if (job.wasCancelled) break;
+          if (fallback.id == ext.buildRouteId) continue;
+          recovered = await BuildRouteMemory.executeInAppFallback(
+            job: job,
+            candidate: fallback,
+            projectRoot: req.projectRoot,
+            bundleId: req.bundleId,
+            deviceId: req.deviceId,
+          );
+          if (recovered) {
+            job.appendLine('✓ 빌드 경로 폴백 성공 · ${fallback.labelKo}');
+            job.appendLine(
+              await BuildRouteMemory.formatSummaryKo(
+                projectRoot: req.projectRoot,
+                bundleId: req.bundleId,
+              ),
+            );
+            job.finishSuccess();
+            break;
+          }
+        }
+      }
+      if (!recovered) {
+        job.finishFailed();
+      }
+    }
+
+    final messenger = DeleteFixNavigator.messengerKey.currentState;
+    messenger?.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 8),
+        content: Text(
+          succeeded
+              ? '✓ ${req.projectLabel} — Terminal 설치 완료'
+              : '✗ ${req.projectLabel} — Terminal 설치 실패',
+        ),
+      ),
+    );
+  }
+}
