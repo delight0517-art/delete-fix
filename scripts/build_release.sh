@@ -19,8 +19,10 @@
 #   --fast        default — skip `flutter clean`, keep macOS build cache (minutes faster)
 #   --full-clean  cold build — `flutter clean` then release (use when compile cache is wrong)
 #   --sign "Developer ID Application: Your Name (TEAMID)"
-#   --notarize  (requires APPLE_ID, APPLE_TEAM_ID, APPLE_PASSWORD env vars)
+#     Uses the shared app-signing-2026 keychain by default.
+#   --notarize  enabled by default; uses NOTARYTOOL_PROFILE
 #   --zip       (also produce build/Delete-Fix.zip for distribution)
+#   --no-install (build and notarize without replacing the running app)
 #
 # Env: DELETE_FIX_BUILD_FULL_CLEAN=1  same as --full-clean
 #
@@ -45,6 +47,8 @@ else
 fi
 ROOT_DIR="$(cd "$_SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
+source "${APPLE_SIGNING_ENV:-$HOME/appDev/tools/apple-signing.env}"
+python3 "$HOME/appDev/tools/check-apple-signing.py"
 
 # Finder / GUI / minimal environments often launch this script without Flutter
 # on PATH. Try common install locations before failing with "command not found".
@@ -147,9 +151,10 @@ ensure_cocoapods_on_path() {
 
 ensure_cocoapods_on_path || exit 1
 
-SIGN_IDENTITY=""
-DO_NOTARIZE=0
+SIGN_IDENTITY="${MAC_DEVELOPER_IDENTITY:-}"
+DO_NOTARIZE=1
 DO_ZIP=0
+INSTALL_APP=1
 FULL_CLEAN=0
 
 while [[ $# -gt 0 ]]; do
@@ -159,9 +164,15 @@ while [[ $# -gt 0 ]]; do
     --sign)      SIGN_IDENTITY="$2"; shift 2 ;;
     --notarize)  DO_NOTARIZE=1; shift ;;
     --zip)       DO_ZIP=1; shift ;;
+    --no-install) INSTALL_APP=0; shift ;;
     *) echo "unknown flag: $1" >&2; exit 1 ;;
   esac
 done
+
+if [[ "$SIGN_IDENTITY" != "$MAC_DEVELOPER_IDENTITY" ]]; then
+  echo "error: releases must use the shared Developer ID Application identity." >&2
+  exit 1
+fi
 
 if [[ "${DELETE_FIX_BUILD_FULL_CLEAN:-}" == "1" ]]; then
   FULL_CLEAN=1
@@ -238,30 +249,40 @@ fi
 
 if [[ -n "$SIGN_IDENTITY" ]]; then
   echo "▶︎ codesign with: $SIGN_IDENTITY"
+  SIGNING_KEYCHAIN_ARGS=()
+  if [[ -n "${CSC_KEYCHAIN:-}" ]]; then
+    SIGNING_KEYCHAIN_ARGS=(--keychain "$CSC_KEYCHAIN")
+  fi
   codesign --force --deep --options runtime --timestamp \
     --sign "$SIGN_IDENTITY" \
+    "${SIGNING_KEYCHAIN_ARGS[@]}" \
     --entitlements macos/Runner/Release.entitlements \
     "$APP_SRC"
   codesign --verify --deep --strict --verbose=2 "$APP_SRC"
+  python3 "$HOME/appDev/tools/check-apple-signing.py" "$APP_SRC"
 fi
 
 if [[ "$DO_NOTARIZE" == "1" ]]; then
-  : "${APPLE_ID:?set APPLE_ID env var}"
-  : "${APPLE_TEAM_ID:?set APPLE_TEAM_ID env var}"
-  : "${APPLE_PASSWORD:?set APPLE_PASSWORD env var (app-specific password)}"
   TMP_ZIP="build/notarize.zip"
   /usr/bin/ditto -c -k --keepParent "$APP_SRC" "$TMP_ZIP"
   echo "▶︎ submitting for notarization (this can take a few minutes)…"
-  xcrun notarytool submit "$TMP_ZIP" \
-    --apple-id "$APPLE_ID" \
-    --team-id "$APPLE_TEAM_ID" \
-    --password "$APPLE_PASSWORD" \
-    --wait
+  if [[ -n "${NOTARYTOOL_PROFILE:-}" ]]; then
+    xcrun notarytool submit "$TMP_ZIP" --keychain-profile "$NOTARYTOOL_PROFILE" --keychain "$CSC_KEYCHAIN" --wait
+  else
+    : "${APPLE_ID:?set APPLE_ID env var}"
+    : "${APPLE_TEAM_ID:?set APPLE_TEAM_ID env var}"
+    : "${APPLE_PASSWORD:?set APPLE_PASSWORD env var (app-specific password)}"
+    xcrun notarytool submit "$TMP_ZIP" \
+      --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD" --wait
+  fi
   echo "▶︎ stapling…"
   xcrun stapler staple "$APP_SRC"
+  xcrun stapler validate "$APP_SRC"
+  spctl --assess --type execute --verbose=2 "$APP_SRC"
   rm -f "$TMP_ZIP"
 fi
 
+if [[ "$INSTALL_APP" == "1" ]]; then
 echo "▶︎ installing to $APP_DST"
 
 # Kill any *previously running* Delete Fix processes before swapping the
@@ -367,12 +388,18 @@ then
   echo "▌ ⚠ Desktop 바로가기 생성 생략 (Finder 권한). /Applications/Delete Fix.app 은 설치됨."
 fi
 
+fi
+
 if [[ "$DO_ZIP" == "1" ]]; then
   OUT_ZIP="build/Delete-Fix.zip"
   /usr/bin/ditto -c -k --keepParent "$APP_SRC" "$OUT_ZIP"
   echo "▶︎ wrote $OUT_ZIP (send this zip to your Apple dev team for ad-hoc install)"
 fi
 
-echo "✓ Done. Launch: Applications, Desktop (${DESKTOP_LATEST_NAME}), or Spotlight."
-echo "▶︎ opening Delete Fix…"
-open "$APP_DST"
+if [[ "$INSTALL_APP" == "1" ]]; then
+  echo "✓ Done. Launch: Applications, Desktop (${DESKTOP_LATEST_NAME}), or Spotlight."
+  echo "▶︎ opening Delete Fix…"
+  open "$APP_DST"
+else
+  echo "✓ Notarized artifact ready: $APP_SRC"
+fi
