@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+set -euo pipefail
+"$(git rev-parse --show-toplevel)/scripts/require_mainline.sh"
