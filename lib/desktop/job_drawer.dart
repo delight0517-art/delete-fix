@@ -514,7 +514,9 @@ class _RunningSubtitleState extends State<_RunningSubtitle> {
   @override
   void initState() {
     super.initState();
-    _tick = Timer.periodic(const Duration(milliseconds: 700), (_) {
+    // The subtitle only displays whole seconds; a sub-second rebuild cannot
+    // change its text and needlessly schedules extra Flutter frames.
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
   }
