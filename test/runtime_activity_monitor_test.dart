@@ -35,7 +35,7 @@ void main() {
           processIds: <int>[55018],
         ),
         readActivity: () => <String, int>{
-          'expectedHeavy': 1,
+          'expected_heavy': 1,
           'private-operation-name': 5,
         },
         readLifecycle: () => 'resumed',
@@ -62,7 +62,7 @@ void main() {
       expect(rows.last['lifecycle'], 'resumed');
       expect(rows.last['activeOperationCount'], 6);
       expect(rows.last['activityByWorkload'], <String, int>{
-        'expectedHeavy': 1,
+        'expected_heavy': 1,
       });
       expect(file.lengthSync(), lessThanOrEqualTo(512 * 1024));
       expect(

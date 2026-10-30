@@ -341,7 +341,7 @@ class RuntimeActivityMonitor {
   static Map<String, int> _activeWorkloadCounts() {
     final Map<String, int> counts = <String, int>{};
     for (final operation in LagOperationTracker.instance.activeOperations) {
-      final String key = operation.workloadClass.name;
+      final String key = operation.workloadClass.label;
       counts[key] = (counts[key] ?? 0) + 1;
     }
     return counts;
@@ -357,9 +357,9 @@ class RuntimeActivityMonitor {
 
   static Map<String, int> _safeActivity(Map<String, int> activity) {
     const Set<String> allowed = <String>{
-      'expectedHeavy',
+      'expected_heavy',
       'maintenance',
-      'unexpectedJank',
+      'unexpected_jank',
     };
     return <String, int>{
       for (final MapEntry<String, int> entry in activity.entries)

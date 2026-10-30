@@ -309,7 +309,10 @@ class _ActiveBuildCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(999),
             child: LinearProgressIndicator(
               minHeight: 10,
-              value: hasJob ? progress / 100 : null,
+              // An indeterminate bar animates continuously while the panel
+              // says "대기". Keep the idle state visually empty and reserve
+              // progress updates for real jobs.
+              value: hasJob ? progress / 100 : 0,
               backgroundColor: Colors.white,
               color: accent,
             ),
