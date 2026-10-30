@@ -162,6 +162,8 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
   DateTime? _devicesAt;
   DateTime? _appsAt;
   Timer? _relativeTimeTicker;
+  Timer? _deviceDiscoveryTicker;
+  DateTime? _lastAutomaticTunnelWarmup;
   _TopTab _tab = _TopTab.iphone;
 
   /// Shown in the app bar — comes from PackageInfo (build_release.sh sets build-number).
@@ -356,6 +358,15 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     // home screen every second. Live job rows have their own lighter tickers.
     _relativeTimeTicker = Timer.periodic(const Duration(seconds: 10), (_) {
       if (mounted) setState(() {});
+    });
+    _deviceDiscoveryTicker = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (!mounted ||
+          _tab != _TopTab.iphone ||
+          _loadingDevices ||
+          JobController.instance.hasRunningIosCoreDeviceContention) {
+        return;
+      }
+      unawaited(_refreshDevices(automatic: true));
     });
     unawaited(_loadPackageLabel());
   }
@@ -774,6 +785,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     MacStorageHogsSheetHost.unregister();
     RunningAppsService.instance.stop();
     _relativeTimeTicker?.cancel();
+    _deviceDiscoveryTicker?.cancel();
     _searchController.dispose();
     if (Platform.isMacOS) {
       unawaited(LauncherIpc.unregisterMain());
@@ -925,13 +937,13 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     // #endregion
   }
 
-  Future<void> _refreshDevices() async {
+  Future<void> _refreshDevices({bool automatic = false}) async {
     final Future<void>? peer = _devicesRefreshGate;
     if (peer != null) {
       await peer;
       return;
     }
-    final Future<void> mine = _refreshDevicesBody();
+    final Future<void> mine = _refreshDevicesBody(automatic: automatic);
     _devicesRefreshGate = mine;
     try {
       await mine;
@@ -942,7 +954,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     }
   }
 
-  Future<void> _refreshDevicesBody() async {
+  Future<void> _refreshDevicesBody({required bool automatic}) async {
     if (IosSimulatorModeController.instance.active) {
       await _applySimulatorModeUi();
       return;
@@ -995,7 +1007,11 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
 
       if (parsedPhysical.isNotEmpty &&
           tunnelReady.isEmpty &&
-          !JobController.instance.hasRunningIosHeavyContention) {
+          !JobController.instance.hasRunningIosHeavyContention &&
+          (!automatic ||
+              _lastAutomaticTunnelWarmup == null ||
+              DateTime.now().difference(_lastAutomaticTunnelWarmup!) >=
+                  const Duration(minutes: 5))) {
         final SystemPressureSnapshot bootRam =
             await SystemPressureProbe.sample();
         final bool skipWarmup =
@@ -1016,6 +1032,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
               .take(4)
               .toList();
           if (warmIds.isNotEmpty) {
+            if (automatic) _lastAutomaticTunnelWarmup = DateTime.now();
             didColdTunnelWarmup = true;
             await SilentLog.info(
               'coredevice_cold_tunnel_warmup',
@@ -1144,6 +1161,16 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
                 '앱 목록 새로고침을 건너뜁니다 — 작업이 끝나면 자동으로 다시 읽을 수 있어요.\n'
                 '▌ CoreDevice가 끊길 때 자주 나는 타임아웃을 줄이기 위한 **자동 조율**입니다.';
             _appsInventoryOk = _apps.isNotEmpty;
+          });
+        } else if (automatic) {
+          await SilentLog.info(
+            'ios_apps_inventory_deferred',
+            'reason=device_tunnel_not_connected path=automatic_device_refresh',
+          );
+          if (!mounted) return;
+          setState(() {
+            _loadingApps = false;
+            _appsInventoryOk = false;
           });
         } else {
           await _refreshApps(resumeDiagnostics: false);
