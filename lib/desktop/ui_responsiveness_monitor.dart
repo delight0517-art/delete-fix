@@ -13,7 +13,8 @@ import 'silent_log.dart';
 import 'system_pressure_probe.dart';
 
 /// Detects UI jank, frame gaps, and CPU spikes; persists episodes for agents.
-class UiResponsivenessMonitor extends ChangeNotifier {
+class UiResponsivenessMonitor extends ChangeNotifier
+    with WidgetsBindingObserver {
   UiResponsivenessMonitor._();
   static final UiResponsivenessMonitor instance = UiResponsivenessMonitor._();
 
@@ -40,6 +41,7 @@ class UiResponsivenessMonitor extends ChangeNotifier {
   double? _lastCpuPercent;
   Timer? _cpuTimer;
   bool _overlayDismissed = false;
+  bool _appResumed = true;
 
   bool get overlayVisible {
     final LagEpisode? ep = _openEpisode;
@@ -57,6 +59,9 @@ class UiResponsivenessMonitor extends ChangeNotifier {
   LagEpisode? get openEpisode => _openEpisode;
   double? get lastCpuPercent => _lastCpuPercent;
 
+  @visibleForTesting
+  bool get debugIsAppResumed => _appResumed;
+
   void dismissOverlay() {
     _overlayDismissed = true;
     notifyListeners();
@@ -65,8 +70,22 @@ class UiResponsivenessMonitor extends ChangeNotifier {
   Future<void> bootstrap() async {
     if (_bootstrapped) return;
     _bootstrapped = true;
+    WidgetsBinding.instance.addObserver(this);
+    _appResumed =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     _hookTimings();
     LagOperationTracker.instance.addListener(_onOpsChanged);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final bool resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
+    // A frame gap spanning app suspension is not time spent blocked in UI.
+    // Reset the baseline so the first frame after wake cannot trigger a false lag report.
+    _lastFrameEndWall = null;
+    _consecutiveSlowFrames = 0;
   }
 
   void _hookTimings() {
@@ -87,6 +106,7 @@ class UiResponsivenessMonitor extends ChangeNotifier {
   }
 
   void _onTimings(List<FrameTiming> timings) {
+    if (!_appResumed) return;
     for (final FrameTiming t in timings) {
       final int frameEndUs =
           t.timestampInMicroseconds(FramePhase.rasterFinishWallTime);
