@@ -24,8 +24,15 @@ void main() {
       final RuntimeActivityMonitor monitor = RuntimeActivityMonitor(
         logDirectory: root,
         processId: () => 55018,
-        readMetrics: () async =>
-            (cpuMicros: 2000000, rssBytes: 4096, pid: 55018, parentPid: 1),
+        readMetrics: () async => (
+          cpuMicros: 2000000,
+          rssBytes: 4096,
+          pid: 55018,
+          parentPid: 1,
+          cpuMicrosByPid: <int, int>{55018: 2000000},
+          processCount: 1,
+          processIds: <int>[55018],
+        ),
         readActivity: () => <String, int>{
           'expectedHeavy': 1,
           'private-operation-name': 5,
@@ -43,6 +50,8 @@ void main() {
       expect(rows, hasLength(2));
       expect(rows.last['cpuPercent'], 0);
       expect(rows.last['rssBytes'], 4096);
+      expect(rows.last['ownedProcessCount'], 1);
+      expect(rows.last['ownedProcessPids'], <int>[55018]);
       expect(rows.last['processOwner'], <String, dynamic>{
         'app': 'Delete Fix',
         'bundleId': 'dev.rogan.deletefix',
@@ -63,19 +72,89 @@ void main() {
   );
 
   test('parses process CPU time and resident memory safely', () {
-    expect(
-      RuntimeActivityMonitor.parseMacPsOutput('55018 1 01:02:03.50 2048'),
-      (cpuMicros: 3723500000, rssBytes: 2048 * 1024, pid: 55018, parentPid: 1),
-    );
+    final RuntimeProcessMetrics? metrics =
+        RuntimeActivityMonitor.parseMacPsOutput('55018 1 01:02:03.50 2048');
+    expect(metrics?.cpuMicros, 3723500000);
+    expect(metrics?.rssBytes, 2048 * 1024);
+    expect(metrics?.pid, 55018);
+    expect(metrics?.parentPid, 1);
+    expect(metrics?.cpuMicrosByPid[55018], 3723500000);
+    expect(metrics?.processCount, 1);
+    expect(metrics?.processIds, <int>[55018]);
     expect(RuntimeActivityMonitor.parseMacPsOutput('invalid 2'), isNull);
+  });
+
+  test(
+    'attributes descendant CPU and memory without including unrelated apps',
+    () {
+      const String snapshot = '''
+100 1 00:00.10 1024
+200 100 00:00.20 2048
+201 200 00:00.30 4096
+300 1 10:00.00 8192
+''';
+      final RuntimeProcessMetrics? metrics =
+          RuntimeActivityMonitor.parseMacPsSnapshot(snapshot, rootPid: 100);
+
+      expect(metrics, isNotNull);
+      expect(metrics!.pid, 100);
+      expect(metrics.parentPid, 1);
+      expect(metrics.processCount, 3);
+      expect(metrics.processIds, <int>[100, 200, 201]);
+      expect(metrics.cpuMicrosByPid, <int, int>{
+        100: 100000,
+        200: 200000,
+        201: 300000,
+      });
+      expect(metrics.rssBytes, (1024 + 2048 + 4096) * 1024);
+    },
+  );
+
+  test('uses per-process CPU deltas for the owned process tree', () async {
+    DateTime at = DateTime(2026, 10, 30);
+    final Map<int, int> cpu = <int, int>{42: 10000000, 43: 20000000};
+    final RuntimeActivityMonitor monitor = RuntimeActivityMonitor(
+      logDirectory: root,
+      processId: () => 42,
+      readMetrics: () async => (
+        cpuMicros: cpu.values.fold<int>(0, (int sum, int value) => sum + value),
+        rssBytes: 8192,
+        pid: 42,
+        parentPid: 1,
+        cpuMicrosByPid: Map<int, int>.of(cpu),
+        processCount: 2,
+        processIds: <int>[42, 43],
+      ),
+      now: () => at,
+    );
+
+    expect(await monitor.sampleNow(), isTrue);
+    cpu[42] = 11000000;
+    cpu[43] = 22000000;
+    at = at.add(const Duration(seconds: 1));
+    expect(await monitor.sampleNow(), isTrue);
+    final File file = File('${root.path}/runtime-activity-2026-10-30.jsonl');
+    final List<Map<String, dynamic>> rows = (await file.readAsLines())
+        .map((String line) => jsonDecode(line) as Map<String, dynamic>)
+        .toList();
+    expect(rows.last['cpuPercent'], 300);
+    expect(rows.last['ownedProcessCount'], 2);
+    expect(rows.last['ownedProcessPids'], <int>[42, 43]);
   });
 
   test('does not attribute a different process to Delete Fix', () async {
     final RuntimeActivityMonitor monitor = RuntimeActivityMonitor(
       logDirectory: root,
       processId: () => 42,
-      readMetrics: () async =>
-          (cpuMicros: 1, rssBytes: 1024, pid: 43, parentPid: 42),
+      readMetrics: () async => (
+        cpuMicros: 1,
+        rssBytes: 1024,
+        pid: 43,
+        parentPid: 42,
+        cpuMicrosByPid: <int, int>{43: 1},
+        processCount: 1,
+        processIds: <int>[43],
+      ),
       now: () => DateTime.now(),
     );
 

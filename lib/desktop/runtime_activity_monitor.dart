@@ -11,6 +11,9 @@ typedef RuntimeProcessMetrics = ({
   int rssBytes,
   int pid,
   int? parentPid,
+  Map<int, int> cpuMicrosByPid,
+  int processCount,
+  List<int> processIds,
 });
 
 /// Low-rate, local-only process metrics for diagnosing battery and UI reports.
@@ -51,7 +54,7 @@ class RuntimeActivityMonitor {
 
   Timer? _timer;
   bool _sampling = false;
-  int? _previousCpuMicros;
+  Map<int, int> _previousCpuMicrosByPid = <int, int>{};
   DateTime? _previousAt;
   String? _lastPrunedDay;
 
@@ -80,18 +83,20 @@ class RuntimeActivityMonitor {
       final int? elapsedMicros = _previousAt == null
           ? null
           : at.difference(_previousAt!).inMicroseconds;
-      final int? cpuDeltaMicros = _previousCpuMicros == null
-          ? null
-          : metrics.cpuMicros - _previousCpuMicros!;
+      int cpuDeltaMicros = 0;
+      bool hasCpuBaseline = false;
+      for (final MapEntry<int, int> entry in metrics.cpuMicrosByPid.entries) {
+        final int? previous = _previousCpuMicrosByPid[entry.key];
+        if (previous == null || entry.value < previous) continue;
+        hasCpuBaseline = true;
+        cpuDeltaMicros += entry.value - previous;
+      }
       final double? cpuPercent =
-          elapsedMicros == null ||
-              elapsedMicros <= 0 ||
-              cpuDeltaMicros == null ||
-              cpuDeltaMicros < 0
+          elapsedMicros == null || elapsedMicros <= 0 || !hasCpuBaseline
           ? null
           : cpuDeltaMicros * 100 / elapsedMicros;
       _previousAt = at;
-      _previousCpuMicros = metrics.cpuMicros;
+      _previousCpuMicrosByPid = Map<int, int>.of(metrics.cpuMicrosByPid);
 
       final Map<String, int> activity = _readActivity();
       final Map<String, dynamic> row = <String, dynamic>{
@@ -107,6 +112,12 @@ class RuntimeActivityMonitor {
             : double.parse(cpuPercent.toStringAsFixed(1)),
         'cpuUnit': 'logical-core-percent',
         'rssBytes': metrics.rssBytes,
+        'ownedProcessCount': metrics.processCount,
+        'ownedProcessPids': metrics.processIds.take(20).toList(),
+        'omittedOwnedProcessCount': (metrics.processCount - 20).clamp(
+          0,
+          metrics.processCount,
+        ),
         'lifecycle': _safeLifecycle(_readLifecycle()),
         'activeOperationCount': activity.values.fold<int>(
           0,
@@ -183,6 +194,76 @@ class RuntimeActivityMonitor {
       rssBytes: rssKb * 1024,
       pid: processId,
       parentPid: parentPid,
+      cpuMicrosByPid: <int, int>{processId: cpuMicros},
+      processCount: 1,
+      processIds: <int>[processId],
+    );
+  }
+
+  /// Parses the privacy-minimal process snapshot and attributes only the root
+  /// process and its current descendants. No names, paths, or arguments are
+  /// requested from `ps`.
+  static RuntimeProcessMetrics? parseMacPsSnapshot(
+    String output, {
+    required int rootPid,
+  }) {
+    final Map<int, ({int parentPid, int cpuMicros, int rssBytes})> rows =
+        <int, ({int parentPid, int cpuMicros, int rssBytes})>{};
+    for (final String raw in output.split('\n')) {
+      final List<String> fields = raw.trim().split(RegExp(r'\s+'));
+      if (fields.length < 4) continue;
+      final int? processId = int.tryParse(fields[0]);
+      final int? parentPid = int.tryParse(fields[1]);
+      final int? cpuMicros = _parseCpuTime(fields[2]);
+      final int? rssKb = int.tryParse(fields[3]);
+      if (processId == null ||
+          processId <= 0 ||
+          parentPid == null ||
+          parentPid < 0 ||
+          cpuMicros == null ||
+          rssKb == null ||
+          rssKb < 0) {
+        continue;
+      }
+      rows[processId] = (
+        parentPid: parentPid,
+        cpuMicros: cpuMicros,
+        rssBytes: rssKb * 1024,
+      );
+    }
+    final root = rows[rootPid];
+    if (root == null) return null;
+    final Map<int, List<int>> children = <int, List<int>>{};
+    for (final MapEntry<int, ({int parentPid, int cpuMicros, int rssBytes})> row
+        in rows.entries) {
+      children.putIfAbsent(row.value.parentPid, () => <int>[]).add(row.key);
+    }
+    final Set<int> owned = <int>{rootPid};
+    final List<int> pending = <int>[rootPid];
+    while (pending.isNotEmpty) {
+      final int parent = pending.removeLast();
+      for (final int child in children[parent] ?? const <int>[]) {
+        if (owned.add(child)) pending.add(child);
+      }
+    }
+    final Map<int, int> cpuByPid = <int, int>{
+      for (final int processId in owned) processId: rows[processId]!.cpuMicros,
+    };
+    final List<int> pids = owned.toList()..sort();
+    return (
+      cpuMicros: cpuByPid.values.fold<int>(
+        0,
+        (int total, int value) => total + value,
+      ),
+      rssBytes: owned.fold<int>(
+        0,
+        (int total, int processId) => total + rows[processId]!.rssBytes,
+      ),
+      pid: rootPid,
+      parentPid: root.parentPid,
+      cpuMicrosByPid: cpuByPid,
+      processCount: owned.length,
+      processIds: pids,
     );
   }
 
@@ -207,8 +288,7 @@ class RuntimeActivityMonitor {
   static Future<RuntimeProcessMetrics?> _readMacMetrics() async {
     if (!Platform.isMacOS) return null;
     final ProcessResult result = await Process.run('/bin/ps', <String>[
-      '-p',
-      '$pid',
+      '-A',
       '-o',
       'pid=',
       '-o',
@@ -219,7 +299,7 @@ class RuntimeActivityMonitor {
       'rss=',
     ]);
     if (result.exitCode != 0) return null;
-    return parseMacPsOutput(result.stdout.toString());
+    return parseMacPsSnapshot(result.stdout.toString(), rootPid: pid);
   }
 
   static Map<String, int> _activeWorkloadCounts() {
