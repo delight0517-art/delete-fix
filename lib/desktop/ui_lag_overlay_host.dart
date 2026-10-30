@@ -18,13 +18,20 @@ class UiLagOverlayHost extends StatefulWidget {
   State<UiLagOverlayHost> createState() => _UiLagOverlayHostState();
 }
 
-class _UiLagOverlayHostState extends State<UiLagOverlayHost> {
+class _UiLagOverlayHostState extends State<UiLagOverlayHost>
+    with WidgetsBindingObserver {
   Timer? _heavyPoll;
   Timer? _elapsedTick;
+  bool _appIsResumed = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final AppLifecycleState? lifecycleState =
+        WidgetsBinding.instance.lifecycleState;
+    _appIsResumed = lifecycleState == null ||
+        lifecycleState == AppLifecycleState.resumed;
     UiResponsivenessMonitor.instance.addListener(_onMonitor);
     LagOperationTracker.instance.addListener(_onMonitor);
     _heavyPoll = Timer.periodic(const Duration(seconds: 3), (_) {
@@ -35,11 +42,20 @@ class _UiLagOverlayHostState extends State<UiLagOverlayHost> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _heavyPoll?.cancel();
     _elapsedTick?.cancel();
     UiResponsivenessMonitor.instance.removeListener(_onMonitor);
     LagOperationTracker.instance.removeListener(_onMonitor);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final bool resumed = state == AppLifecycleState.resumed;
+    if (_appIsResumed == resumed) return;
+    _appIsResumed = resumed;
+    if (mounted) setState(() {});
   }
 
   void _onMonitor() {
@@ -61,20 +77,24 @@ class _UiLagOverlayHostState extends State<UiLagOverlayHost> {
   @override
   Widget build(BuildContext context) {
     final bool show = UiResponsivenessMonitor.instance.overlayVisible;
-    return Stack(
-      fit: StackFit.expand,
-      children: <Widget>[
-        widget.child,
-        if (show)
-          Positioned.fill(
-            child: _LagOverlayPanel(
-              episode: UiResponsivenessMonitor.instance.openEpisode,
-              primaryOp: LagOperationTracker.instance.primaryOperation,
-              cpuPercent: UiResponsivenessMonitor.instance.lastCpuPercent,
-              onDismiss: UiResponsivenessMonitor.instance.dismissOverlay,
+    return TickerMode(
+      key: const ValueKey<String>('ui-lag-overlay-lifecycle-ticker-mode'),
+      enabled: _appIsResumed,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          widget.child,
+          if (show)
+            Positioned.fill(
+              child: _LagOverlayPanel(
+                episode: UiResponsivenessMonitor.instance.openEpisode,
+                primaryOp: LagOperationTracker.instance.primaryOperation,
+                cpuPercent: UiResponsivenessMonitor.instance.lastCpuPercent,
+                onDismiss: UiResponsivenessMonitor.instance.dismissOverlay,
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
