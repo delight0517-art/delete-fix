@@ -53,7 +53,7 @@ class RunningAppsService extends ChangeNotifier {
   bool get busy => _busy;
 
   /// Begin auto-refresh every [interval]. Safe to call repeatedly.
-  void start({Duration interval = const Duration(seconds: 12)}) {
+  void start({Duration interval = const Duration(seconds: 60)}) {
     _timer?.cancel();
     refresh();
     _timer = Timer.periodic(interval, (_) => refresh(silentBusy: true));
