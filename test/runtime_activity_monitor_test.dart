@@ -22,7 +22,8 @@ void main() {
     () async {
       final RuntimeActivityMonitor monitor = RuntimeActivityMonitor(
         logDirectory: root,
-        readMetrics: () async => (cpuMicros: 2000000, rssBytes: 4096),
+        readMetrics: () async =>
+            (cpuMicros: 2000000, rssBytes: 4096, pid: 55018, parentPid: 1),
         readActivity: () => <String, int>{
           'expectedHeavy': 1,
           'private-operation-name': 5,
@@ -40,6 +41,12 @@ void main() {
       expect(rows, hasLength(2));
       expect(rows.last['cpuPercent'], 0);
       expect(rows.last['rssBytes'], 4096);
+      expect(rows.last['processOwner'], <String, dynamic>{
+        'app': 'Delete Fix',
+        'bundleId': 'dev.rogan.deletefix',
+        'pid': 55018,
+        'parentPid': 1,
+      });
       expect(rows.last['lifecycle'], 'resumed');
       expect(rows.last['activeOperationCount'], 6);
       expect(rows.last['activityByWorkload'], <String, int>{
@@ -54,10 +61,10 @@ void main() {
   );
 
   test('parses process CPU time and resident memory safely', () {
-    expect(RuntimeActivityMonitor.parseMacPsOutput('01:02:03.50 2048'), (
-      cpuMicros: 3723500000,
-      rssBytes: 2048 * 1024,
-    ));
+    expect(
+      RuntimeActivityMonitor.parseMacPsOutput('55018 1 01:02:03.50 2048'),
+      (cpuMicros: 3723500000, rssBytes: 2048 * 1024, pid: 55018, parentPid: 1),
+    );
     expect(RuntimeActivityMonitor.parseMacPsOutput('invalid 2'), isNull);
   });
 }

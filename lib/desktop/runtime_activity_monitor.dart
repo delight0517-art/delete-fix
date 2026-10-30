@@ -6,10 +6,16 @@ import 'package:flutter/widgets.dart';
 
 import 'lag_operation_tracker.dart';
 
-typedef RuntimeProcessMetrics = ({int cpuMicros, int rssBytes});
+typedef RuntimeProcessMetrics = ({
+  int cpuMicros,
+  int rssBytes,
+  int pid,
+  int? parentPid,
+});
 
 /// Low-rate, local-only process metrics for diagnosing battery and UI reports.
-/// Records no operation names, paths, command arguments, or account/device IDs.
+/// Records process identity only to correlate CPU with this app's own process;
+/// no operation names, paths, command arguments, or account/device IDs.
 class RuntimeActivityMonitor {
   RuntimeActivityMonitor({
     required this.logDirectory,
@@ -85,6 +91,12 @@ class RuntimeActivityMonitor {
       final Map<String, int> activity = _readActivity();
       final Map<String, dynamic> row = <String, dynamic>{
         'at': at.toIso8601String(),
+        'processOwner': <String, dynamic>{
+          'app': 'Delete Fix',
+          'bundleId': 'dev.rogan.deletefix',
+          'pid': metrics.pid,
+          if (metrics.parentPid != null) 'parentPid': metrics.parentPid,
+        },
         'cpuPercent': cpuPercent == null
             ? null
             : double.parse(cpuPercent.toStringAsFixed(1)),
@@ -147,11 +159,26 @@ class RuntimeActivityMonitor {
 
   static RuntimeProcessMetrics? parseMacPsOutput(String output) {
     final List<String> fields = output.trim().split(RegExp(r'\s+'));
-    if (fields.length < 2) return null;
-    final int? cpuMicros = _parseCpuTime(fields[0]);
-    final int? rssKb = int.tryParse(fields[1]);
-    if (cpuMicros == null || rssKb == null || rssKb < 0) return null;
-    return (cpuMicros: cpuMicros, rssBytes: rssKb * 1024);
+    if (fields.length < 4) return null;
+    final int? processId = int.tryParse(fields[0]);
+    final int? parentPid = int.tryParse(fields[1]);
+    final int? cpuMicros = _parseCpuTime(fields[2]);
+    final int? rssKb = int.tryParse(fields[3]);
+    if (processId == null ||
+        processId <= 0 ||
+        parentPid == null ||
+        parentPid < 0 ||
+        cpuMicros == null ||
+        rssKb == null ||
+        rssKb < 0) {
+      return null;
+    }
+    return (
+      cpuMicros: cpuMicros,
+      rssBytes: rssKb * 1024,
+      pid: processId,
+      parentPid: parentPid,
+    );
   }
 
   static int? _parseCpuTime(String value) {
@@ -177,6 +204,10 @@ class RuntimeActivityMonitor {
     final ProcessResult result = await Process.run('/bin/ps', <String>[
       '-p',
       '$pid',
+      '-o',
+      'pid=',
+      '-o',
+      'ppid=',
       '-o',
       'time=',
       '-o',
