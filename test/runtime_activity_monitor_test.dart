@@ -30,6 +30,7 @@ void main() {
           pid: 55018,
           parentPid: 1,
           cpuMicrosByPid: <int, int>{55018: 2000000},
+          processStartByPid: <int, String?>{55018: 'Thu Oct 30 14:00:00 2026'},
           processCount: 1,
           processIds: <int>[55018],
         ),
@@ -88,10 +89,10 @@ void main() {
     'attributes descendant CPU and memory without including unrelated apps',
     () {
       const String snapshot = '''
-100 1 00:00.10 1024
-200 100 00:00.20 2048
-201 200 00:00.30 4096
-300 1 10:00.00 8192
+100 1 00:00.10 1024 Thu Oct 30 14:00:00 2026
+200 100 00:00.20 2048 Thu Oct 30 14:00:01 2026
+201 200 00:00.30 4096 Thu Oct 30 14:00:02 2026
+300 1 10:00.00 8192 Thu Oct 30 13:00:00 2026
 ''';
       final RuntimeProcessMetrics? metrics =
           RuntimeActivityMonitor.parseMacPsSnapshot(snapshot, rootPid: 100);
@@ -106,6 +107,11 @@ void main() {
         200: 200000,
         201: 300000,
       });
+      expect(metrics.processStartByPid, <int, String?>{
+        100: 'Thu Oct 30 14:00:00 2026',
+        200: 'Thu Oct 30 14:00:01 2026',
+        201: 'Thu Oct 30 14:00:02 2026',
+      });
       expect(metrics.rssBytes, (1024 + 2048 + 4096) * 1024);
     },
   );
@@ -113,6 +119,10 @@ void main() {
   test('uses per-process CPU deltas for the owned process tree', () async {
     DateTime at = DateTime(2026, 10, 30);
     final Map<int, int> cpu = <int, int>{42: 10000000, 43: 20000000};
+    final Map<int, String?> starts = <int, String?>{
+      42: 'Thu Oct 30 14:00:00 2026',
+      43: 'Thu Oct 30 14:00:01 2026',
+    };
     final RuntimeActivityMonitor monitor = RuntimeActivityMonitor(
       logDirectory: root,
       processId: () => 42,
@@ -122,6 +132,7 @@ void main() {
         pid: 42,
         parentPid: 1,
         cpuMicrosByPid: Map<int, int>.of(cpu),
+        processStartByPid: Map<int, String?>.of(starts),
         processCount: 2,
         processIds: <int>[42, 43],
       ),
@@ -142,6 +153,41 @@ void main() {
     expect(rows.last['ownedProcessPids'], <int>[42, 43]);
   });
 
+  test('does not carry CPU deltas across reused process IDs', () async {
+    DateTime at = DateTime(2026, 10, 30);
+    int childCpu = 10000000;
+    String childStart = 'Thu Oct 30 14:00:00 2026';
+    final RuntimeActivityMonitor monitor = RuntimeActivityMonitor(
+      logDirectory: root,
+      processId: () => 42,
+      readMetrics: () async => (
+        cpuMicros: 0,
+        rssBytes: 8192,
+        pid: 42,
+        parentPid: 1,
+        cpuMicrosByPid: <int, int>{42: 10000000, 43: childCpu},
+        processStartByPid: <int, String?>{
+          42: 'Thu Oct 30 13:00:00 2026',
+          43: childStart,
+        },
+        processCount: 2,
+        processIds: <int>[42, 43],
+      ),
+      now: () => at,
+    );
+
+    expect(await monitor.sampleNow(), isTrue);
+    childCpu = 60000000;
+    childStart = 'Thu Oct 30 14:01:00 2026';
+    at = at.add(const Duration(seconds: 1));
+    expect(await monitor.sampleNow(), isTrue);
+    final File file = File('${root.path}/runtime-activity-2026-10-30.jsonl');
+    final List<Map<String, dynamic>> rows = (await file.readAsLines())
+        .map((String line) => jsonDecode(line) as Map<String, dynamic>)
+        .toList();
+    expect(rows.last['cpuPercent'], 0);
+  });
+
   test('does not attribute a different process to Delete Fix', () async {
     final RuntimeActivityMonitor monitor = RuntimeActivityMonitor(
       logDirectory: root,
@@ -152,6 +198,7 @@ void main() {
         pid: 43,
         parentPid: 42,
         cpuMicrosByPid: <int, int>{43: 1},
+        processStartByPid: <int, String?>{43: 'Thu Oct 30 14:00:00 2026'},
         processCount: 1,
         processIds: <int>[43],
       ),

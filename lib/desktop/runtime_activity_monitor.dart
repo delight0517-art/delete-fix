@@ -12,6 +12,7 @@ typedef RuntimeProcessMetrics = ({
   int pid,
   int? parentPid,
   Map<int, int> cpuMicrosByPid,
+  Map<int, String?> processStartByPid,
   int processCount,
   List<int> processIds,
 });
@@ -55,6 +56,7 @@ class RuntimeActivityMonitor {
   Timer? _timer;
   bool _sampling = false;
   Map<int, int> _previousCpuMicrosByPid = <int, int>{};
+  Map<int, String?> _previousProcessStartByPid = <int, String?>{};
   DateTime? _previousAt;
   String? _lastPrunedDay;
 
@@ -87,7 +89,13 @@ class RuntimeActivityMonitor {
       bool hasCpuBaseline = false;
       for (final MapEntry<int, int> entry in metrics.cpuMicrosByPid.entries) {
         final int? previous = _previousCpuMicrosByPid[entry.key];
-        if (previous == null || entry.value < previous) continue;
+        final String? start = metrics.processStartByPid[entry.key];
+        if (previous == null ||
+            start == null ||
+            _previousProcessStartByPid[entry.key] != start ||
+            entry.value < previous) {
+          continue;
+        }
         hasCpuBaseline = true;
         cpuDeltaMicros += entry.value - previous;
       }
@@ -97,6 +105,9 @@ class RuntimeActivityMonitor {
           : cpuDeltaMicros * 100 / elapsedMicros;
       _previousAt = at;
       _previousCpuMicrosByPid = Map<int, int>.of(metrics.cpuMicrosByPid);
+      _previousProcessStartByPid = Map<int, String?>.of(
+        metrics.processStartByPid,
+      );
 
       final Map<String, int> activity = _readActivity();
       final Map<String, dynamic> row = <String, dynamic>{
@@ -195,6 +206,7 @@ class RuntimeActivityMonitor {
       pid: processId,
       parentPid: parentPid,
       cpuMicrosByPid: <int, int>{processId: cpuMicros},
+      processStartByPid: const <int, String?>{},
       processCount: 1,
       processIds: <int>[processId],
     );
@@ -207,15 +219,27 @@ class RuntimeActivityMonitor {
     String output, {
     required int rootPid,
   }) {
-    final Map<int, ({int parentPid, int cpuMicros, int rssBytes})> rows =
-        <int, ({int parentPid, int cpuMicros, int rssBytes})>{};
+    final Map<
+      int,
+      ({int parentPid, int cpuMicros, int rssBytes, String? processStart})
+    >
+    rows =
+        <
+          int,
+          ({int parentPid, int cpuMicros, int rssBytes, String? processStart})
+        >{};
     for (final String raw in output.split('\n')) {
-      final List<String> fields = raw.trim().split(RegExp(r'\s+'));
-      if (fields.length < 4) continue;
-      final int? processId = int.tryParse(fields[0]);
-      final int? parentPid = int.tryParse(fields[1]);
-      final int? cpuMicros = _parseCpuTime(fields[2]);
-      final int? rssKb = int.tryParse(fields[3]);
+      final RegExpMatch? match = RegExp(
+        r'^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s*(.*)$',
+      ).firstMatch(raw);
+      if (match == null) continue;
+      final int? processId = int.tryParse(match.group(1)!);
+      final int? parentPid = int.tryParse(match.group(2)!);
+      final int? cpuMicros = _parseCpuTime(match.group(3)!);
+      final int? rssKb = int.tryParse(match.group(4)!);
+      final String? processStart = match.group(5)!.trim().isEmpty
+          ? null
+          : match.group(5)!.trim();
       if (processId == null ||
           processId <= 0 ||
           parentPid == null ||
@@ -229,12 +253,17 @@ class RuntimeActivityMonitor {
         parentPid: parentPid,
         cpuMicros: cpuMicros,
         rssBytes: rssKb * 1024,
+        processStart: processStart,
       );
     }
     final root = rows[rootPid];
     if (root == null) return null;
     final Map<int, List<int>> children = <int, List<int>>{};
-    for (final MapEntry<int, ({int parentPid, int cpuMicros, int rssBytes})> row
+    for (final MapEntry<
+          int,
+          ({int parentPid, int cpuMicros, int rssBytes, String? processStart})
+        >
+        row
         in rows.entries) {
       children.putIfAbsent(row.value.parentPid, () => <int>[]).add(row.key);
     }
@@ -249,6 +278,10 @@ class RuntimeActivityMonitor {
     final Map<int, int> cpuByPid = <int, int>{
       for (final int processId in owned) processId: rows[processId]!.cpuMicros,
     };
+    final Map<int, String?> startsByPid = <int, String?>{
+      for (final int processId in owned)
+        processId: rows[processId]!.processStart,
+    };
     final List<int> pids = owned.toList()..sort();
     return (
       cpuMicros: cpuByPid.values.fold<int>(
@@ -262,6 +295,7 @@ class RuntimeActivityMonitor {
       pid: rootPid,
       parentPid: root.parentPid,
       cpuMicrosByPid: cpuByPid,
+      processStartByPid: startsByPid,
       processCount: owned.length,
       processIds: pids,
     );
@@ -297,6 +331,8 @@ class RuntimeActivityMonitor {
       'time=',
       '-o',
       'rss=',
+      '-o',
+      'lstart=',
     ]);
     if (result.exitCode != 0) return null;
     return parseMacPsSnapshot(result.stdout.toString(), rootPid: pid);
