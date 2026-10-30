@@ -248,143 +248,138 @@ class _MacAppsTabState extends State<MacAppsTab> {
       },
       child: Stack(
         children: <Widget>[
-          SingleChildScrollView(
+          ListView(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                _MacCommandCenter(
+            children: <Widget>[
+              _MacCommandCenter(
+                projects: projects,
+                appCount: store.apps.length,
+                matchedCount: matchedCount,
+                scannedAt: store.scannedAt,
+                scanning: store.scanning,
+                done: store.progressDone,
+                total: store.progressTotal,
+                onlyMineActive: _onlyMine,
+                onRescanApps: store.rescan,
+                runningPanel: _RunningNowPanel(
+                  running: RunningAppsService.instance.apps,
+                  busy: RunningAppsService.instance.busy,
+                  lastAt: RunningAppsService.instance.lastAt,
                   projects: projects,
-                  appCount: store.apps.length,
-                  matchedCount: matchedCount,
-                  scannedAt: store.scannedAt,
-                  scanning: store.scanning,
-                  done: store.progressDone,
-                  total: store.progressTotal,
+                  onRefresh: () => unawaitedWithLog(
+                    RunningAppsService.instance.refresh(),
+                    'mac_running_refresh',
+                  ),
+                  onAdoptIntoScan: () => unawaitedWithLog(
+                    MacAppStore.instance.rescan(),
+                    'mac_running_adopt',
+                  ),
                   onlyMineActive: _onlyMine,
-                  onRescanApps: store.rescan,
-                  runningPanel: _RunningNowPanel(
-                    running: RunningAppsService.instance.apps,
-                    busy: RunningAppsService.instance.busy,
-                    lastAt: RunningAppsService.instance.lastAt,
-                    projects: projects,
-                    onRefresh: () => unawaitedWithLog(
-                      RunningAppsService.instance.refresh(),
-                      'mac_running_refresh',
-                    ),
-                    onAdoptIntoScan: () => unawaitedWithLog(
-                      MacAppStore.instance.rescan(),
-                      'mac_running_adopt',
-                    ),
-                    onlyMineActive: _onlyMine,
-                  ),
-                  sourcePanel: SourceRootsPanel(
-                    roots: SourceRoots.instance.roots,
-                    scanning: projStore.scanning,
-                    projects: projects,
-                    projectsWithBuilds: projects
-                        .where((FlutterProject p) => p.recentMacAppPath != null)
-                        .length,
-                    matchedAppCount: matchedCount,
-                    scannedAt: projStore.scannedAt,
-                    currentlyScanning: projStore.currentPath,
-                    foundDuringScan: projStore.foundDuringScan,
-                    focusedRootPath: _focusedRootPath,
-                    onRemove: (String p) async {
-                      await SourceRoots.instance.remove(p);
-                      if (_focusedRootPath == p) {
-                        setState(() => _focusedRootPath = null);
-                      }
-                      unawaitedWithLog(projStore.rescan(), 'mac_remove_root');
-                    },
-                    onRescan: () => unawaitedWithLog(
-                      projStore.rescan(),
-                      'mac_manual_rescan',
-                    ),
-                    onFocus: (String? p) =>
-                        setState(() => _focusedRootPath = p),
-                    onRename: (FlutterProject p, String newName) async {
-                      final String? err = await renameProjectFolder(p, newName);
-                      if (err != null && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(err),
-                            backgroundColor: Colors.red.shade700,
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      } else if (err == null && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('✓ 폴더 이름 변경: $newName'),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                        setState(() {});
-                      }
-                      return err;
-                    },
-                    onTerminalBuildMac: (BuildContext ctx, FlutterProject p) =>
-                        MacBuildTerminal.launchWithSnack(
-                          context: ctx,
-                          project: p,
-                        ),
-                    onCopyMacTerminalRecipe:
-                        (BuildContext ctx, FlutterProject p) => unawaited(
-                          MacBuildTerminal.copyRecipe(project: p, context: ctx),
-                        ),
-                    onBuildHealthScan: () =>
-                        ProjectBuildHealthSheet.show(context),
-                  ),
                 ),
-                const SizedBox(height: 12),
-                const TerminalOnlyBuildBanner(),
-                const SizedBox(height: 12),
-                _OnlyMineToggle(
-                  onlyMine: _onlyMine,
-                  matched: matchedCount,
-                  total: store.apps.length,
-                  hasRoots: SourceRoots.instance.roots.isNotEmpty,
-                  onChanged: (bool v) => setState(() => _onlyMine = v),
-                ),
-                const SizedBox(height: 16),
-                _Filters(
-                  controller: _search,
-                  selected: _selectedPlatforms,
-                  onToggle: (MacAppPlatform p) {
-                    setState(() {
-                      if (_selectedPlatforms.contains(p)) {
-                        _selectedPlatforms.remove(p);
-                      } else {
-                        _selectedPlatforms.add(p);
-                      }
-                    });
+                sourcePanel: SourceRootsPanel(
+                  roots: SourceRoots.instance.roots,
+                  scanning: projStore.scanning,
+                  projects: projects,
+                  projectsWithBuilds: projects
+                      .where((FlutterProject p) => p.recentMacAppPath != null)
+                      .length,
+                  matchedAppCount: matchedCount,
+                  scannedAt: projStore.scannedAt,
+                  currentlyScanning: projStore.currentPath,
+                  foundDuringScan: projStore.foundDuringScan,
+                  focusedRootPath: _focusedRootPath,
+                  onRemove: (String p) async {
+                    await SourceRoots.instance.remove(p);
+                    if (_focusedRootPath == p) {
+                      setState(() => _focusedRootPath = null);
+                    }
+                    unawaitedWithLog(projStore.rescan(), 'mac_remove_root');
                   },
-                ),
-                const SizedBox(height: 12),
-                if (store.apps.isEmpty && !store.scanning)
-                  const _EmptyMacState()
-                else if (apps.isEmpty)
-                  _NoMatchState(
-                    onlyMineActive: _onlyMine || _focusedRootPath != null,
-                    projectsScanning: projStore.scanning,
-                    matchedCount: matchedCount,
-                    onTurnOffOnlyMine: () => setState(() => _onlyMine = false),
-                    onClearFocus: _focusedRootPath == null
-                        ? null
-                        : () => setState(() => _focusedRootPath = null),
-                  )
-                else
-                  for (final MacApp app in apps)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _MacAppCard(
-                        app: app,
-                        matches: matchMacAppToProjects(app, projects),
+                  onRescan: () =>
+                      unawaitedWithLog(projStore.rescan(), 'mac_manual_rescan'),
+                  onFocus: (String? p) => setState(() => _focusedRootPath = p),
+                  onRename: (FlutterProject p, String newName) async {
+                    final String? err = await renameProjectFolder(p, newName);
+                    if (err != null && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(err),
+                          backgroundColor: Colors.red.shade700,
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    } else if (err == null && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('✓ 폴더 이름 변경: $newName'),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                      setState(() {});
+                    }
+                    return err;
+                  },
+                  onTerminalBuildMac: (BuildContext ctx, FlutterProject p) =>
+                      MacBuildTerminal.launchWithSnack(
+                        context: ctx,
+                        project: p,
                       ),
+                  onCopyMacTerminalRecipe:
+                      (BuildContext ctx, FlutterProject p) => unawaited(
+                        MacBuildTerminal.copyRecipe(project: p, context: ctx),
+                      ),
+                  onBuildHealthScan: () =>
+                      ProjectBuildHealthSheet.show(context),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const TerminalOnlyBuildBanner(),
+              const SizedBox(height: 12),
+              _OnlyMineToggle(
+                onlyMine: _onlyMine,
+                matched: matchedCount,
+                total: store.apps.length,
+                hasRoots: SourceRoots.instance.roots.isNotEmpty,
+                onChanged: (bool v) => setState(() => _onlyMine = v),
+              ),
+              const SizedBox(height: 16),
+              _Filters(
+                controller: _search,
+                selected: _selectedPlatforms,
+                onToggle: (MacAppPlatform p) {
+                  setState(() {
+                    if (_selectedPlatforms.contains(p)) {
+                      _selectedPlatforms.remove(p);
+                    } else {
+                      _selectedPlatforms.add(p);
+                    }
+                  });
+                },
+              ),
+              const SizedBox(height: 12),
+              if (store.apps.isEmpty && !store.scanning)
+                const _EmptyMacState()
+              else if (apps.isEmpty)
+                _NoMatchState(
+                  onlyMineActive: _onlyMine || _focusedRootPath != null,
+                  projectsScanning: projStore.scanning,
+                  matchedCount: matchedCount,
+                  onTurnOffOnlyMine: () => setState(() => _onlyMine = false),
+                  onClearFocus: _focusedRootPath == null
+                      ? null
+                      : () => setState(() => _focusedRootPath = null),
+                )
+              else
+                for (final MacApp app in apps)
+                  Padding(
+                    key: ValueKey<String>(app.bundlePath),
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _MacAppCard(
+                      app: app,
+                      matches: matchMacAppToProjects(app, projects),
                     ),
-              ],
-            ),
+                  ),
+            ],
           ),
           if (_dragActive) const _FolderDropOverlay(),
         ],
