@@ -20,6 +20,7 @@ class RuntimeActivityMonitor {
   RuntimeActivityMonitor({
     required this.logDirectory,
     Future<RuntimeProcessMetrics?> Function()? readMetrics,
+    int Function()? processId,
     Map<String, int> Function()? readActivity,
     String? Function()? readLifecycle,
     DateTime Function()? now,
@@ -27,6 +28,7 @@ class RuntimeActivityMonitor {
     this.maxDailyBytes = 512 * 1024,
     this.retentionDays = 7,
   }) : _readMetrics = readMetrics ?? _readMacMetrics,
+       _processId = processId ?? (() => pid),
        _readActivity = readActivity ?? _activeWorkloadCounts,
        _readLifecycle = readLifecycle ?? _appLifecycle,
        _now = now ?? DateTime.now;
@@ -39,6 +41,7 @@ class RuntimeActivityMonitor {
 
   final Directory? logDirectory;
   final Future<RuntimeProcessMetrics?> Function() _readMetrics;
+  final int Function() _processId;
   final Map<String, int> Function() _readActivity;
   final String? Function() _readLifecycle;
   final DateTime Function() _now;
@@ -70,6 +73,8 @@ class RuntimeActivityMonitor {
         _sampleTimeout,
       );
       if (metrics == null) return false;
+      final int appPid = _processId();
+      if (metrics.pid != appPid) return false;
 
       final DateTime at = _now();
       final int? elapsedMicros = _previousAt == null
@@ -94,7 +99,7 @@ class RuntimeActivityMonitor {
         'processOwner': <String, dynamic>{
           'app': 'Delete Fix',
           'bundleId': 'dev.rogan.deletefix',
-          'pid': metrics.pid,
+          'pid': appPid,
           if (metrics.parentPid != null) 'parentPid': metrics.parentPid,
         },
         'cpuPercent': cpuPercent == null

@@ -20,8 +20,10 @@ void main() {
   test(
     'writes low-rate aggregate metrics and bounded coarse activity',
     () async {
+      DateTime at = DateTime(2026, 10, 30);
       final RuntimeActivityMonitor monitor = RuntimeActivityMonitor(
         logDirectory: root,
+        processId: () => 55018,
         readMetrics: () async =>
             (cpuMicros: 2000000, rssBytes: 4096, pid: 55018, parentPid: 1),
         readActivity: () => <String, int>{
@@ -29,7 +31,7 @@ void main() {
           'private-operation-name': 5,
         },
         readLifecycle: () => 'resumed',
-        now: () => DateTime.now(),
+        now: () => at = at.add(const Duration(seconds: 1)),
       );
 
       expect(await monitor.sampleNow(), isTrue);
@@ -66,5 +68,18 @@ void main() {
       (cpuMicros: 3723500000, rssBytes: 2048 * 1024, pid: 55018, parentPid: 1),
     );
     expect(RuntimeActivityMonitor.parseMacPsOutput('invalid 2'), isNull);
+  });
+
+  test('does not attribute a different process to Delete Fix', () async {
+    final RuntimeActivityMonitor monitor = RuntimeActivityMonitor(
+      logDirectory: root,
+      processId: () => 42,
+      readMetrics: () async =>
+          (cpuMicros: 1, rssBytes: 1024, pid: 43, parentPid: 42),
+      now: () => DateTime.now(),
+    );
+
+    expect(await monitor.sampleNow(), isFalse);
+    expect(await Directory(root.path).list().isEmpty, isTrue);
   });
 }
