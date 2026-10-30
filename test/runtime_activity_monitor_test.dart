@@ -1,0 +1,63 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:app_delete_assistant/desktop/runtime_activity_monitor.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory root;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('deletefix-runtime-');
+  });
+
+  tearDown(() async {
+    if (await root.exists()) await root.delete(recursive: true);
+  });
+
+  test(
+    'writes low-rate aggregate metrics and bounded coarse activity',
+    () async {
+      final RuntimeActivityMonitor monitor = RuntimeActivityMonitor(
+        logDirectory: root,
+        readMetrics: () async => (cpuMicros: 2000000, rssBytes: 4096),
+        readActivity: () => <String, int>{
+          'expectedHeavy': 1,
+          'private-operation-name': 5,
+        },
+        readLifecycle: () => 'resumed',
+        now: () => DateTime.now(),
+      );
+
+      expect(await monitor.sampleNow(), isTrue);
+      expect(await monitor.sampleNow(), isTrue);
+      final File file = File('${root.path}/runtime-activity-2026-10-30.jsonl');
+      final List<Map<String, dynamic>> rows = (await file.readAsLines())
+          .map((String line) => jsonDecode(line) as Map<String, dynamic>)
+          .toList();
+      expect(rows, hasLength(2));
+      expect(rows.last['cpuPercent'], 0);
+      expect(rows.last['rssBytes'], 4096);
+      expect(rows.last['lifecycle'], 'resumed');
+      expect(rows.last['activeOperationCount'], 6);
+      expect(rows.last['activityByWorkload'], <String, int>{
+        'expectedHeavy': 1,
+      });
+      expect(file.lengthSync(), lessThanOrEqualTo(512 * 1024));
+      expect(
+        await file.readAsString(),
+        isNot(contains('private-operation-name')),
+      );
+    },
+  );
+
+  test('parses process CPU time and resident memory safely', () {
+    expect(RuntimeActivityMonitor.parseMacPsOutput('01:02:03.50 2048'), (
+      cpuMicros: 3723500000,
+      rssBytes: 2048 * 1024,
+    ));
+    expect(RuntimeActivityMonitor.parseMacPsOutput('invalid 2'), isNull);
+  });
+}

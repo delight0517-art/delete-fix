@@ -17,6 +17,7 @@ import 'desktop/crash_recovery_sheet.dart';
 import 'desktop/crash_session_tracker.dart';
 import 'desktop/external_terminal_background_watcher.dart';
 import 'desktop/ui_lag_overlay_host.dart';
+import 'desktop/runtime_activity_monitor.dart';
 import 'desktop/ui_responsiveness_monitor.dart';
 import 'desktop/zombie_build_self_check.dart';
 import 'desktop/failure_log_store.dart';
@@ -56,6 +57,7 @@ Future<void> _deleteFixMain(List<String> args) async {
   await JobController.refreshUiNagPrefs();
   await CrashSessionTracker.installGlobalHandlers();
   await UiResponsivenessMonitor.instance.bootstrap();
+  RuntimeActivityMonitor.instance.start();
   // Detect when /Applications/Delete Fix.app is newer than us (zombie).
   // Posts a 「지금 재실행」 banner via the messenger key on the first
   // tick. The check has no side effects when we're already the freshest.
