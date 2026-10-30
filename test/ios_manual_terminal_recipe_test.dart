@@ -52,14 +52,19 @@ void main() {
     // Opt-in ON in setUp → gate defaults to 1.
     expect(recipe, contains(r'${DELETEFIX_PRESERVE_APP_DATA:-1}'));
 
-    final File f = File('${Directory.systemTemp.path}/df_recipe_smoke.sh');
-    await f.writeAsString('#!/bin/bash\nset -uo pipefail\n$recipe\n');
-    final ProcessResult r = await Process.run('bash', <String>['-n', f.path]);
-    expect(
-      r.exitCode,
-      0,
-      reason: 'bash syntax check failed:\nstdout=${r.stdout}\nstderr=${r.stderr}',
-    );
+    final Directory temp = await Directory.systemTemp.createTemp('df-recipe-smoke-');
+    try {
+      final File f = File('${temp.path}/recipe.sh');
+      await f.writeAsString('#!/bin/bash\nset -uo pipefail\n$recipe\n');
+      final ProcessResult r = await Process.run('bash', <String>['-n', f.path]);
+      expect(
+        r.exitCode,
+        0,
+        reason: 'bash syntax check failed:\nstdout=${r.stdout}\nstderr=${r.stderr}',
+      );
+    } finally {
+      await temp.delete(recursive: true);
+    }
   });
 
   test('preserve toggle OFF bakes the gate default to 0', () async {
