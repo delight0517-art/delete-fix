@@ -508,21 +508,45 @@ class _RunningSubtitle extends StatefulWidget {
   State<_RunningSubtitle> createState() => _RunningSubtitleState();
 }
 
-class _RunningSubtitleState extends State<_RunningSubtitle> {
+class _RunningSubtitleState extends State<_RunningSubtitle>
+    with WidgetsBindingObserver {
   Timer? _tick;
+  bool _appIsResumed = true;
 
   @override
   void initState() {
     super.initState();
-    // The subtitle only displays whole seconds; a sub-second rebuild cannot
-    // change its text and needlessly schedules extra Flutter frames.
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+    WidgetsBinding.instance.addObserver(this);
+    final AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
+    _appIsResumed = state == null || state == AppLifecycleState.resumed;
+    _syncTick();
+  }
+
+  void _syncTick() {
+    if (!_appIsResumed) {
+      _tick?.cancel();
+      _tick = null;
+      return;
+    }
+    // The subtitle displays whole seconds, so a one-second cadence is enough.
+    _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final bool resumed = state == AppLifecycleState.resumed;
+    if (_appIsResumed == resumed) return;
+    _appIsResumed = resumed;
+    _syncTick();
+    // Recompute the elapsed label immediately on return to the app.
+    if (resumed && mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tick?.cancel();
     super.dispose();
   }
