@@ -193,7 +193,9 @@ class _MacAppsTabState extends State<MacAppsTab> {
   /// Returns the apps the user should see, after applying:
   ///   1. platform filter, 2. text search, 3. "내 프로젝트만 보기" focus,
   ///   4. "이 폴더 안 프로젝트만" focus.
-  List<MacApp> _visibleApps(List<FlutterProject> projects) {
+  List<MacApp> _visibleApps(
+    Map<String, List<MacAppSourceMatch>> matchesByBundlePath,
+  ) {
     final List<MacApp> apps = MacAppStore.instance.apps;
     return apps.where((MacApp a) {
       if (_selectedPlatforms.isNotEmpty &&
@@ -208,10 +210,8 @@ class _MacAppsTabState extends State<MacAppsTab> {
         if (!hit) return false;
       }
       if (_onlyMine || _focusedRootPath != null) {
-        final List<MacAppSourceMatch> matches = matchMacAppToProjects(
-          a,
-          projects,
-        );
+        final List<MacAppSourceMatch> matches =
+            matchesByBundlePath[a.bundlePath] ?? const <MacAppSourceMatch>[];
         if (matches.isEmpty) return false;
         if (_focusedRootPath != null) {
           final hit = matches.any(
@@ -230,15 +230,22 @@ class _MacAppsTabState extends State<MacAppsTab> {
     final store = MacAppStore.instance;
     final ProjectStore projStore = ProjectStore.instance;
     final projects = projStore.projects;
-    final apps = _visibleApps(projects);
 
     // Apps in the unfiltered list that we matched to a project — used as the
-    // count next to the "내 프로젝트만 보기" toggle.
+    // count next to the "내 프로젝트만 보기" toggle. Reuse the same match
+    // results for filters and cards below instead of repeating the project
+    // matching pass for every app during each widget rebuild.
+    final Map<String, List<MacAppSourceMatch>> matchesByBundlePath =
+        <String, List<MacAppSourceMatch>>{};
     int matchedCount = 0;
     for (final MacApp a in store.apps) {
-      if (matchMacAppToProjects(a, projects).isNotEmpty) matchedCount++;
+      final List<MacAppSourceMatch> matches =
+          matchMacAppToProjects(a, projects);
+      matchesByBundlePath[a.bundlePath] = matches;
+      if (matches.isNotEmpty) matchedCount++;
     }
 
+    final List<MacApp> apps = _visibleApps(matchesByBundlePath);
     return DropTarget(
       onDragEntered: (_) => setState(() => _dragActive = true),
       onDragExited: (_) => setState(() => _dragActive = false),
@@ -376,7 +383,8 @@ class _MacAppsTabState extends State<MacAppsTab> {
                     padding: const EdgeInsets.only(bottom: 12),
                     child: _MacAppCard(
                       app: app,
-                      matches: matchMacAppToProjects(app, projects),
+                      matches: matchesByBundlePath[app.bundlePath] ??
+                          const <MacAppSourceMatch>[],
                     ),
                   ),
             ],
