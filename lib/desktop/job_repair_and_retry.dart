@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'diagnostic_classifier.dart';
 import 'failure_patterns.dart' show inferProjectRootFromJobLogLines;
 import 'job_retry.dart';
 import 'jobs.dart';
@@ -23,6 +24,26 @@ abstract final class JobRepairAndRetry {
         inferProjectRootFromJobLogLines(job.log);
     if (projectRoot == null || projectRoot.trim().isEmpty) {
       job.appendLine('▌ 자동 복구를 적용하지 않았어요: 프로젝트 경로를 확인할 수 없습니다.');
+      return;
+    }
+    final DiagnosticReport diagnostics = DiagnosticClassifier.analyze(
+      DiagnosticInputs(
+        errorsLogTail: '',
+        activeJobLog: job.log.join('\n'),
+        failuresBundle: '',
+        recentJobsSection: '',
+      ),
+    );
+    final List<DiagnosticFinding> critical = diagnostics.findings
+        .where(
+          (DiagnosticFinding finding) =>
+              finding.severity == DiagnosticSeverity.critical,
+        )
+        .toList(growable: false);
+    if (critical.isNotEmpty) {
+      job.appendLine(
+        '▌ 치명적 오류로 분류되어 자동 다운로드/설치를 멈췄어요: ${critical.first.titleKo}',
+      );
       return;
     }
     final SelfHealJobPlan plan = await SelfHealOrchestrator.planJobRemediations(
