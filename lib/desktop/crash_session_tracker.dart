@@ -52,7 +52,7 @@ class CrashSessionTracker {
 
     // Diagnostic: when a newer Delete Fix binary replaced an older running
     // one, log one info line so the user can see it in errors.log but DO
-    // NOT treat it as a crash. `_previousRunLooksLikeCrash` returns false
+    // NOT treat it as a crash. `previousRunLooksLikeCrash` returns false
     // for this case so the recovery flow is skipped entirely.
     if (previous != null &&
         previousRunLooksLikeBuildVersionReplacement(previous)) {
@@ -66,7 +66,7 @@ class CrashSessionTracker {
       );
     }
 
-    if (previous != null && _previousRunLooksLikeCrash(previous)) {
+    if (previous != null && previousRunLooksLikeCrash(previous)) {
       _pendingCrashReport = Map<String, dynamic>.from(previous);
       await _writeJson(pendingCrashFilePath, _pendingCrashReport!);
 
@@ -196,7 +196,10 @@ class CrashSessionTracker {
     return true;
   }
 
-  bool _previousRunLooksLikeCrash(Map<String, dynamic> prev) {
+  static bool previousRunLooksLikeCrash(
+    Map<String, dynamic> prev, {
+    DateTime? now,
+  }) {
     if (prev['plannedExit'] == true) return false;
     if (prev['cleanExit'] == true) return false;
     if (previousRunLooksLikeSelfBuildHandoff(prev)) return false;
@@ -205,11 +208,31 @@ class CrashSessionTracker {
     if (hb == null) return true;
     try {
       final DateTime last = DateTime.parse(hb);
-      final Duration age = DateTime.now().difference(last);
+      final Duration age = (now ?? DateTime.now()).difference(last);
       return age < const Duration(days: 7);
     } catch (_) {
       return true;
     }
+  }
+
+  static Map<String, dynamic>? plannedExitSession(
+    Map<String, dynamic> current,
+    String reason, {
+    bool onlyWhenIdle = false,
+    DateTime? at,
+  }) {
+    if (current['lastUncaughtError'] != null) return null;
+    if (onlyWhenIdle &&
+        (current['phase'] != 'idle' || current['activeJobTitle'] != null)) {
+      return null;
+    }
+    return <String, dynamic>{
+      ...current,
+      'plannedExit': true,
+      'plannedExitReason': reason,
+      'cleanExit': true,
+      'lastHeartbeat': (at ?? DateTime.now()).toIso8601String(),
+    };
   }
 
   Future<void> _startNewSession() async {
@@ -333,14 +356,30 @@ class CrashSessionTracker {
   }
 
   /// Before [exit] for intentional self-rebuild restart.
-  Future<void> markPlannedExit(String reason) async {
-    final Map<String, dynamic>? cur = await _readJson(sessionFilePath);
-    if (cur == null) return;
-    cur['plannedExit'] = true;
-    cur['plannedExitReason'] = reason;
-    cur['cleanExit'] = true;
-    cur['lastHeartbeat'] = DateTime.now().toIso8601String();
-    await _writeJson(sessionFilePath, cur);
+  Future<void> markPlannedExit(
+    String reason, {
+    bool onlyWhenIdle = false,
+  }) async {
+    try {
+      final File file = File(sessionFilePath);
+      if (!file.existsSync()) return;
+      final Object? decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is! Map) return;
+      final Map<String, dynamic>? updated = plannedExitSession(
+        Map<String, dynamic>.from(decoded),
+        reason,
+        onlyWhenIdle: onlyWhenIdle,
+      );
+      if (updated == null) return;
+      _heartbeat?.cancel();
+      _heartbeat = null;
+      final File temp = File('${file.path}.exit-tmp');
+      temp.writeAsStringSync(
+        const JsonEncoder.withIndent('  ').convert(updated),
+        flush: true,
+      );
+      temp.renameSync(file.path);
+    } catch (_) {}
   }
 
   Future<void> recordUncaught(Object error, StackTrace stack) async {

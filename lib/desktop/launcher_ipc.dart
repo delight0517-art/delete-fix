@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'mac_apps.dart';
 import 'models.dart';
 import 'build_shortcuts_runner.dart';
+import 'launcher_polling.dart';
 
 /// Cross-window IPC: child launcher engines invoke methods handled only on the
 /// main Delete Fix window ([ChannelMode.unidirectional]).
@@ -248,7 +249,7 @@ class LauncherNativeWindow {
     final String want = '${LauncherIpc.windowArgPrefix}$kind';
     for (final WindowController c in all) {
       if (c.arguments == want) {
-        await c.show();
+        await LauncherPolling.showAndResume(c);
         return true;
       }
     }

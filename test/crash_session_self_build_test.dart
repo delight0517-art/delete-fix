@@ -26,4 +26,53 @@ void main() {
       isFalse,
     );
   });
+
+  test('normal exit marker is limited to idle error-free sessions', () {
+    final DateTime now = DateTime(2026, 10, 30, 17);
+    final Map<String, dynamic> idle = <String, dynamic>{
+      'phase': 'idle',
+      'activeJobTitle': null,
+      'lastUncaughtError': null,
+      'lastHeartbeat': now
+          .subtract(const Duration(seconds: 3))
+          .toIso8601String(),
+    };
+    final Map<String, dynamic>? planned =
+        CrashSessionTracker.plannedExitSession(
+      idle,
+      'normal_app_quit',
+      onlyWhenIdle: true,
+      at: now,
+    );
+
+    expect(planned?['plannedExit'], isTrue);
+    expect(planned?['cleanExit'], isTrue);
+    expect(planned?['plannedExitReason'], 'normal_app_quit');
+    expect(
+      CrashSessionTracker.previousRunLooksLikeCrash(planned!, now: now),
+      isFalse,
+    );
+    expect(
+      CrashSessionTracker.plannedExitSession(
+        <String, dynamic>{
+          ...idle,
+          'phase': 'ios_build',
+          'activeJobTitle': 'iPhone Terminal build',
+        },
+        'normal_app_quit',
+        onlyWhenIdle: true,
+        at: now,
+      ),
+      isNull,
+    );
+    expect(
+      CrashSessionTracker.plannedExitSession(
+        <String, dynamic>{...idle, 'lastUncaughtError': 'build failed'},
+        'normal_app_quit',
+        onlyWhenIdle: true,
+        at: now,
+      ),
+      isNull,
+    );
+  });
 }

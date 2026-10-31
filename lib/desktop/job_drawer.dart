@@ -1460,6 +1460,44 @@ class _LogViewState extends State<_LogView> {
                       ),
                       if (showFix) const SizedBox(height: 12),
                     ],
+                    if (widget.job.status == JobStatus.failed) ...<Widget>[
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () => _openInAppAi(context),
+                          icon: const Icon(
+                            Icons.chat_bubble_outline_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('AI 채팅으로 이 문제 바로 해결하기'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.deepPurple.shade900,
+                            side: BorderSide(
+                              color: Colors.deepPurple.shade300,
+                              width: 1.2,
+                            ),
+                            backgroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 12,
+                              horizontal: 14,
+                            ),
+                            textStyle: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '이 실패의 로그와 프로젝트 진단을 담아 별도 AI 창을 띄웁니다.',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.deepPurple.shade700,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     if (showFix) ...<Widget>[
                       Row(
                         children: <Widget>[

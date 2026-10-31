@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 
 import 'launcher_ipc.dart';
+import 'launcher_polling.dart';
 
 /// Opens the **build shortcuts** springboard in a separate macOS window.
 abstract final class BuildShortcutsWindowLauncher {
@@ -18,7 +19,7 @@ abstract final class BuildShortcutsWindowLauncher {
     final String want = '${LauncherIpc.windowArgPrefix}build_shortcuts';
     for (final WindowController c in all) {
       if (c.arguments == want) {
-        await c.show();
+        await LauncherPolling.showAndResume(c);
         return true;
       }
     }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cross_file/cross_file.dart';
@@ -12,6 +13,7 @@ import 'build_shortcut.dart';
 import 'build_shortcuts_runner.dart';
 import 'build_shortcuts_store.dart';
 import 'launcher_ipc.dart';
+import 'launcher_polling.dart';
 import 'models.dart';
 
 /// Springboard of **pinned build shortcuts** — tap icon → Terminal build + install.
@@ -45,7 +47,9 @@ class BuildShortcutsScreen extends StatefulWidget {
 
 class _BuildShortcutsScreenState extends State<BuildShortcutsScreen> {
   bool _dragging = false;
-  Timer? _poll;
+  LauncherPolling? _poll;
+  String? _lastSnapshotFingerprint;
+  bool _refreshingSnapshot = false;
 
   List<BuildShortcut> _shortcuts = <BuildShortcut>[];
   Set<String> _busyRoots = <String>{};
@@ -58,10 +62,11 @@ class _BuildShortcutsScreenState extends State<BuildShortcutsScreen> {
     unawaited(BuildShortcutsStore.instance.load());
     BuildShortcutsStore.instance.addListener(_onStore);
     if (widget.ipcChild) {
-      unawaited(_refreshFromMain());
-      _poll = Timer.periodic(const Duration(milliseconds: 700), (_) {
-        unawaited(_refreshFromMain());
-      });
+      _poll = LauncherPolling(
+        interval: const Duration(seconds: 2),
+        refresh: _refreshFromMain,
+      )..resume();
+      unawaited(_poll!.bindCurrentWindow());
     } else {
       _syncFromStore();
     }
@@ -82,9 +87,15 @@ class _BuildShortcutsScreenState extends State<BuildShortcutsScreen> {
   }
 
   Future<void> _refreshFromMain() async {
+    if (_refreshingSnapshot) return;
+    _refreshingSnapshot = true;
     try {
       final Map<String, dynamic> snap =
           await LauncherIpcClient.instance.getBuildShortcutsSnapshot();
+      if (!mounted || _poll?.isRunning != true) return;
+      final String fingerprint = jsonEncode(snap);
+      if (fingerprint == _lastSnapshotFingerprint) return;
+      _lastSnapshotFingerprint = fingerprint;
       final List<dynamic> raw =
           (snap['shortcuts'] as List<dynamic>?) ?? const <dynamic>[];
       final List<BuildShortcut> parsed = <BuildShortcut>[];
@@ -93,7 +104,6 @@ class _BuildShortcutsScreenState extends State<BuildShortcutsScreen> {
         final BuildShortcut? s = BuildShortcut.fromJson(e);
         if (s != null) parsed.add(s);
       }
-      if (!mounted) return;
       setState(() {
         _shortcuts = parsed;
         _busyRoots = ((snap['busyRoots'] as List<dynamic>?) ?? const <dynamic>[])
@@ -103,20 +113,22 @@ class _BuildShortcutsScreenState extends State<BuildShortcutsScreen> {
         _androidLabel = (snap['androidDeviceLabel'] as String?) ?? 'Android';
       });
     } catch (_) {
-      if (!mounted) return;
-      setState(() {});
+      // Keep the last good snapshot until the main window is reachable again.
+    } finally {
+      _refreshingSnapshot = false;
     }
   }
 
   @override
   void dispose() {
-    _poll?.cancel();
+    if (_poll != null) unawaited(_poll!.disposeCurrentWindowHandler());
     BuildShortcutsStore.instance.removeListener(_onStore);
     super.dispose();
   }
 
   Future<void> _closeSurface() async {
     if (widget.ipcChild) {
+      _poll?.pause();
       try {
         final WindowController c = await WindowController.fromCurrentEngine();
         await c.hide();

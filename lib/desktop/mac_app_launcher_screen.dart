@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
@@ -8,6 +9,7 @@ import 'app_build_identity.dart';
 import 'app_icon_resolver.dart';
 import 'jobs.dart';
 import 'launcher_ipc.dart';
+import 'launcher_polling.dart';
 import 'mac_app_store.dart';
 import 'mac_apps.dart';
 
@@ -27,7 +29,8 @@ class MacAppLauncherScreen extends StatefulWidget {
 class _MacAppLauncherScreenState extends State<MacAppLauncherScreen> {
   final TextEditingController _query = TextEditingController();
 
-  Timer? _ipcPoll;
+  LauncherPolling? _ipcPoll;
+  String? _lastSnapshotFingerprint;
   List<MacApp> _ipcApps = <MacApp>[];
   bool _ipcScanning = false;
 
@@ -37,10 +40,11 @@ class _MacAppLauncherScreenState extends State<MacAppLauncherScreen> {
     if (!widget.ipcChild) {
       MacAppStore.instance.addListener(_onStore);
     } else {
-      unawaited(_refreshFromMain());
-      _ipcPoll = Timer.periodic(const Duration(milliseconds: 600), (_) {
-        unawaited(_refreshFromMain());
-      });
+      _ipcPoll = LauncherPolling(
+        interval: const Duration(seconds: 2),
+        refresh: _refreshFromMain,
+      )..resume();
+      unawaited(_ipcPoll!.bindCurrentWindow());
     }
     _query.addListener(() => setState(() {}));
   }
@@ -49,15 +53,18 @@ class _MacAppLauncherScreenState extends State<MacAppLauncherScreen> {
     try {
       final Map<String, dynamic> snap =
           await LauncherIpcClient.instance.getMacSnapshot();
-      if (!mounted) return;
+      if (!mounted || _ipcPoll?.isRunning != true) return;
+      final String fingerprint = jsonEncode(snap);
+      if (fingerprint == _lastSnapshotFingerprint) return;
+      _lastSnapshotFingerprint = fingerprint;
       setState(() {
         _ipcApps = macAppsFromSnapshot(snap);
         _ipcScanning = macSnapshotScanning(snap);
       });
     } on WindowChannelException catch (_) {
-      if (mounted) setState(() {});
+      // Keep the last good snapshot until the main window is reachable again.
     } catch (_) {
-      if (mounted) setState(() {});
+      // Keep the last good snapshot until the main window is reachable again.
     }
   }
 
@@ -67,7 +74,7 @@ class _MacAppLauncherScreenState extends State<MacAppLauncherScreen> {
 
   @override
   void dispose() {
-    _ipcPoll?.cancel();
+    if (_ipcPoll != null) unawaited(_ipcPoll!.disposeCurrentWindowHandler());
     if (!widget.ipcChild) {
       MacAppStore.instance.removeListener(_onStore);
     }
@@ -94,6 +101,7 @@ class _MacAppLauncherScreenState extends State<MacAppLauncherScreen> {
 
   Future<void> _closeSurface() async {
     if (widget.ipcChild) {
+      _ipcPoll?.pause();
       try {
         final WindowController c = await WindowController.fromCurrentEngine();
         await c.hide();

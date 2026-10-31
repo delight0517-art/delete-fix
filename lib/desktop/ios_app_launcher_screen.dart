@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'app_build_identity.dart';
 import 'app_icon_resolver.dart';
 import 'launcher_ipc.dart';
+import 'launcher_polling.dart';
 import 'models.dart';
 
 /// Full-screen springboard-style launcher for iPhone apps (names + icons).
@@ -67,6 +69,8 @@ class _IosLauncherRow {
 
 class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
   Timer? _poll;
+  LauncherPolling? _ipcPoll;
+  String? _lastSnapshotFingerprint;
 
   /// ipc-only
   String _ipcDeviceLabel = '';
@@ -77,12 +81,13 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
   void initState() {
     super.initState();
     if (widget.ipcChild) {
-      unawaited(_refreshFromMain());
-      _poll = Timer.periodic(const Duration(milliseconds: 650), (_) {
-        unawaited(_refreshFromMain());
-      });
+      _ipcPoll = LauncherPolling(
+        interval: const Duration(seconds: 2),
+        refresh: _refreshFromMain,
+      )..resume();
+      unawaited(_ipcPoll!.bindCurrentWindow());
     } else {
-      _poll = Timer.periodic(const Duration(milliseconds: 400), (_) {
+      _poll = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) setState(() {});
       });
     }
@@ -92,6 +97,10 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
     try {
       final Map<String, dynamic> snap =
           await LauncherIpcClient.instance.getIosSnapshot();
+      if (!mounted || _ipcPoll?.isRunning != true) return;
+      final String fingerprint = jsonEncode(snap);
+      if (fingerprint == _lastSnapshotFingerprint) return;
+      _lastSnapshotFingerprint = fingerprint;
       final String label = (snap['deviceLabel'] as String?) ?? 'iPhone';
       final List<dynamic> rawApps =
           (snap['apps'] as List<dynamic>?) ?? const <dynamic>[];
@@ -113,17 +122,16 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
         _ipcBusy = busy.toSet();
       });
     } on WindowChannelException catch (_) {
-      if (!mounted) return;
-      setState(() {});
+      // Keep the last good snapshot until the main window is reachable again.
     } catch (_) {
-      if (!mounted) return;
-      setState(() {});
+      // Keep the last good snapshot until the main window is reachable again.
     }
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    if (_ipcPoll != null) unawaited(_ipcPoll!.disposeCurrentWindowHandler());
     super.dispose();
   }
 
@@ -136,6 +144,7 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
 
   Future<void> _closeSurface() async {
     if (widget.ipcChild) {
+      _ipcPoll?.pause();
       try {
         final WindowController c = await WindowController.fromCurrentEngine();
         await c.hide();
