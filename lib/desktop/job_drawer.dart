@@ -10,6 +10,7 @@ import '../ai/ai_chat_screen.dart';
 import 'agent_live_context.dart';
 import 'developer_problem_guide_panel.dart';
 import 'job_log_paths.dart';
+import 'job_repair_and_retry.dart';
 import 'job_retry.dart';
 import 'jobs.dart';
 import 'silent_log.dart';
@@ -1204,6 +1205,7 @@ class _LogView extends StatefulWidget {
 class _LogViewState extends State<_LogView> {
   final ScrollController _ctrl = ScrollController();
   final PageStorageBucket _scrollBucket = PageStorageBucket();
+  bool _repairing = false;
 
   @override
   void initState() {
@@ -1265,7 +1267,29 @@ class _LogViewState extends State<_LogView> {
   }
 
   Future<void> _openInAppAi(BuildContext context) async {
-    await AiChatScreen.openForJob(context, widget.job);
+    try {
+      await AiChatScreen.openForJob(context, widget.job);
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('AI 채팅 창을 열지 못했어요: $error'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _repairAndDownload() async {
+    if (_repairing) return;
+    setState(() => _repairing = true);
+    try {
+      await JobRepairAndRetry.run(widget.job);
+    } catch (error) {
+      widget.job.appendLine('▌ 자동 복구를 완료하지 못했습니다: $error');
+    } finally {
+      if (mounted) setState(() => _repairing = false);
+    }
   }
 
   @override
@@ -1460,7 +1484,35 @@ class _LogViewState extends State<_LogView> {
                       ),
                       if (showFix) const SizedBox(height: 12),
                     ],
-                    if (widget.job.status == JobStatus.failed) ...<Widget>[
+                    if (widget.job.status == JobStatus.failed &&
+                        widget.job.canRetry) ...<Widget>[
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: _repairing ? null : _repairAndDownload,
+                          icon: _repairing
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.build_circle_outlined),
+                          label: Text(
+                            _repairing ? '오류를 고치는 중…' : '오류를 고치고 다시 다운로드',
+                          ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.teal.shade700,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            textStyle: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(

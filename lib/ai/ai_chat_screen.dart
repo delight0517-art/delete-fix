@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../desktop/app_build_identity.dart';
+import '../desktop/job_drawer.dart' show buildAgentPrompt;
 import '../desktop/jobs.dart';
 import '../desktop/ui/safe_bottom_sheet.dart';
 import 'ai_api_service.dart';
@@ -57,7 +58,7 @@ class AiChatScreen extends StatefulWidget {
     bool attachProjectSnapshot = true,
     bool autoSend = true,
   }) async {
-    final StringBuffer seed = StringBuffer()..write(_buildPromptFromJob(job));
+    final StringBuffer seed = StringBuffer()..write(buildAgentPrompt(job));
     final String? root = inferProjectRootFromJob(job);
     if (attachProjectSnapshot && root != null) {
       seed.writeln();
@@ -93,29 +94,6 @@ class AiChatScreen extends StatefulWidget {
   State<AiChatScreen> createState() => _AiChatScreenState();
 }
 
-String _buildPromptFromJob(Job job) {
-  final List<String> tail = job.log.length <= 120
-      ? List<String>.from(job.log)
-      : job.log.sublist(job.log.length - 120);
-  final String platform =
-      '${Platform.operatingSystem} ${Platform.operatingSystemVersion}';
-  final StringBuffer buf = StringBuffer()
-    ..writeln('# Delete Fix 작업 — 분석 & 수정 요청')
-    ..writeln()
-    ..writeln('## 컨텍스트')
-    ..writeln('- 작업: ${job.title}')
-    ..writeln('- 대상: ${job.subtitle}')
-    ..writeln('- 상태: ${job.status}')
-    ..writeln('- 머신: $platform')
-    ..writeln()
-    ..writeln('## 콘솔 로그')
-    ..writeln('```')
-    ..writeln(tail.join('\n'))
-    ..writeln('```')
-    ..writeln()
-    ..writeln('위 로그를 보고 원인과 해결 단계를 알려줘.');
-  return buf.toString();
-}
 
 class _AiChatScreenState extends State<AiChatScreen> {
   final AiStorageService _store = AiStorageService.instance;
