@@ -306,6 +306,53 @@ class DeployTrackStore extends ChangeNotifier {
           DeployPlatform? platform;
           for (final DeployPlatform p in DeployPlatform.values) {
             if (p.name == parts[1]) {
+int compareDeployVersions(String? local, String? device) {
+  if (local == null || device == null) return 0;
+  final RegExp pattern = RegExp(
+    r'^v?(\d+(?:\.\d+)*)(?:-([^+]+))?(?:\+(\d+))?$',
+  );
+  final RegExpMatch? a = pattern.firstMatch(local.trim());
+  final RegExpMatch? b = pattern.firstMatch(device.trim());
+  if (a == null || b == null) return 0;
+  final List<int> aCore = a[1]!.split('.').map(int.parse).toList();
+  final List<int> bCore = b[1]!.split('.').map(int.parse).toList();
+  for (var i = 0; i < aCore.length || i < bCore.length; i++) {
+    final int x = i < aCore.length ? aCore[i] : 0;
+    final int y = i < bCore.length ? bCore[i] : 0;
+    if (x != y) return x.compareTo(y);
+  }
+  final String? aPre = a[2];
+  final String? bPre = b[2];
+  if (aPre == null && bPre != null) return 1;
+  if (aPre != null && bPre == null) return -1;
+  if (aPre != null && bPre != null) {
+    final List<String> aa = aPre.split('.');
+    final List<String> bb = bPre.split('.');
+    for (var i = 0; i < aa.length || i < bb.length; i++) {
+      if (i >= aa.length) return -1;
+      if (i >= bb.length) return 1;
+      final int? an = int.tryParse(aa[i]);
+      final int? bn = int.tryParse(bb[i]);
+      final int c = an != null && bn != null
+          ? an.compareTo(bn)
+          : an != null
+          ? -1
+          : bn != null
+          ? 1
+          : aa[i].compareTo(bb[i]);
+      if (c != 0) return c;
+    }
+  }
+  final int? aBuild = int.tryParse(a[3] ?? '');
+  final int? bBuild = int.tryParse(b[3] ?? '');
+  if (aBuild == null || bBuild == null) return 0;
+  return aBuild.compareTo(bBuild);
+}
+
+bool isComparableDeployVersion(String? version) =>
+    version != null &&
+    RegExp(r'^v?\d+(?:\.\d+)*(?:-[^+]+)?(?:\+\d+)?$').hasMatch(version.trim());
+
               platform = p;
               break;
             }
