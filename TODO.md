@@ -84,3 +84,11 @@
 
 - [x] Integrated fixed-label aggregate scan/fingerprint timing into the bounded local runtime activity sample. Labels exclude paths, names, and account data.
 - [ ] Focused test execution and installed runtime JSONL readback remain pending; this source-only commit is not runtime proof.
+
+### 2026-11-02 — scanner / launcher IPC 통합 상태
+
+- [x] Cancellable project/Mac-app scans integrated at ebf1b7c0c6fe768e63ed94eafccb9521781f9849; focused tests 11/11 and scoped analyzer passed.
+- [x] Launcher IPC transport integrated at 6c601589dc573af728afa168469782f4e19b6c8b; only launcher_ipc.dart and the exact IPC binding hunk/imports in desktop_home.dart were committed; targeted analyzer passed.
+- [ ] AI chat callers and iPhone installation journey remain in the mixed dirty tree; review and integrate as a separate owned slice.
+- [ ] Preserve the remaining 117 dirty status entries until each feature is mapped and reconciled; no broad staging.
+- [ ] No integrated app build/install/restart or iPhone runtime proof has been performed.
