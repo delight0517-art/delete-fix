@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Durable latest-candidate installs; no source leases or artifact copies."""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import tempfile
+import uuid
+
+HOME = Path(os.environ.get('DF_HOME', str(Path.home() / '.deletefix')))
+
+@contextlib.contextmanager
+def locked(name):
+    HOME.mkdir(parents=True, exist_ok=True)
+    with (HOME / name).open('a+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def read():
+    path = HOME / 'install-queue.json'
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def save(rows):
+    fd, name = tempfile.mkstemp(dir=HOME, prefix='.install-queue-')
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(rows, stream, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, HOME / 'install-queue.json')
+        directory = os.open(HOME, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def version(value):
+    if not re.fullmatch(r'\d+(\.\d+)*', value):
+        raise ValueError('Uncomparable version/build: ' + value)
+    return tuple(int(n) for n in value.split('.'))
+
+
+def compare(a, b):
+    for field in ('version', 'build'):
+        av, bv = version(a[field]), version(b[field])
+        size = max(len(av), len(bv))
+        av, bv = av + (0,) * (size-len(av)), bv + (0,) * (size-len(bv))
+        if av != bv:
+            return 1 if av > bv else -1
+    return 0
+
+
+def candidate(app, bundle):
+    app = Path(app).resolve()
+    with (app / 'Info.plist').open('rb') as stream:
+        info = plistlib.load(stream)
+    if info.get('CFBundleIdentifier') != bundle:
+        raise ValueError('Candidate bundle mismatch')
+    subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)], check=True, timeout=60)
+    executable = (app / info['CFBundleExecutable']).resolve()
+    if not executable.is_relative_to(app):
+        raise ValueError('Executable outside candidate')
+    row = dict(app=str(app), bundle=bundle,
+               version=str(info['CFBundleShortVersionString']),
+               build=str(info['CFBundleVersion']),
+               executableSha256=hashlib.sha256(executable.read_bytes()).hexdigest())
+    compare(row, row)
+    return row
+
+
+def enqueue(app, bundle, device):
+    row = candidate(app, bundle)
+    row.update(device=device, revision=uuid.uuid4().hex, state='pending')
+    key = device + ':' + bundle
+    with locked('install-queue.lock'):
+        rows = read()
+        old = rows.get(key)
+        if old:
+            order = compare(row, old)
+            if order < 0:
+                raise ValueError('Older candidate rejected; newest registration preserved')
+            if order == 0 and row['executableSha256'] != old['executableSha256']:
+                raise ValueError('Changed binary needs a newer version/build')
+        rows[key] = row
+        save(rows)
+    print(json.dumps(row))
+    return row
+
+
+def connected():
+    with tempfile.NamedTemporaryFile(suffix='.json') as output:
+        result = subprocess.run(['xcrun', 'devicectl', 'list', 'devices', '--json-output', output.name], capture_output=True, timeout=30)
+        if result.returncode:
+            raise RuntimeError('Cannot read device connection state')
+        data = json.loads(Path(output.name).read_text())
+    ids = set()
+    for device in data.get('result', {}).get('devices', []):
+        if device.get('connectionProperties', {}).get('tunnelState') == 'connected':
+            ids.update(filter(None, [device.get('identifier'), device.get('hardwareProperties', {}).get('udid')]))
+    return ids
+
+
+def drain():
+    # Serialize installers only; publishing newer candidates remains possible.
+    with locked('install-queue-runner.lock'):
+        with locked('install-queue.lock'):
+            rows = read()
+        if not any(row['state'] in ('pending', 'blocked') for row in rows.values()):
+            return
+        online = connected()
+        with locked('install-queue.lock'):
+            rows = read()
+            for row in rows.values():
+                if row['device'] not in online and row['state'] == 'blocked':
+                    row['state'] = 'pending'
+            save(rows)
+        for key, row in rows.items():
+            if row['device'] not in online or row['state'] != 'pending':
+                continue
+            try:
+                current = candidate(row['app'], row['bundle'])
+                if compare(current, row) > 0:
+                    # A build replaced the same output path while the phone was away.
+                    enqueue(row['app'], row['bundle'], row['device'])
+                    continue
+                if compare(current, row) != 0 or current['executableSha256'] != row['executableSha256']:
+                    raise ValueError('Candidate changed without a newer build; install refused')
+                with locked('install-queue.lock'):
+                    latest = read().get(key)
+                    if not latest or latest['revision'] != row['revision']:
+                        continue
+                env = dict(os.environ, DELETEFIX_QUEUE_EXECUTION='1')
+                result = subprocess.run([str(Path(__file__).with_name('df-deploy')), 'install-app', '--app', row['app'], '--bundle', row['bundle'], '--device', row['device']], env=env, timeout=600)
+                state = 'installed' if result.returncode == 0 else 'blocked'
+                detail = 'guarded installer exit ' + str(result.returncode)
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                state, detail = 'blocked', str(error)
+            with locked('install-queue.lock'):
+                latest = read()
+                if latest.get(key, {}).get('revision') == row['revision']:
+                    latest[key].update(state=state, detail=detail)
+                    save(latest)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=['enqueue', 'drain', 'list'])
+    parser.add_argument('--app')
+    parser.add_argument('--bundle')
+    parser.add_argument('--device')
+    args = parser.parse_args()
+    if args.action == 'enqueue':
+        if not all((args.app, args.bundle, args.device)):
+            parser.error('enqueue requires --app, --bundle, --device')
+        enqueue(args.app, args.bundle, args.device)
+    elif args.action == 'drain':
+        drain()
+    else:
+        with locked('install-queue.lock'):
+            print(json.dumps(read(), indent=2))
+
+if __name__ == '__main__':
+    main()
