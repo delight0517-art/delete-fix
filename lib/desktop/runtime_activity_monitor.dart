@@ -42,6 +42,12 @@ class RuntimeActivityMonitor {
   );
 
   static const Duration _sampleTimeout = Duration(seconds: 3);
+  static const Set<String> _workloadTimingLabels = <String>{
+    'project-scan',
+    'mac-app-scan',
+    'deploy-backlog',
+    'scan-fingerprint',
+  };
 
   final Directory? logDirectory;
   final Future<RuntimeProcessMetrics?> Function() _readMetrics;
@@ -59,6 +65,8 @@ class RuntimeActivityMonitor {
   Map<int, String?> _previousProcessStartByPid = <int, String?>{};
   DateTime? _previousAt;
   String? _lastPrunedDay;
+  final Map<String, _RuntimeWorkloadTiming> _workloadTimings =
+      <String, _RuntimeWorkloadTiming>{};
 
   void start() {
     if (_timer != null || !Platform.isMacOS || logDirectory == null) return;
@@ -68,6 +76,18 @@ class RuntimeActivityMonitor {
   void stop() {
     _timer?.cancel();
     _timer = null;
+  }
+
+  /// Keeps only fixed workload labels; callers must never pass paths or titles.
+  void recordWorkloadTiming(String label, Duration elapsed) {
+    if (!_workloadTimingLabels.contains(label)) return;
+    final int micros = elapsed.inMicroseconds < 0 ? 0 : elapsed.inMicroseconds;
+    final _RuntimeWorkloadTiming current =
+        _workloadTimings[label] ?? _RuntimeWorkloadTiming();
+    current.count += 1;
+    current.totalMicros += micros;
+    if (micros > current.maxMicros) current.maxMicros = micros;
+    _workloadTimings[label] = current;
   }
 
   Future<bool> sampleNow() async {
@@ -110,6 +130,17 @@ class RuntimeActivityMonitor {
       );
 
       final Map<String, int> activity = _readActivity();
+      final Map<String, Map<String, int>> workloadTimingsMs =
+          <String, Map<String, int>>{
+            for (final MapEntry<String, _RuntimeWorkloadTiming> entry
+                in _workloadTimings.entries)
+              entry.key: <String, int>{
+                'count': entry.value.count,
+                'total': (entry.value.totalMicros / 1000).round(),
+                'max': (entry.value.maxMicros / 1000).round(),
+              },
+          };
+      _workloadTimings.clear();
       final Map<String, dynamic> row = <String, dynamic>{
         'at': at.toIso8601String(),
         'processOwner': <String, dynamic>{
@@ -135,6 +166,7 @@ class RuntimeActivityMonitor {
           (int total, int count) => total + count,
         ),
         'activityByWorkload': _safeActivity(activity),
+        'workloadTimingsMs': workloadTimingsMs,
       };
       await _append(row, at);
       return true;
@@ -389,4 +421,10 @@ class RuntimeActivityMonitor {
       '${date.year.toString().padLeft(4, '0')}-'
       '${date.month.toString().padLeft(2, '0')}-'
       '${date.day.toString().padLeft(2, '0')}';
+}
+
+class _RuntimeWorkloadTiming {
+  int count = 0;
+  int totalMicros = 0;
+  int maxMicros = 0;
 }

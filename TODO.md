@@ -80,3 +80,7 @@
 | 4vpnBlocker VPN 앱 테스트 | Mac 탭 Terminal **또는** Xcode ▶ (iPhone 연결) |
 
 *마지막 업데이트: 2026-07-02 · Codex agent (iPhone식 편성도를 Android/Mac 탭으로 확장하는 피드백 반영)*
+### 2026-11-02 — Per-workload scan timing diagnostics
+
+- [x] Integrated fixed-label aggregate scan/fingerprint timing into the bounded local runtime activity sample. Labels exclude paths, names, and account data.
+- [ ] Focused test execution and installed runtime JSONL readback remain pending; this source-only commit is not runtime proof.

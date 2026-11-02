@@ -208,4 +208,56 @@ void main() {
     expect(await monitor.sampleNow(), isFalse);
     expect(await Directory(root.path).list().isEmpty, isTrue);
   });
+
+  test('aggregates approved scan timings per runtime sample', () async {
+    DateTime at = DateTime(2026, 10, 30);
+    final RuntimeActivityMonitor monitor = RuntimeActivityMonitor(
+      logDirectory: root,
+      processId: () => 42,
+      readMetrics: () async => (
+        cpuMicros: 1000000,
+        rssBytes: 1024,
+        pid: 42,
+        parentPid: 1,
+        cpuMicrosByPid: <int, int>{42: 1000000},
+        processStartByPid: <int, String?>{42: 'Thu Oct 30 14:00:00 2026'},
+        processCount: 1,
+        processIds: <int>[42],
+      ),
+      now: () => at = at.add(const Duration(seconds: 1)),
+    );
+    monitor.recordWorkloadTiming(
+      'project-scan',
+      const Duration(milliseconds: 4),
+    );
+    monitor.recordWorkloadTiming(
+      'project-scan',
+      const Duration(milliseconds: 9),
+    );
+    monitor.recordWorkloadTiming(
+      'scan-fingerprint',
+      const Duration(milliseconds: 3),
+    );
+    monitor.recordWorkloadTiming(
+      'scan-fingerprint',
+      const Duration(milliseconds: 5),
+    );
+    monitor.recordWorkloadTiming(
+      'private-project-name',
+      const Duration(seconds: 1),
+    );
+
+    expect(await monitor.sampleNow(), isTrue);
+    expect(await monitor.sampleNow(), isTrue);
+    final File file = File('${root.path}/runtime-activity-2026-10-30.jsonl');
+    final List<Map<String, dynamic>> rows = (await file.readAsLines())
+        .map((String line) => jsonDecode(line) as Map<String, dynamic>)
+        .toList();
+    expect(rows.first['workloadTimingsMs'], <String, dynamic>{
+      'project-scan': <String, int>{'count': 2, 'total': 13, 'max': 9},
+      'scan-fingerprint': <String, int>{'count': 2, 'total': 8, 'max': 5},
+    });
+    expect(rows.last['workloadTimingsMs'], <String, dynamic>{});
+    expect(await file.readAsString(), isNot(contains('private-project-name')));
+  });
 }

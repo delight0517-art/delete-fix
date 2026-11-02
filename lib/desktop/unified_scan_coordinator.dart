@@ -8,6 +8,7 @@ import 'models.dart';
 import 'project_store.dart';
 import 'lag_operation_tracker.dart';
 import 'lag_workload_class.dart';
+import 'runtime_activity_monitor.dart';
 import 'silent_log.dart';
 import 'source_roots.dart';
 import 'ui_nag_prefs.dart';
@@ -110,17 +111,23 @@ class UnifiedScanCoordinator extends ChangeNotifier {
 
     try {
       if (scanProjects) {
-        await SourceRoots.instance.load();
-        await ProjectStore.instance.rescan();
+        await _measureWorkload('project-scan', () async {
+          await SourceRoots.instance.load();
+          await ProjectStore.instance.rescan();
+        });
         didProjects = true;
       }
       if (scanMacApps) {
-        await MacAppStore.instance.load();
-        await MacAppStore.instance.rescan();
+        await _measureWorkload('mac-app-scan', () async {
+          await MacAppStore.instance.load();
+          await MacAppStore.instance.rescan();
+        });
         didMac = true;
       }
       if (refreshDeployBacklog) {
-        await _refreshDeployBacklogOnly(iphoneApps: iphoneApps);
+        await _measureWorkload('deploy-backlog', () async {
+          await _refreshDeployBacklogOnly(iphoneApps: iphoneApps);
+        });
       }
 
       _lastRefreshAt = DateTime.now();
@@ -140,6 +147,22 @@ class UnifiedScanCoordinator extends ChangeNotifier {
       LagOperationTracker.instance.end(lagOpId);
       _refreshing = false;
       notifyListeners();
+    }
+  }
+
+  Future<void> _measureWorkload(
+    String label,
+    Future<void> Function() action,
+  ) async {
+    final Stopwatch stopwatch = Stopwatch()..start();
+    try {
+      await action();
+    } finally {
+      stopwatch.stop();
+      RuntimeActivityMonitor.instance.recordWorkloadTiming(
+        label,
+        stopwatch.elapsed,
+      );
     }
   }
 

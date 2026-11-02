@@ -7,6 +7,7 @@ import 'project_store.dart';
 import 'silent_log.dart';
 import 'source_roots.dart';
 import 'unified_scan_coordinator.dart';
+import 'runtime_activity_monitor.dart';
 
 /// Background refresh for Mac / project scans: cheap fingerprint checks on a
 /// timer, full rescans only when something material changed — not a fixed
@@ -81,7 +82,7 @@ class ScanRefreshCoordinator {
         force: true,
       );
       _lastFullRescan = DateTime.now();
-      _quietFingerprint = await _fingerprint();
+      _quietFingerprint = await _measureFingerprint();
     } catch (e, st) {
       await SilentLog.error('scan_refresh_tab_stale', e, stackTrace: st);
     }
@@ -95,7 +96,7 @@ class ScanRefreshCoordinator {
     if (MacAppStore.instance.scanning || ProjectStore.instance.scanning) {
       return;
     }
-    final String fp = await _fingerprint();
+    final String fp = await _measureFingerprint();
     if (_quietFingerprint == null) {
       _quietFingerprint = fp;
       return;
@@ -115,7 +116,7 @@ class ScanRefreshCoordinator {
     if (MacAppStore.instance.scanning || ProjectStore.instance.scanning) {
       return;
     }
-    final String fp2 = await _fingerprint();
+    final String fp2 = await _measureFingerprint();
     if (fp2 == _quietFingerprint) {
       return;
     }
@@ -126,7 +127,7 @@ class ScanRefreshCoordinator {
         force: true,
       );
       _lastFullRescan = DateTime.now();
-      _quietFingerprint = await _fingerprint();
+      _quietFingerprint = await _measureFingerprint();
     } catch (e, st) {
       await SilentLog.error('scan_refresh_coordinator', e, stackTrace: st);
     }
@@ -199,5 +200,18 @@ class ScanRefreshCoordinator {
     }
 
     return parts.join('\n');
+  }
+
+  Future<String> _measureFingerprint() async {
+    final Stopwatch stopwatch = Stopwatch()..start();
+    try {
+      return await _fingerprint();
+    } finally {
+      stopwatch.stop();
+      RuntimeActivityMonitor.instance.recordWorkloadTiming(
+        'scan-fingerprint',
+        stopwatch.elapsed,
+      );
+    }
   }
 }
