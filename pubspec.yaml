@@ -6,6 +6,9 @@ version: 1.2.0+1
 environment:
   sdk: ^3.11.5
 
+workspace:
+  - packages/deletefix_ios_device_feature
+
 dependencies:
   flutter:
     sdk: flutter
@@ -19,6 +22,8 @@ dependencies:
   desktop_multi_window: ^0.3.0
   http: ^1.2.2
   flutter_secure_storage: ^9.2.4
+  deletefix_ios_device_feature:
+    path: packages/deletefix_ios_device_feature
 
 dev_dependencies:
   flutter_test:
