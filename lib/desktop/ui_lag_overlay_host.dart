@@ -164,7 +164,6 @@ class _LagOverlayPanel extends StatelessWidget {
                           ),
                         ),
                         IconButton(
-                          tooltip: '닫고 백그라운드로 계속',
                           onPressed: onDismiss,
                           icon: const Icon(Icons.close_rounded),
                         ),
