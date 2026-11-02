@@ -480,7 +480,11 @@ class _IphoneScannedProjectsPanelState extends State<IphoneScannedProjectsPanel>
                                             ? 'USB · 빌드'
                                             : '폰 연결 필요',
                                         onIosSend: () => unawaited(
-                                          showIosSenderShareSheet(context),
+                                          showIosSenderShareSheet(
+                                            context,
+                                            projectPath: p.rootPath,
+                                            bundleIds: p.iosBundleIds,
+                                          ),
                                         ),
                                         onIosMyDevice: () => unawaited(
                                           widget.onFlutterBuildToPhone(
