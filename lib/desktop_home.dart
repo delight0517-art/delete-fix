@@ -59,6 +59,8 @@ import 'desktop/ui_nag_prefs.dart';
 import 'desktop/unified_scan_coordinator.dart';
 import 'desktop/update_all_apps_strip.dart';
 import 'desktop/build_shortcut.dart';
+import 'desktop/deploy_backlog_service.dart';
+import 'desktop/deploy_queue_runner.dart';
 import 'desktop/build_shortcuts_runner.dart';
 import 'desktop/build_shortcuts_store.dart';
 import 'desktop/build_shortcuts_screen.dart';
@@ -3748,6 +3750,176 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
                   },
                 ),
               ],
+        getIosInstallCandidates: () async {
+          final String? deviceId = _selectedDeviceId;
+          await UnifiedScanCoordinator.instance.refresh(
+            refreshDeployBacklog: true,
+            iphoneApps: _apps,
+          );
+          final List<DeployBacklogEntry> sourceApps = DeployBacklogService
+              .instance
+              .allEntries
+              .where(
+                (DeployBacklogEntry e) =>
+                    e.platform == DeployPlatform.iphone &&
+                    e.bundleId?.isNotEmpty == true,
+              )
+              .toList(growable: false);
+          if (deviceId == null ||
+              !_devices.any((_IosDevice d) => d.identifier == deviceId)) {
+            return <String, dynamic>{
+              'connected': false,
+              'inventoryVerified': false,
+              'sourceApps': sourceApps
+                  .map(
+                    (DeployBacklogEntry e) => <String, Object?>{
+                      'name': e.displayTitle,
+                      'bundleId': e.bundleId,
+                      'version': e.localVersion,
+                      'projectRoot': e.projectRoot,
+                      'excluded': e.excluded,
+                    },
+                  )
+                  .toList(),
+              'candidates': <Object>[],
+            };
+          }
+          final List<DeployBacklogEntry> excluded = sourceApps
+              .where((DeployBacklogEntry e) => e.excluded)
+              .toList(growable: false);
+          final List<DeployBacklogEntry> candidates = sourceApps
+              .where((DeployBacklogEntry e) => !e.excluded && e.needsDeploy)
+              .toList(growable: false);
+          final bool connected =
+              _deviceLink.deviceId == deviceId && _deviceLink.isConnected;
+          final bool inventoryVerified =
+              _appsInventoryOk && _appsInventoryDeviceId == deviceId;
+          return <String, dynamic>{
+            'connected': connected,
+            'inventoryVerified': inventoryVerified,
+            'device': _devices
+                .firstWhere((_IosDevice d) => d.identifier == deviceId)
+                .name,
+            'deviceId': deviceId,
+            'installedApps': _apps
+                .map(
+                  (InstalledIosApp a) => <String, Object?>{
+                    'name': a.name,
+                    'bundleId': a.bundleIdentifier,
+                    'version': a.version,
+                    'builtByDeveloper': a.builtByDeveloper,
+                    'removable': a.removable,
+                  },
+                )
+                .toList(),
+            'sourceApps': sourceApps
+                .map(
+                  (DeployBacklogEntry e) => <String, Object?>{
+                    'name': e.displayTitle,
+                    'bundleId': e.bundleId,
+                    'version': e.localVersion,
+                    'projectRoot': e.projectRoot,
+                    'excluded': e.excluded,
+                  },
+                )
+                .toList(),
+            'candidates': candidates
+                .map(
+                  (DeployBacklogEntry e) => <String, Object?>{
+                    'name': e.displayTitle,
+                    'bundleId': e.bundleId,
+                    'version': e.localVersion,
+                    'projectRoot': e.projectRoot,
+                  },
+                )
+                .toList(),
+            'excluded': excluded
+                .map((DeployBacklogEntry e) => e.displayTitle)
+                .toList(),
+          };
+        },
+        installIosCandidates: (List<String> roots) async {
+          final String? deviceId = _selectedDeviceId;
+          if (deviceId == null ||
+              !_devices.any((_IosDevice d) => d.identifier == deviceId)) {
+            return <String, dynamic>{
+              'started': false,
+              'message': '선택된 iPhone 기기가 연결되어 있지 않습니다.',
+            };
+          }
+          await UnifiedScanCoordinator.instance.refresh(
+            refreshDeployBacklog: true,
+            iphoneApps: _apps,
+          );
+          final Set<String> requested = roots.toSet();
+          final List<DeployBacklogEntry> selected = DeployBacklogService
+              .instance
+              .allEntries
+              .where(
+                (DeployBacklogEntry e) =>
+                    e.platform == DeployPlatform.iphone &&
+                    requested.contains(e.projectRoot) &&
+                    !e.excluded &&
+                    e.needsDeploy &&
+                    e.canQueue,
+              )
+              .toList(growable: false);
+          if (selected.isEmpty) {
+            return <String, dynamic>{
+              'started': false,
+              'message': '선택한 앱 중 현재 설치 가능한 후보가 없습니다. 목록을 다시 확인해 주세요.',
+            };
+          }
+          final String deviceName = _devices
+              .firstWhere((_IosDevice d) => d.identifier == deviceId)
+              .name;
+          final DeployQueueRunReport report =
+              await DeployQueueRunner.runSelected(
+                entries: selected,
+                iphoneDeviceId: deviceId,
+                iphoneDeviceName: deviceName,
+              );
+          return <String, dynamic>{
+            'started': report.attempted > 0,
+            'attempted': report.attempted,
+            'succeeded': report.succeeded,
+            'failed': report.failed,
+            'skipped': report.skipped,
+            'message': report.message,
+          };
+        },
+        openDeployBacklog: () =>
+            _openDeployBacklogSheet(platform: DeployPlatform.iphone),
+        openIosApps: () async {
+          if (!mounted) return;
+          setState(() => _tab = _TopTab.iphone);
+        },
+        openMacApps: () async {
+          if (!mounted) return;
+          setState(() => _tab = _TopTab.mac);
+        },
+        excludeIosProjects: (List<String> roots) async {
+          final Set<String> allowedRoots = DeployBacklogService
+              .instance
+              .allEntries
+              .where(
+                (DeployBacklogEntry e) => e.platform == DeployPlatform.iphone,
+              )
+              .map((DeployBacklogEntry e) => e.projectRoot)
+              .toSet();
+          for (final String root in roots.toSet().intersection(allowedRoots)) {
+            await DeployTrackStore.instance.setExcluded(
+              projectRoot: root,
+              platform: DeployPlatform.iphone,
+              excluded: true,
+            );
+            DeployBacklogService.instance.applyEntryTrackPatch(
+              projectRoot: root,
+              platform: DeployPlatform.iphone,
+              excluded: true,
+            );
+          }
+        },
             ],
           ),
         ),

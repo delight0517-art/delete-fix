@@ -24,6 +24,26 @@ class LauncherIpc {
       switch (call.method) {
         case 'getIosSnapshot':
           return b.buildIosSnapshot();
+        case 'getIosInstallCandidates':
+          return b.getIosInstallCandidates();
+        case 'installIosCandidates':
+          final List<dynamic> roots =
+              (call.arguments as Map<dynamic, dynamic>)['roots'] as List<dynamic>;
+          return b.installIosCandidates(roots.cast<String>());
+        case 'excludeIosProjects':
+          final List<dynamic> roots =
+              (call.arguments as Map<dynamic, dynamic>)['roots'] as List<dynamic>;
+          await b.excludeIosProjects(roots.cast<String>());
+          return null;
+        case 'openDeployBacklog':
+          await b.openDeployBacklog();
+          return null;
+        case 'openIosApps':
+          await b.openIosApps();
+          return null;
+        case 'openMacApps':
+          await b.openMacApps();
+          return null;
         case 'iosReinstall':
           final String bid = (call.arguments as Map<dynamic, dynamic>)['bundleId'] as String;
           await b.reinstallIosByBundleId(bid);
@@ -97,6 +117,12 @@ class LauncherIpc {
 class LauncherIpcMainBindings {
   LauncherIpcMainBindings({
     required this.buildIosSnapshot,
+    required this.getIosInstallCandidates,
+    required this.installIosCandidates,
+    required this.excludeIosProjects,
+    required this.openDeployBacklog,
+    required this.openIosApps,
+    required this.openMacApps,
     required this.reinstallIosByBundleId,
     required this.reinstallIosSiblingByBundleId,
     required this.launchIosByBundleId,
@@ -113,6 +139,13 @@ class LauncherIpcMainBindings {
   });
 
   final Future<Map<String, dynamic>> Function() buildIosSnapshot;
+  final Future<Map<String, dynamic>> Function() getIosInstallCandidates;
+  final Future<Map<String, dynamic>> Function(List<String> roots)
+      installIosCandidates;
+  final Future<void> Function(List<String> roots) excludeIosProjects;
+  final Future<void> Function() openDeployBacklog;
+  final Future<void> Function() openIosApps;
+  final Future<void> Function() openMacApps;
 
   final Future<void> Function(String bundleId) reinstallIosByBundleId;
   final Future<void> Function(String bundleId) reinstallIosSiblingByBundleId;
@@ -144,6 +177,39 @@ class LauncherIpcClient {
   Future<Map<String, dynamic>> getIosSnapshot() async {
     final Object? raw = await LauncherIpc.channel.invokeMethod<Object?>('getIosSnapshot');
     return Map<String, dynamic>.from(raw! as Map<dynamic, dynamic>);
+  }
+
+  Future<Map<String, dynamic>> getIosInstallCandidates() async {
+    final Object? raw = await LauncherIpc.channel
+        .invokeMethod<Object?>('getIosInstallCandidates');
+    return Map<String, dynamic>.from(raw! as Map<dynamic, dynamic>);
+  }
+
+  Future<Map<String, dynamic>> installIosCandidates(List<String> roots) async {
+    final Object? raw = await LauncherIpc.channel.invokeMethod<Object?>(
+      'installIosCandidates',
+      <String, Object?>{'roots': roots},
+    );
+    return Map<String, dynamic>.from(raw! as Map<dynamic, dynamic>);
+  }
+
+  Future<void> excludeIosProjects(List<String> roots) async {
+    await LauncherIpc.channel.invokeMethod<void>(
+      'excludeIosProjects',
+      <String, Object?>{'roots': roots},
+    );
+  }
+
+  Future<void> openDeployBacklog() async {
+    await LauncherIpc.channel.invokeMethod<void>('openDeployBacklog');
+  }
+
+  Future<void> openIosApps() async {
+    await LauncherIpc.channel.invokeMethod<void>('openIosApps');
+  }
+
+  Future<void> openMacApps() async {
+    await LauncherIpc.channel.invokeMethod<void>('openMacApps');
   }
 
   Future<void> iosReinstall(String bundleId) async {
