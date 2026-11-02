@@ -34,17 +34,27 @@ abstract final class NestedFlutterDiscovery {
     required List<FlutterProject> knownProjects,
     required Iterable<String> probeRoots,
     ProjectScanner? scanner,
+    bool Function()? shouldCancel,
   }) async {
-    final Set<String> known =
-        knownProjects.map((FlutterProject p) => p.rootPath).toSet();
+    final Set<String> known = knownProjects
+        .map((FlutterProject p) => p.rootPath)
+        .toSet();
     final List<FlutterProject> extra = <FlutterProject>[];
     final ProjectScanner sc = scanner ?? ProjectScanner();
 
     for (final String root in probeRoots) {
+      if (shouldCancel?.call() ?? false) break;
       final Directory dir = Directory(root.trim());
       if (!await dir.exists()) continue;
       if (await File('${dir.path}/pubspec.yaml').exists()) continue;
-      await _probeDir(dir, known, extra, sc, depth: 0);
+      await _probeDir(
+        dir,
+        known,
+        extra,
+        sc,
+        depth: 0,
+        shouldCancel: shouldCancel,
+      );
     }
     return extra;
   }
@@ -56,13 +66,18 @@ abstract final class NestedFlutterDiscovery {
     ProjectScanner scanner, {
     required int depth,
     int maxDepth = 2,
+    bool Function()? shouldCancel,
   }) async {
-    if (depth > maxDepth) return;
+    if (depth > maxDepth || (shouldCancel?.call() ?? false)) return;
     try {
-      await for (final FileSystemEntity entity in dir.list(followLinks: false)) {
+      await for (final FileSystemEntity entity in dir.list(
+        followLinks: false,
+      )) {
+        if (shouldCancel?.call() ?? false) break;
         if (entity is! Directory) continue;
         final String name = entity.path.split('/').last;
         if (name.startsWith('.') || _skipDirNames.contains(name)) continue;
+        if (ProjectScanner.isSkippableFolderPath(entity.path)) continue;
         if (name.endsWith('.xcodeproj') ||
             name.endsWith('.xcworkspace') ||
             name.toLowerCase().endsWith('.app')) {
@@ -72,8 +87,9 @@ abstract final class NestedFlutterDiscovery {
         final File pub = File('${entity.path}/pubspec.yaml');
         if (await pub.exists()) {
           if (known.add(entity.path)) {
-            final FlutterProject? p =
-                await scanner.tryParseFlutterRoot(entity.path);
+            final FlutterProject? p = await scanner.tryParseFlutterRoot(
+              entity.path,
+            );
             if (p != null) out.add(p);
           }
           continue;
@@ -85,8 +101,9 @@ abstract final class NestedFlutterDiscovery {
             if (!known.contains(hintedPath) &&
                 await File('$hintedPath/pubspec.yaml').exists()) {
               if (known.add(hintedPath)) {
-                final FlutterProject? p =
-                    await scanner.tryParseFlutterRoot(hintedPath);
+                final FlutterProject? p = await scanner.tryParseFlutterRoot(
+                  hintedPath,
+                );
                 if (p != null) out.add(p);
               }
             }
@@ -94,7 +111,14 @@ abstract final class NestedFlutterDiscovery {
         }
 
         if (depth < maxDepth) {
-          await _probeDir(entity, known, out, scanner, depth: depth + 1);
+          await _probeDir(
+            entity,
+            known,
+            out,
+            scanner,
+            depth: depth + 1,
+            shouldCancel: shouldCancel,
+          );
         }
       }
     } on FileSystemException {
@@ -103,13 +127,24 @@ abstract final class NestedFlutterDiscovery {
   }
 
   /// True when [rootPath] has a direct child with `pubspec.yaml` (wrapper folder).
-  static Future<bool> hasDirectChildPubspec(String rootPath) async {
+  static Future<bool> hasDirectChildPubspec(
+    String rootPath, {
+    bool Function()? shouldCancel,
+  }) async {
+    if (shouldCancel?.call() ?? false) return false;
     final Directory dir = Directory(rootPath);
     if (!await dir.exists()) return false;
     try {
-      await for (final FileSystemEntity entity in dir.list(followLinks: false)) {
+      await for (final FileSystemEntity entity in dir.list(
+        followLinks: false,
+      )) {
+        if (shouldCancel?.call() ?? false) break;
         if (entity is! Directory) continue;
-        if (await File('${entity.path}/pubspec.yaml').exists()) return true;
+        final bool hasPubspec = await File(
+          '${entity.path}/pubspec.yaml',
+        ).exists();
+        if (shouldCancel?.call() ?? false) return false;
+        if (hasPubspec) return true;
       }
     } on FileSystemException {
       return false;

@@ -22,6 +22,7 @@ class ProjectStore extends ChangeNotifier {
 
   List<FlutterProject> _projects = const <FlutterProject>[];
   bool _scanning = false;
+  bool _scanCancellationRequested = false;
   DateTime? _scannedAt;
 
   /// The folder being walked right now (live UI string).
@@ -36,8 +37,13 @@ class ProjectStore extends ChangeNotifier {
   String? get currentPath => _currentPath;
   int get foundDuringScan => _foundDuringScan;
 
+  void cancelActiveScan() {
+    if (_scanning) _scanCancellationRequested = true;
+  }
+
   Future<void> rescan() async {
     if (_scanning) return;
+    _scanCancellationRequested = false;
     _scanning = true;
     _currentPath = null;
     _foundDuringScan = 0;
@@ -53,27 +59,44 @@ class ProjectStore extends ChangeNotifier {
             .map((String p) => Directory(p))
             .where((Directory d) => d.existsSync()),
       ];
-      // Dedup by path.
+      // Dedup by *resolved* path, not the raw string. `~/Desktop/appDev` is a
+      // symlink to `~/appDev` on this Mac (and both are default search-root
+      // candidates in `ProjectScanner.defaultSearchRoots`), so walking both
+      // without resolving symlinks first double-walks the same physical
+      // tree — every project under it (e.g. RiseSync) showed up twice with
+      // different rootPath strings, and the downstream dedup-by-rootPath in
+      // this method never caught it because the strings genuinely differ.
+      // Resolving here collapses both candidates back to one canonical
+      // directory before we ever walk it.
       final Map<String, Directory> uniq = <String, Directory>{};
       for (final Directory d in roots) {
-        uniq[d.path] = d;
+        String canonical = d.path;
+        try {
+          canonical = d.resolveSymbolicLinksSync();
+        } catch (_) {
+          // Broken symlink or permission issue — fall back to raw path.
+        }
+        uniq[canonical] = Directory(canonical);
       }
       final int maxDepth = await UiNagPrefs.projectScanMaxDepth();
       final bool lightweight = await UiNagPrefs.getLightweightProjectScan();
-      List<FlutterProject> result = await ProjectScanner(maxDepth: maxDepth).scan(
-        roots: uniq.values.toList(),
-        onProgress: (String path, int found) {
-          _currentPath = path;
-          _foundDuringScan = found;
-          // Throttle UI updates to every ~80ms so we don't spam setState
-          // while walking thousands of folders.
-          final now = DateTime.now();
-          if (now.difference(lastTick).inMilliseconds > 80) {
-            lastTick = now;
-            notifyListeners();
-          }
-        },
-      );
+      List<FlutterProject> result = await ProjectScanner(maxDepth: maxDepth)
+          .scan(
+            roots: uniq.values.toList(),
+            shouldCancel: () => _scanCancellationRequested,
+            onProgress: (String path, int found) {
+              _currentPath = path;
+              _foundDuringScan = found;
+              // Throttle UI updates to every ~80ms so we don't spam setState
+              // while walking thousands of folders.
+              final now = DateTime.now();
+              if (now.difference(lastTick).inMilliseconds > 80) {
+                lastTick = now;
+                notifyListeners();
+              }
+            },
+          );
+      if (_scanCancellationRequested) return;
 
       if (!lightweight) {
         final List<String> nestedProbeRoots = <String>[
@@ -84,9 +107,11 @@ class ProjectStore extends ChangeNotifier {
         ];
         final List<FlutterProject> nestedExtra =
             await NestedFlutterDiscovery.mergeMissing(
-          knownProjects: result,
-          probeRoots: nestedProbeRoots,
-        );
+              knownProjects: result,
+              probeRoots: nestedProbeRoots,
+              shouldCancel: () => _scanCancellationRequested,
+            );
+        if (_scanCancellationRequested) return;
         if (nestedExtra.isNotEmpty) {
           result = <FlutterProject>[...result, ...nestedExtra];
         }
@@ -102,39 +127,59 @@ class ProjectStore extends ChangeNotifier {
       final Set<String> known = result.map((p) => p.rootPath).toSet();
       final List<FlutterProject> fallbacks = <FlutterProject>[];
       for (final String rootPath in SourceRoots.instance.roots) {
+        if (_scanCancellationRequested) return;
         final Directory r = Directory(rootPath);
         if (!await r.exists()) continue;
         try {
-          await for (final FileSystemEntity entity
-              in r.list(followLinks: false)) {
+          await for (final FileSystemEntity entity in r.list(
+            followLinks: false,
+          )) {
+            if (_scanCancellationRequested) break;
             if (entity is! Directory) continue;
             final String base = entity.path.split('/').last;
             if (base.startsWith('.')) continue;
             if (base.toLowerCase().endsWith('.app')) continue;
+            // Same backup/archive/cache folder-name filter the deep scan
+            // uses (`ProjectScanner.isSkippableFolderPath`) — this safety
+            // net used to skip only dotfiles/.app bundles, so a folder like
+            // `_backup_harugirok_lib_2026...` slipped through here even
+            // though the deep scan already excludes that pattern
+            // everywhere else. See services.dart doc comment for the
+            // 2026-09-13 incident this fixes.
+            if (ProjectScanner.isSkippableFolderPath(entity.path)) continue;
             // Already classified by the deep scan?
-            if (known.any((String k) =>
-                k == entity.path || k.startsWith('${entity.path}/'))) {
+            if (known.any(
+              (String k) => k == entity.path || k.startsWith('${entity.path}/'),
+            )) {
               continue;
             }
             if (await NestedFlutterDiscovery.hasDirectChildPubspec(
               entity.path,
+              shouldCancel: () => _scanCancellationRequested,
             )) {
               continue;
             }
+            if (_scanCancellationRequested) return;
             final FileStat stat = await entity.stat();
-            fallbacks.add(FlutterProject(
-              packageName: base,
-              productName: base,
-              rootPath: entity.path,
-              iosBundleIds: const <String>[],
-              macosBundleIds: const <String>[],
-              recentMacAppPath: null,
-              lastModified: stat.modified,
-              kind: ProjectKind.unknown,
-            ));
+            if (_scanCancellationRequested) return;
+            fallbacks.add(
+              FlutterProject(
+                packageName: base,
+                productName: base,
+                rootPath: entity.path,
+                iosBundleIds: const <String>[],
+                macosBundleIds: const <String>[],
+                recentMacAppPath: null,
+                lastModified: stat.modified,
+                kind: ProjectKind.unknown,
+              ),
+            );
           }
-        } catch (_) {/* unreadable root */}
+        } catch (_) {
+          /* unreadable root */
+        }
       }
+      if (_scanCancellationRequested) return;
 
       // Dedup by rootPath — `result` (deep scan + nested discovery) and
       // `fallbacks` (safety net for user-added roots) are each internally
@@ -142,7 +187,10 @@ class ProjectStore extends ChangeNotifier {
       // two lists. Prefer the richer (non-`unknown`-kind) entry when the
       // same folder shows up from both.
       final Map<String, FlutterProject> byRoot = <String, FlutterProject>{};
-      for (final FlutterProject p in <FlutterProject>[...result, ...fallbacks]) {
+      for (final FlutterProject p in <FlutterProject>[
+        ...result,
+        ...fallbacks,
+      ]) {
         final FlutterProject? existing = byRoot[p.rootPath];
         if (existing == null || existing.kind == ProjectKind.unknown) {
           byRoot[p.rootPath] = p;
@@ -155,6 +203,7 @@ class ProjectStore extends ChangeNotifier {
     } finally {
       _scanning = false;
       _currentPath = null;
+      _foundDuringScan = 0;
       notifyListeners();
     }
   }
@@ -244,15 +293,19 @@ List<MacAppSourceMatch> matchMacAppToProjects(
     }
 
     if (score > 0) {
-      hits.add(MacAppSourceMatch(
-        project: p,
-        reason: reasons.join(' · '),
-        confidence: score,
-      ));
+      hits.add(
+        MacAppSourceMatch(
+          project: p,
+          reason: reasons.join(' · '),
+          confidence: score,
+        ),
+      );
     }
   }
-  hits.sort((MacAppSourceMatch a, MacAppSourceMatch b) =>
-      b.confidence.compareTo(a.confidence));
+  hits.sort(
+    (MacAppSourceMatch a, MacAppSourceMatch b) =>
+        b.confidence.compareTo(a.confidence),
+  );
   return hits;
 }
 

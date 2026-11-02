@@ -304,12 +304,14 @@ class ProjectScanner {
   Future<List<FlutterProject>> scan({
     List<Directory>? roots,
     void Function(String currentPath, int foundSoFar)? onProgress,
+    bool Function()? shouldCancel,
   }) async {
     final searchRoots = roots ?? defaultSearchRoots();
     final projects = <FlutterProject>[];
     final seenRoots = <String>{};
     for (final root in searchRoots) {
-      await _walk(root, 0, projects, seenRoots, onProgress);
+      if (shouldCancel?.call() ?? false) break;
+      await _walk(root, 0, projects, seenRoots, onProgress, shouldCancel);
     }
     projects.sort((FlutterProject a, FlutterProject b) =>
         b.lastModified.compareTo(a.lastModified));
@@ -322,11 +324,13 @@ class ProjectScanner {
     List<FlutterProject> out,
     Set<String> seenRoots,
     void Function(String, int)? onProgress,
+    bool Function()? shouldCancel,
   ) async {
-    if (depth > maxDepth) return;
+    if (depth > maxDepth || (shouldCancel?.call() ?? false)) return;
     if (_shouldSkip(dir.path)) return;
 
     onProgress?.call(dir.path, out.length);
+    if (shouldCancel?.call() ?? false) return;
 
     // Pass 1 — Flutter trumps everything because pubspec.yaml unambiguously
     // identifies the project root. We still look **one level down** for extra
@@ -351,6 +355,7 @@ class ProjectScanner {
       try {
         await for (final FileSystemEntity entity
             in dir.list(followLinks: false)) {
+          if (shouldCancel?.call() ?? false) break;
           if (entity is! Directory) continue;
           if (_shouldSkip(entity.path)) continue;
           final String base = entity.path.split('/').last;
@@ -362,7 +367,14 @@ class ProjectScanner {
           }
           final File childPub = File('${entity.path}/pubspec.yaml');
           if (await childPub.exists()) {
-            await _walk(entity, depth + 1, out, seenRoots, onProgress);
+            await _walk(
+              entity,
+              depth + 1,
+              out,
+              seenRoots,
+              onProgress,
+              shouldCancel,
+            );
           }
         }
       } on FileSystemException {
@@ -371,23 +383,30 @@ class ProjectScanner {
       return;
     }
 
-    // Pass 2 — collect native Apple markers in this directory.
+    // Enumerate once: large project roots can contain thousands of folders,
+    // and listing them again just to recurse doubled filesystem work.
     String? xcodeprojPath;
     String? xcworkspacePath;
     bool hasPackageSwift = false;
+    final List<Directory> childDirectories = <Directory>[];
     try {
       await for (final FileSystemEntity entity
           in dir.list(followLinks: false)) {
+        if (shouldCancel?.call() ?? false) break;
         final String base = entity.path.split('/').last;
         if (entity is File && base == 'Package.swift') {
           hasPackageSwift = true;
-        } else if (entity is Directory && base.endsWith('.xcodeproj')) {
-          xcodeprojPath ??= entity.path;
-        } else if (entity is Directory && base.endsWith('.xcworkspace')) {
-          // Skip the "embedded" workspace Xcode always creates inside
-          // *.xcodeproj — those are not standalone projects.
-          if (!entity.path.contains('.xcodeproj/')) {
-            xcworkspacePath ??= entity.path;
+        } else if (entity is Directory) {
+          if (base.endsWith('.xcodeproj')) {
+            xcodeprojPath ??= entity.path;
+          } else if (base.endsWith('.xcworkspace')) {
+            // Skip the "embedded" workspace Xcode always creates inside
+            // *.xcodeproj — those are not standalone projects.
+            if (!entity.path.contains('.xcodeproj/')) {
+              xcworkspacePath ??= entity.path;
+            }
+          } else if (!base.toLowerCase().endsWith('.app')) {
+            childDirectories.add(entity);
           }
         }
       }
@@ -415,30 +434,27 @@ class ProjectScanner {
       }
     }
 
-    // Pass 3 — keep walking children. Even when we just classified the
-    // current dir as a SwiftPM/Xcode project, a child folder might still
-    // host its own Flutter or nested project (this is how
-    // `~/Desktop/appDev/6VPN_Image_Blocker/mobile/` is found).
-    try {
-      await for (final entity in dir.list(followLinks: false)) {
-        if (entity is! Directory) continue;
-        final String base = entity.path.split('/').last;
-        // The `.xcodeproj` / `.xcworkspace` packages are not real folders
-        // to walk into — skip them so we don't recurse forever.
-        if (base.endsWith('.xcodeproj') || base.endsWith('.xcworkspace')) {
-          continue;
-        }
-        if (base.toLowerCase().endsWith('.app')) {
-          continue;
-        }
-        await _walk(entity, depth + 1, out, seenRoots, onProgress);
-      }
-    } on FileSystemException {
-      // Ignore folders we can't read (permission denied, etc.).
+    // Keep walking children even after classifying this directory: a nested
+    // folder can still host its own Flutter or native project.
+    for (final Directory child in childDirectories) {
+      if (shouldCancel?.call() ?? false) break;
+      await _walk(child, depth + 1, out, seenRoots, onProgress, shouldCancel);
     }
   }
 
-  bool _shouldSkip(String path) {
+  bool _shouldSkip(String path) => ProjectScanner.isSkippableFolderPath(path);
+
+  /// Folder-name skip check shared by the deep tree-walk ([_shouldSkip]) and
+  /// the "user-added root" safety-net fallback in `ProjectStore.rescan`.
+  ///
+  /// **2026-09-13 bug this fixes**: the safety-net fallback used to re-list
+  /// direct children of every custom source root and classify anything the
+  /// deep scan missed as an "알 수 없음" (unknown) project — but it never
+  /// called this check, so a folder like `_backup_harugirok_lib_2026...`
+  /// (excluded everywhere else) still showed up in the project picker as a
+  /// bogus "unknown" project. Both call sites must share one skip list so a
+  /// folder pattern is either excluded everywhere or nowhere.
+  static bool isSkippableFolderPath(String path) {
     const skipNames = <String>{
       '.git',
       '.dart_tool',
@@ -456,7 +472,28 @@ class ProjectScanner {
       '.cursor',
     };
     final base = path.split('/').last;
-    return skipNames.contains(base);
+    if (skipNames.contains(base)) return true;
+
+    // Skip backup/archive folders that are never active source roots.
+    // Patterns: _backup_*, _bak_*, _archive_*, *_backup, *_bak, *_old
+    // (case-insensitive). Example: _backup_risesync_20260830_*
+    // These show up as "알 수 없음" or stale duplicates that confuse the list.
+    final baseLower = base.toLowerCase();
+    if (baseLower.startsWith('_backup') ||
+        baseLower.startsWith('_bak') ||
+        baseLower.startsWith('_archive') ||
+        baseLower.endsWith('_backup') ||
+        baseLower.endsWith('_bak') ||
+        baseLower.endsWith('_old') ||
+        // Legacy Flutter sub-project folders nested inside a native Xcode
+        // project (e.g. risesync_flutter inside 45Auto_Alarm). They target
+        // Android/Windows and must NOT appear as the iOS build source.
+        // The parent .xcodeproj is the real native iOS app.
+        baseLower.endsWith('_flutter')) {
+      return true;
+    }
+
+    return false;
   }
 
   /// Parses a folder that already contains [pubspec.yaml] (nested discovery).

@@ -435,6 +435,12 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      ProjectStore.instance.cancelActiveScan();
+      MacAppStore.instance.cancelActiveScan();
+    }
     if (state == AppLifecycleState.resumed) {
       ScanRefreshCoordinator.instance.onAppResumed();
       // Plugging in USB after switching back from Xcode/Finder often leaves the

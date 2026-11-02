@@ -98,59 +98,59 @@ class MacApp {
   final Map<String, dynamic> rawInfoPlist;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'name': name,
-        'bundlePath': bundlePath,
-        'bundleId': bundleId,
-        'version': version,
-        'shortVersion': shortVersion,
-        'executableName': executableName,
-        'executablePath': executablePath,
-        'platform': platform.name,
-        'source': source.name,
-        'minimumOS': minimumOS,
-        'signingTeam': signingTeam,
-        'signingId': signingId,
-        'downloadUrl': downloadUrl,
-        'installedAt': installedAt?.toIso8601String(),
-        'lastModifiedAt': lastModifiedAt?.toIso8601String(),
-        'sizeBytes': sizeBytes,
-        'isFlutter': isFlutter,
-        'isElectron': isElectron,
-        'frameworks': frameworks,
-        'rawInfoPlist': rawInfoPlist,
-      };
+    'name': name,
+    'bundlePath': bundlePath,
+    'bundleId': bundleId,
+    'version': version,
+    'shortVersion': shortVersion,
+    'executableName': executableName,
+    'executablePath': executablePath,
+    'platform': platform.name,
+    'source': source.name,
+    'minimumOS': minimumOS,
+    'signingTeam': signingTeam,
+    'signingId': signingId,
+    'downloadUrl': downloadUrl,
+    'installedAt': installedAt?.toIso8601String(),
+    'lastModifiedAt': lastModifiedAt?.toIso8601String(),
+    'sizeBytes': sizeBytes,
+    'isFlutter': isFlutter,
+    'isElectron': isElectron,
+    'frameworks': frameworks,
+    'rawInfoPlist': rawInfoPlist,
+  };
 
   factory MacApp.fromJson(Map<String, dynamic> json) => MacApp(
-        name: (json['name'] as String?) ?? '',
-        bundlePath: (json['bundlePath'] as String?) ?? '',
-        bundleId: json['bundleId'] as String?,
-        version: json['version'] as String?,
-        shortVersion: json['shortVersion'] as String?,
-        executableName: json['executableName'] as String?,
-        executablePath: json['executablePath'] as String?,
-        platform: MacAppPlatform.values.firstWhere(
-          (MacAppPlatform p) => p.name == json['platform'],
-          orElse: () => MacAppPlatform.unknown,
-        ),
-        source: MacAppSource.values.firstWhere(
-          (MacAppSource s) => s.name == json['source'],
-          orElse: () => MacAppSource.unknown,
-        ),
-        minimumOS: json['minimumOS'] as String?,
-        signingTeam: json['signingTeam'] as String?,
-        signingId: json['signingId'] as String?,
-        downloadUrl: json['downloadUrl'] as String?,
-        installedAt: _parseDate(json['installedAt']),
-        lastModifiedAt: _parseDate(json['lastModifiedAt']),
-        sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
-        isFlutter: (json['isFlutter'] as bool?) ?? false,
-        isElectron: (json['isElectron'] as bool?) ?? false,
-        frameworks: ((json['frameworks'] as List<dynamic>?) ?? const <dynamic>[])
-            .map((dynamic v) => v.toString())
-            .toList(),
-        rawInfoPlist:
-            (json['rawInfoPlist'] as Map<String, dynamic>?) ?? <String, dynamic>{},
-      );
+    name: (json['name'] as String?) ?? '',
+    bundlePath: (json['bundlePath'] as String?) ?? '',
+    bundleId: json['bundleId'] as String?,
+    version: json['version'] as String?,
+    shortVersion: json['shortVersion'] as String?,
+    executableName: json['executableName'] as String?,
+    executablePath: json['executablePath'] as String?,
+    platform: MacAppPlatform.values.firstWhere(
+      (MacAppPlatform p) => p.name == json['platform'],
+      orElse: () => MacAppPlatform.unknown,
+    ),
+    source: MacAppSource.values.firstWhere(
+      (MacAppSource s) => s.name == json['source'],
+      orElse: () => MacAppSource.unknown,
+    ),
+    minimumOS: json['minimumOS'] as String?,
+    signingTeam: json['signingTeam'] as String?,
+    signingId: json['signingId'] as String?,
+    downloadUrl: json['downloadUrl'] as String?,
+    installedAt: _parseDate(json['installedAt']),
+    lastModifiedAt: _parseDate(json['lastModifiedAt']),
+    sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
+    isFlutter: (json['isFlutter'] as bool?) ?? false,
+    isElectron: (json['isElectron'] as bool?) ?? false,
+    frameworks: ((json['frameworks'] as List<dynamic>?) ?? const <dynamic>[])
+        .map((dynamic v) => v.toString())
+        .toList(),
+    rawInfoPlist:
+        (json['rawInfoPlist'] as Map<String, dynamic>?) ?? <String, dynamic>{},
+  );
 
   static DateTime? _parseDate(dynamic v) =>
       v is String ? DateTime.tryParse(v) : null;
@@ -162,16 +162,20 @@ class MacApp {
 /// call is wrapped, errors go to [SilentLog], and a scan completes even if
 /// individual apps fail to parse.
 class MacAppsScanner {
-  MacAppsScanner();
+  MacAppsScanner({List<String>? scanRoots, bool includeUserDirectories = true})
+    : _scanRoots = scanRoots ?? _defaultScanRoots,
+      _includeUserDirectories = includeUserDirectories;
 
   /// Scan locations, in priority order. We check each directory only one
   /// level deep — apps are always direct children.
-  static const List<String> _scanRoots = <String>[
+  static const List<String> _defaultScanRoots = <String>[
     '/Applications',
     '/Applications/Utilities',
     '/System/Applications',
     '/System/Applications/Utilities',
   ];
+  final List<String> _scanRoots;
+  final bool _includeUserDirectories;
 
   /// Concurrency cap so we don't fork hundreds of `plutil` processes at once.
   static const int _maxParallel = 8;
@@ -184,8 +188,13 @@ class MacAppsScanner {
   Future<List<MacApp>> scan({
     void Function(int done, int total)? onProgress,
     List<String> extraAppPaths = const <String>[],
+    bool Function()? shouldCancel,
   }) async {
-    final paths = await _collectAppPaths(extras: extraAppPaths);
+    final paths = await _collectAppPaths(
+      extras: extraAppPaths,
+      shouldCancel: shouldCancel,
+    );
+    if (shouldCancel?.call() ?? false) return <MacApp>[];
     paths.sort();
 
     final List<MacApp> out = <MacApp>[];
@@ -194,13 +203,9 @@ class MacAppsScanner {
 
     // Process in chunks so we keep UI responsive.
     for (int i = 0; i < paths.length; i += _maxParallel) {
-      final chunk = paths.sublist(
-        i,
-        (i + _maxParallel).clamp(0, paths.length),
-      );
-      final results = await Future.wait<MacApp?>(
-        chunk.map(_inspect),
-      );
+      if (shouldCancel?.call() ?? false) break;
+      final chunk = paths.sublist(i, (i + _maxParallel).clamp(0, paths.length));
+      final results = await Future.wait<MacApp?>(chunk.map(_inspect));
       for (final MacApp? app in results) {
         if (app != null) out.add(app);
       }
@@ -208,30 +213,38 @@ class MacAppsScanner {
       onProgress?.call(done, paths.length);
     }
 
-    out.sort((MacApp a, MacApp b) =>
-        a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    out.sort(
+      (MacApp a, MacApp b) =>
+          a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+    );
     return out;
   }
 
   Future<List<String>> _collectAppPaths({
     List<String> extras = const <String>[],
+    bool Function()? shouldCancel,
   }) async {
     final List<String> roots = <String>[..._scanRoots];
-    final home = Platform.environment['HOME'];
-    if (home != null) {
-      roots.add('$home/Applications');
-      // The user's Desktop often holds either real .app bundles or Finder
-      // aliases pointing to one. We check both kinds below.
-      roots.add('$home/Desktop');
+    if (_includeUserDirectories) {
+      final home = Platform.environment['HOME'];
+      if (home != null) {
+        roots.add('$home/Applications');
+        // The user's Desktop often holds either real .app bundles or Finder
+        // aliases pointing to one. We check both kinds below.
+        roots.add('$home/Desktop');
+      }
     }
 
     final Set<String> seen = <String>{};
     for (final String root in roots) {
+      if (shouldCancel?.call() ?? false) break;
       final Directory dir = Directory(root);
       if (!await dir.exists()) continue;
       try {
-        await for (final FileSystemEntity entity
-            in dir.list(followLinks: false)) {
+        await for (final FileSystemEntity entity in dir.list(
+          followLinks: false,
+        )) {
+          if (shouldCancel?.call() ?? false) break;
           if (entity is Directory && entity.path.endsWith('.app')) {
             seen.add(entity.path);
             continue;
@@ -241,19 +254,25 @@ class MacAppsScanner {
           // application directories — they don't keep aliases.
           if (root.endsWith('/Desktop') && entity is File) {
             final String? resolved = await _resolveFinderAlias(entity.path);
+            if (shouldCancel?.call() ?? false) break;
             if (resolved != null && resolved.endsWith('.app')) {
               seen.add(resolved);
             }
           }
         }
       } catch (e, st) {
-        await SilentLog.error('mac_scan_list', e,
-            stackTrace: st, context: <String, Object?>{'root': root});
+        await SilentLog.error(
+          'mac_scan_list',
+          e,
+          stackTrace: st,
+          context: <String, Object?>{'root': root},
+        );
       }
     }
 
     // Also include explicit extras (built-but-not-installed projects, etc.).
     for (final String extra in extras) {
+      if (shouldCancel?.call() ?? false) break;
       if (extra.endsWith('.app') && await Directory(extra).exists()) {
         seen.add(extra);
       }
@@ -266,8 +285,12 @@ class MacAppsScanner {
   /// avoid the AppleScript spawn cost when not needed.
   Future<String?> _resolveFinderAlias(String path) async {
     try {
-      final ProcessResult t = await Process.run('mdls',
-          <String>['-name', 'kMDItemContentType', '-raw', path]);
+      final ProcessResult t = await Process.run('mdls', <String>[
+        '-name',
+        'kMDItemContentType',
+        '-raw',
+        path,
+      ]);
       if (t.exitCode != 0) return null;
       final String contentType = t.stdout.toString().trim();
       if (contentType != 'com.apple.alias-file') return null;
@@ -296,24 +319,27 @@ class MacAppsScanner {
       final infoPath = '$bundlePath/Contents/Info.plist';
       final Map<String, dynamic> info = await _readInfoPlist(infoPath);
 
-      final String name = (info['CFBundleDisplayName'] as String?) ??
+      final String name =
+          (info['CFBundleDisplayName'] as String?) ??
           (info['CFBundleName'] as String?) ??
           bundlePath.split('/').last.replaceAll('.app', '');
 
       final String? bundleId = info['CFBundleIdentifier'] as String?;
       final String? version = info['CFBundleVersion']?.toString();
-      final String? shortVersion =
-          info['CFBundleShortVersionString']?.toString();
+      final String? shortVersion = info['CFBundleShortVersionString']
+          ?.toString();
       final String? executableName = info['CFBundleExecutable'] as String?;
       final String? executablePath = executableName == null
           ? null
           : '$bundlePath/Contents/MacOS/$executableName';
-      final String? minimumOS = info['LSMinimumSystemVersion']?.toString() ??
+      final String? minimumOS =
+          info['LSMinimumSystemVersion']?.toString() ??
           info['MinimumOSVersion']?.toString();
 
       final List<String> frameworks = await _frameworks(bundlePath);
-      final bool isFlutter = frameworks
-          .any((String f) => f.endsWith('FlutterMacOS.framework'));
+      final bool isFlutter = frameworks.any(
+        (String f) => f.endsWith('FlutterMacOS.framework'),
+      );
       final bool isElectron = await _isElectron(bundlePath, frameworks);
 
       final MacAppPlatform platform = _classifyPlatform(
@@ -354,8 +380,12 @@ class MacAppsScanner {
         rawInfoPlist: info,
       );
     } catch (e, st) {
-      await SilentLog.error('mac_inspect', e,
-          stackTrace: st, context: <String, Object?>{'app': bundlePath});
+      await SilentLog.error(
+        'mac_inspect',
+        e,
+        stackTrace: st,
+        context: <String, Object?>{'app': bundlePath},
+      );
       return null;
     }
   }
@@ -384,7 +414,9 @@ class MacAppsScanner {
     if (!await fwDir.exists()) return const <String>[];
     final List<String> out = <String>[];
     try {
-      await for (final FileSystemEntity entity in fwDir.list(followLinks: false)) {
+      await for (final FileSystemEntity entity in fwDir.list(
+        followLinks: false,
+      )) {
         out.add(entity.path.split('/').last);
       }
     } catch (_) {}
@@ -392,9 +424,10 @@ class MacAppsScanner {
   }
 
   Future<bool> _isElectron(String bundlePath, List<String> frameworks) async {
-    if (frameworks.any((String f) =>
-        f == 'Electron Framework.framework' ||
-        f == 'Squirrel.framework')) {
+    if (frameworks.any(
+      (String f) =>
+          f == 'Electron Framework.framework' || f == 'Squirrel.framework',
+    )) {
       return true;
     }
     final File asar = File('$bundlePath/Contents/Resources/app.asar');
@@ -415,8 +448,7 @@ class MacAppsScanner {
 
     final String platformName =
         (info['DTPlatformName'] as String?)?.toLowerCase() ?? '';
-    final String sdkName =
-        (info['DTSDKName'] as String?)?.toLowerCase() ?? '';
+    final String sdkName = (info['DTSDKName'] as String?)?.toLowerCase() ?? '';
 
     if (platformName.contains('iphoneos') || sdkName.contains('iphoneos')) {
       return MacAppPlatform.iosOnMac;
@@ -429,9 +461,9 @@ class MacAppsScanner {
       }
       // JVM apps usually ship a JavaApplicationStub or a JRE.
       if (frameworks.any((String f) => f.toLowerCase().contains('jre')) ||
-          (info['CFBundleExecutable'] as String?)
-                  ?.toLowerCase()
-                  .contains('java') ==
+          (info['CFBundleExecutable'] as String?)?.toLowerCase().contains(
+                'java',
+              ) ==
               true) {
         return MacAppPlatform.java;
       }
@@ -499,8 +531,7 @@ class MacAppsScanner {
   /// Disk usage in bytes via `du -sk`.
   Future<int> _du(String path) async {
     try {
-      final ProcessResult r =
-          await Process.run('du', <String>['-sk', path]);
+      final ProcessResult r = await Process.run('du', <String>['-sk', path]);
       if (r.exitCode != 0) return 0;
       final String out = r.stdout.toString().trim().split('\t').first;
       final int kb = int.tryParse(out) ?? 0;

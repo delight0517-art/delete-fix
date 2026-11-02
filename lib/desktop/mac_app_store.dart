@@ -27,6 +27,7 @@ class MacAppStore extends ChangeNotifier {
   List<MacApp> _apps = const <MacApp>[];
   DateTime? _scannedAt;
   bool _scanning = false;
+  bool _scanCancellationRequested = false;
   int _progressDone = 0;
   int _progressTotal = 0;
 
@@ -35,6 +36,10 @@ class MacAppStore extends ChangeNotifier {
   bool get scanning => _scanning;
   int get progressDone => _progressDone;
   int get progressTotal => _progressTotal;
+
+  void cancelActiveScan() {
+    if (_scanning) _scanCancellationRequested = true;
+  }
 
   /// Load whatever was previously cached. Safe to call multiple times.
   Future<void> load() async {
@@ -62,6 +67,7 @@ class MacAppStore extends ChangeNotifier {
   /// Run a fresh scan, persist it, and notify listeners.
   Future<void> rescan() async {
     if (_scanning) return;
+    _scanCancellationRequested = false;
     _scanning = true;
     _progressDone = 0;
     _progressTotal = 0;
@@ -84,12 +90,14 @@ class MacAppStore extends ChangeNotifier {
 
       final List<MacApp> raw = await MacAppsScanner().scan(
         extraAppPaths: extras.toList(),
+        shouldCancel: () => _scanCancellationRequested,
         onProgress: (int done, int total) {
           _progressDone = done;
           _progressTotal = total;
           notifyListeners();
         },
       );
+      if (_scanCancellationRequested) return;
       _apps = raw.map(refineSource).toList();
       _scannedAt = DateTime.now();
       await _save();
