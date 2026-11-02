@@ -9,6 +9,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'ai/ai_chat_screen.dart';
 import 'ai/ai_chat_window_launcher.dart';
 import 'desktop/delete_fix_ui_theme.dart';
+import 'desktop/deletefix_download_retention.dart';
 import 'desktop/deploy_backlog_window_launcher.dart';
 import 'desktop/deploy_backlog_window_screen.dart';
 import 'desktop/app_build_identity.dart';
@@ -49,6 +50,12 @@ Future<void> _deleteFixMain(List<String> args) async {
   await LocaleController.instance.load();
   await AppBuildIdentity.instance.ensureLoaded();
   await FailureLogStore.instance.init();
+  unawaited(
+    DeleteFixDownloadRetention.prune(
+      home: Platform.environment['HOME'] ?? '',
+      tempDirectory: Directory.systemTemp.path,
+    ),
+  );
   await FailurePatternMemory.bootstrap();
   await BuildSolutionMemory.bootstrap();
   await DeployTrackStore.instance.load();
