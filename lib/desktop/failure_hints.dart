@@ -45,8 +45,7 @@ class FailureHints {
 
   static void _appendKoreanGuidance(Job job, String logText) {
     final String? ver = extractMissingIosVersion(logText);
-    final String verBit =
-        ver != null ? ' (로그에 따르면 필요: iOS $ver 플랫폼)' : '';
+    final String verBit = ver != null ? ' (로그에 따르면 필요: iOS $ver 플랫폼)' : '';
 
     job.appendLine('');
     job.appendLine('▌ ─── Delete Fix 자동 분석 ───');
@@ -59,9 +58,7 @@ class FailureHints {
       '`xcodebuild -downloadPlatform iOS` 후 Xcode → Settings → Platforms 에서 '
       '해당 버전이 보이는지 확인하세요.',
     );
-    job.appendLine(
-      '▌ 그다음: Delete Fix에서 같은 앱의 「재설치」를 다시 누르면 됩니다.',
-    );
+    job.appendLine('▌ 그다음: Delete Fix에서 같은 앱의 「재설치」를 다시 누르면 됩니다.');
     job.appendLine(
       '▌ 재발 방지: 폰 iOS를 올릴 때마다 Xcode에 같은 iOS 플랫폼이 있는지 '
       '한 번 확인해 두세요.',
@@ -100,22 +97,24 @@ class FailureHints {
         label: '터미널 해결 명령 복사',
         tag: 'hint_copy_ios_terminal',
         run: () async {
-          await Clipboard.setData(const ClipboardData(
-            text: 'xcodebuild -downloadPlatform iOS\n'
-                'open -a Xcode\n'
-                '# Xcode에서 ⌘, → Platforms 에서 iOS 확인 후 Delete Fix에서 재설치',
-          ));
+          await Clipboard.setData(
+            const ClipboardData(
+              text:
+                  'xcodebuild -downloadPlatform iOS\n'
+                  'open -a Xcode\n'
+                  '# Xcode에서 ⌘, → Platforms 에서 iOS 확인 후 Delete Fix에서 재설치',
+            ),
+          );
         },
       ),
       JobAction(
         label: 'iOS 플랫폼 CLI 받기',
         tag: 'hint_xcode_dl_ios',
         run: () async {
-          await Process.run(
-            'xcodebuild',
-            <String>['-downloadPlatform', 'iOS'],
-            runInShell: false,
-          );
+          await Process.run('xcodebuild', <String>[
+            '-downloadPlatform',
+            'iOS',
+          ], runInShell: false);
         },
       ),
       JobAction(
@@ -137,11 +136,10 @@ class FailureHints {
         '▌ → 자동: `xcodebuild -downloadPlatform iOS` 실행 중… '
         '(네트워크·수 분 걸릴 수 있어요)',
       );
-      final ProcessResult r = await Process.run(
-        'xcodebuild',
-        <String>['-downloadPlatform', 'iOS'],
-        runInShell: false,
-      );
+      final ProcessResult r = await Process.run('xcodebuild', <String>[
+        '-downloadPlatform',
+        'iOS',
+      ], runInShell: false);
       final String err = r.stderr.toString().trim();
       final String out = r.stdout.toString().trim();
       if (r.exitCode == 0) {
@@ -194,7 +192,8 @@ class FailureHints {
   static void _attachPodMinDeploymentActions(Job job, String logText) {
     final String? ver = extractRequiredIosDeploymentVersion(logText);
     final String v = ver ?? '15.0';
-    final String clip = "ios/Podfile 맨 위에 다음 한 줄을 넣거나 수정하세요:\n"
+    final String clip =
+        "ios/Podfile 맨 위에 다음 한 줄을 넣거나 수정하세요:\n"
         "platform :ios, '$v'\n\n"
         'Xcode → Runner → General → Minimum Deployments → iOS $v 이상\n\n'
         '터미널 (프로젝트 루트):\n'
@@ -413,8 +412,9 @@ class FailureHints {
   }
 
   static void _appendSwiftProjectSourceCompileGuidance(Job job, String joined) {
-    final List<String> paths =
-        extractSwiftXcodebuildProjectSourceErrorPaths(joined);
+    final List<String> paths = extractSwiftXcodebuildProjectSourceErrorPaths(
+      joined,
+    );
     final String files = paths.isEmpty
         ? '문제의 .swift'
         : paths.map((String p) => p.split('/').last).join(', ');
@@ -467,13 +467,16 @@ class FailureHints {
         label: 'Swift 심볼 체크리스트 복사',
         tag: 'hint_copy_swift_scope_checklist',
         run: () async {
-          await Clipboard.setData(ClipboardData(
-            text: 'Xcode: ios/Runner.xcworkspace 열기\n'
-                '- 검색(⌘⇧F)으로 $s 찾기\n'
-                '- 정의가 있는 .swift → File Inspector → Target Membership → Runner 체크\n'
-                '- AppDelegate.swift 에 필요한 import 확인\n'
-                '- Product → Clean Build Folder (⇧⌘K) 후 재빌드\n',
-          ));
+          await Clipboard.setData(
+            ClipboardData(
+              text:
+                  'Xcode: ios/Runner.xcworkspace 열기\n'
+                  '- 검색(⌘⇧F)으로 $s 찾기\n'
+                  '- 정의가 있는 .swift → File Inspector → Target Membership → Runner 체크\n'
+                  '- AppDelegate.swift 에 필요한 import 확인\n'
+                  '- Product → Clean Build Folder (⇧⌘K) 후 재빌드\n',
+            ),
+          );
         },
       ),
       ...job.failureActions,
@@ -495,7 +498,8 @@ class FailureHints {
   }
 
   static void attachXcodeConcurrentBuildActions(Job job) {
-    const String clip = '# 다른 터미널 / CI 의 flutter build ios 중지\n'
+    const String clip =
+        '# 다른 터미널 / CI 의 flutter build ios 중지\n'
         '# Delete Fix에서 돌아가는 다른 재설치는 취소\n'
         '# 하나 끝난 뒤 다시 재설치\n';
     job.setFailureActions(<JobAction>[
@@ -557,14 +561,17 @@ class FailureHints {
         label: 'Info.plist 중복 해결 체크리스트 복사',
         tag: 'hint_copy_dup_plist',
         run: () async {
-          await Clipboard.setData(const ClipboardData(
-            text: '# Xcode — Multiple commands produce …/Info.plist\n'
-                '# 1) Target → Build Phases → Copy Bundle Resources\n'
-                '#    → Remove "Info.plist" if present (do not delete file from disk).\n'
-                '# 2) Target → Build Settings → search INFOPLIST_FILE / GENERATE_INFOPLIST_FILE\n'
-                '#    → ensure only one mechanism generates the app Info.plist.\n'
-                '# 3) Product → Clean Build Folder, then rebuild from Delete Fix.\n',
-          ));
+          await Clipboard.setData(
+            const ClipboardData(
+              text:
+                  '# Xcode — Multiple commands produce …/Info.plist\n'
+                  '# 1) Target → Build Phases → Copy Bundle Resources\n'
+                  '#    → Remove "Info.plist" if present (do not delete file from disk).\n'
+                  '# 2) Target → Build Settings → search INFOPLIST_FILE / GENERATE_INFOPLIST_FILE\n'
+                  '#    → ensure only one mechanism generates the app Info.plist.\n'
+                  '# 3) Product → Clean Build Folder, then rebuild from Delete Fix.\n',
+            ),
+          );
         },
       ),
       ...job.failureActions,
@@ -590,40 +597,50 @@ class FailureHints {
         label: '올바른 루트 추정 → 터미널 명령 복사',
         tag: 'hint_copy_resolved_flutter_root',
         run: () async {
-          final String? fixed =
-              await resolveFlutterIosProjectRootForBuild(badRoot);
+          final String? fixed = await resolveFlutterIosProjectRootForBuild(
+            badRoot,
+          );
           if (fixed == null) {
-            await Clipboard.setData(const ClipboardData(
-              text: '# Delete Fix가 `.app` 옆/상위에서 매칭되는 Flutter 소스를 '
-                  '찾지 못했습니다.\n'
-                  '# iPhone 탭에서 `pubspec.yaml` + `ios/` + `.dart_tool` 이 '
-                  '함께 있는 폴더를 고른 뒤 다시 「재설치」하세요.\n',
-            ));
+            await Clipboard.setData(
+              const ClipboardData(
+                text:
+                    '# Delete Fix가 `.app` 옆/상위에서 매칭되는 Flutter 소스를 '
+                    '찾지 못했습니다.\n'
+                    '# iPhone 탭에서 `pubspec.yaml` + `ios/` + `.dart_tool` 이 '
+                    '함께 있는 폴더를 고른 뒤 다시 「재설치」하세요.\n',
+              ),
+            );
             return;
           }
-          await Clipboard.setData(ClipboardData(
-            text: '# 잘못된 cwd였던 경로:\n# $badRoot\n\n'
-                'cd ${jsonEncode(fixed)}\n'
-                'flutter pub get\n'
-                'flutter build ios --release\n',
-          ));
+          await Clipboard.setData(
+            ClipboardData(
+              text:
+                  '# 잘못된 cwd였던 경로:\n# $badRoot\n\n'
+                  'cd ${jsonEncode(fixed)}\n'
+                  'flutter pub get\n'
+                  'flutter build ios --release\n',
+            ),
+          );
         },
       ),
       JobAction(
         label: '잘못된 `.app` 루트 — 설명 복사',
         tag: 'hint_copy_wrong_app_bundle_explain',
         run: () async {
-          await Clipboard.setData(const ClipboardData(
-            text: 'Delete Fix / Flutter iOS 빌드 오류 — cwd가 .app 번들인 경우\n'
-                '\n'
-                '증상: .dart_tool/package_config.json 를 읽지 못함.\n'
-                '원인: 바탕화면 등에 복사한 Something.app 안에 pubspec만 있고 '
-                '실제 툴체인(.dart_tool)이 없는 채로 빌드가 돌아감.\n'
-                '\n'
-                '해결: Delete Fix 소스 스캔에서 해당 .app 은 더 이상 프로젝트로 '
-                '잡히지 않습니다. 실제 소스 트리를 스캔 경로에 두고 같은 앱을 '
-                '다시 선택하세요.\n',
-          ));
+          await Clipboard.setData(
+            const ClipboardData(
+              text:
+                  'Delete Fix / Flutter iOS 빌드 오류 — cwd가 .app 번들인 경우\n'
+                  '\n'
+                  '증상: .dart_tool/package_config.json 를 읽지 못함.\n'
+                  '원인: 바탕화면 등에 복사한 Something.app 안에 pubspec만 있고 '
+                  '실제 툴체인(.dart_tool)이 없는 채로 빌드가 돌아감.\n'
+                  '\n'
+                  '해결: Delete Fix 소스 스캔에서 해당 .app 은 더 이상 프로젝트로 '
+                  '잡히지 않습니다. 실제 소스 트리를 스캔 경로에 두고 같은 앱을 '
+                  '다시 선택하세요.\n',
+            ),
+          );
         },
       ),
     ];
@@ -681,7 +698,9 @@ class FailureHints {
   static void _appendTargetAppDartCompileGuidance(Job job, String joined) {
     job.appendLine('');
     if (failureLogLooksLikeDartGoRouterContextExtension(joined)) {
-      job.appendLine('▌ ─── Flutter 앱 · go_router `context.push` (import/오버레이) ───');
+      job.appendLine(
+        '▌ ─── Flutter 앱 · go_router `context.push` (import/오버레이) ───',
+      );
       job.appendLine(
         '▌ `context.push` / `go` / `pop` 은 **go_router** 확장입니다. '
         '일반 import 가 없거나, GoRouter 셸 **밖** 오버레이에서는 흰 화면이 날 수 있어요.',
@@ -699,7 +718,7 @@ class FailureHints {
       final String? mirrorRoot = inferMirrorBuildRootFromJobLogLines(job.log);
       final String? canonRoot =
           inferCanonicalProjectRootFromJobLogLines(job.log) ??
-              inferProjectRootFromJobLogLines(job.log);
+          inferProjectRootFromJobLogLines(job.log);
       if (mirrorRoot != null &&
           canonRoot != null &&
           failureLogLooksLikeStaleSpaceSafeMirrorDart(
@@ -718,9 +737,12 @@ class FailureHints {
         );
         return;
       }
-      final String? missing =
-          DartMissingFileAutofix.parseMissingRelativePath(joined);
-      job.appendLine('▌ ─── **당신 Flutter 앱** 소스에 파일이 없어요 (Delete Fix 버그 아님) ───');
+      final String? missing = DartMissingFileAutofix.parseMissingRelativePath(
+        joined,
+      );
+      job.appendLine(
+        '▌ ─── **당신 Flutter 앱** 소스에 파일이 없어요 (Delete Fix 버그 아님) ───',
+      );
       if (missing != null) {
         job.appendLine('▌ 누락: `$missing`');
       }
@@ -736,9 +758,7 @@ class FailureHints {
         '▌ **당신이 Cursor에서 할 것**: 스텁을 실제 구현으로 바꾸거나, '
         '파일을 프로젝트에 다시 추가하세요.',
       );
-      job.appendLine(
-        '▌ `flutter clean` 만으로는 이 오류가 사라지지 않습니다 — 소스를 고쳐야 해요.',
-      );
+      job.appendLine('▌ `flutter clean` 만으로는 이 오류가 사라지지 않습니다 — 소스를 고쳐야 해요.');
       return;
     }
     job.appendLine('▌ ─── 대상 앱 Dart 컴파일 오류 (Gradle/SDK 아님) ───');
@@ -770,12 +790,10 @@ class FailureHints {
   /// 지어낼 수 없습니다. 정확한 파일:줄:심볼 위치와 가장 흔한 원인(액티비티
   /// 결과 요청 코드 상수 누락)을 짚어 주고, **예전 APK는 설치하지 않는다**는
   /// 보증을 다시 확인합니다.
-  static void _appendKotlinUnresolvedReferenceGuidance(
-    Job job,
-    String joined,
-  ) {
-    final List<KotlinUnresolvedRef> refs =
-        extractKotlinUnresolvedReferences(joined);
+  static void _appendKotlinUnresolvedReferenceGuidance(Job job, String joined) {
+    final List<KotlinUnresolvedRef> refs = extractKotlinUnresolvedReferences(
+      joined,
+    );
     job.appendLine('');
     job.appendLine('▌ ─── Android Kotlin 컴파일 오류 (Gradle/SDK 아님) ───');
     if (refs.isEmpty) {
@@ -865,9 +883,7 @@ class FailureHints {
         '**직전 연결값 → devicectl 목록** 순으로 UUID 를 쓰고, '
         '상단 「연결 끊김」이어도 **Terminal 대기열**을 엽니다.',
       );
-      job.appendLine(
-        '▌ iPhone 탭 **새로 고침** 한 번이면 Mac 전체 직전 UUID 가 저장됩니다.',
-      );
+      job.appendLine('▌ iPhone 탭 **새로 고침** 한 번이면 Mac 전체 직전 UUID 가 저장됩니다.');
     }
     if (failureLogLooksLikeFalseDeviceLinkDisconnect(joined)) {
       job.appendLine(
@@ -944,10 +960,7 @@ class FailureHints {
         run: () async {
           final String? root = inferProjectRootFromJobLogLines(job.log);
           if (root == null) return;
-          await runDeleteFixReleaseBuildJob(
-            repoRoot: root,
-            fullClean: true,
-          );
+          await runDeleteFixReleaseBuildJob(repoRoot: root, fullClean: true);
         },
       ),
       ...job.failureActions,
@@ -982,6 +995,14 @@ class FailureHints {
   }
 
   static void _appendProjectInstallScriptGuidance(Job job, String joined) {
+    if (failureLogLooksLikeProjectInstallBlockedByDirtySource(joined)) {
+      job.appendLine('');
+      job.appendLine('▌ ─── 프로젝트 설치 중단 · 소스 변경사항 확인 필요 ───');
+      job.appendLine('▌ 프로젝트에 미커밋/미추적 파일이 있어 release_source_guard가 빌드를 막았어요.');
+      job.appendLine('▌ 이번 시도는 `flutter pub get`, 빌드, iPhone 설치 전에 종료됐어요.');
+      job.appendLine('▌ 변경사항을 확인해 커밋하거나, 현재 작업본을 설치할지 먼저 결정한 뒤 다시 실행하세요.');
+      return;
+    }
     final String? root = inferProjectRootFromJobLogLines(job.log);
     if (root == null) return;
     final ProjectRebuildRoute? rebuild =
@@ -1002,10 +1023,23 @@ class FailureHints {
     if (rel == null) return;
     job.appendLine('');
     job.appendLine('▌ ─── 프로젝트 설치 스크립트 ($rel) ───');
-    if (rel.contains('install-device-native')) {
+    if (failureLogLooksLikeProjectInstallBlockedByDirtySource(joined)) {
       job.appendLine(
-        '▌ 네이티브 Xcode 빌드 + devicectl 설치 **검증된 얇은 경로**가 있어요.',
+        '▌ 앱 소스 파일이 수정 중이라 안전 가드가 설치를 막았어요. '
+        '이번 실행은 빌드·기기 설치 단계에 도달하지 않았습니다.',
       );
+      job.appendLine(
+        '▌ 같은 Profile 설치를 바로 다시 누르지 마세요. Isle에서 반복 수정은 '
+        '`./tool/agent_build_dispatch.sh iphone-hot-reload <iPhone-UDID>` '
+        '세션으로 연결한 뒤 터미널에서 `r`을 눌러 반영하세요.',
+      );
+      job.appendLine(
+        '▌ 편집과 핫리로드를 끝내고 소스를 커밋한 다음에만 Profile 설치를 사용하세요.',
+      );
+      return;
+    }
+    if (rel.contains('install-device-native')) {
+      job.appendLine('▌ 네이티브 Xcode 빌드 + devicectl 설치 **검증된 얇은 경로**가 있어요.');
     } else {
       job.appendLine(
         '▌ 이 폴더에 **검증된 얇은 경로**가 있어요 (`flutter build ios --profile` + devicectl).',
@@ -1016,18 +1050,14 @@ class FailureHints {
         '▌ **이미 profile 경로**였지만 즉시 실패 — 구 Delete Fix가 device ID를 '
         '스크립트에 넘기지 않았을 수 있어요.',
       );
-      job.appendLine(
-        '▌ 「Terminal에서 빌드」로 스크립트 **재생성** (우하단 배지 최신 확인) 후 재시도.',
-      );
+      job.appendLine('▌ 「Terminal에서 빌드」로 스크립트 **재생성** (우하단 배지 최신 확인) 후 재시도.');
     } else if (failureLogLooksLikeTerminalIosReleaseBuildFailed(joined) ||
         failureLogLooksLikeTerminalBuildExitedBeforeFlutterBuild(joined)) {
       job.appendLine(
         '▌ Terminal **release** 는 실패했지만 `$rel` **profile** 설치는 성공할 수 있어요.',
       );
     }
-    job.appendLine(
-      '▌ iPhone 탭 → **「프로젝트 설치 스크립트」** 또는 아래 버튼을 사용하세요.',
-    );
+    job.appendLine('▌ iPhone 탭 → **「프로젝트 설치 스크립트」** 또는 아래 버튼을 사용하세요.');
   }
 
   static void _attachProjectInstallScriptActions(Job job, String joined) {
@@ -1077,9 +1107,7 @@ class FailureHints {
       '▌ **release** Terminal 파이프라인이 실패했을 때, 같은 프로젝트의 '
       '`flutter build ios --profile` + devicectl 경로로 폰 확인을 이어갈 수 있어요.',
     );
-    job.appendLine(
-      '▌ 스토어/TestFlight 제출 전에는 **release** 도 별도로 통과해야 합니다.',
-    );
+    job.appendLine('▌ 스토어/TestFlight 제출 전에는 **release** 도 별도로 통과해야 합니다.');
   }
 
   static void _attachProfileDevFastPathActions(Job job, String joined) {
@@ -1093,10 +1121,7 @@ class FailureHints {
         label: 'Profile로 시도 (Isle와 동일)',
         tag: 'hint_ios_profile_dev_fast_path',
         run: () async {
-          IosProfileDevFastPath.startFromFailedJob(
-            job,
-            deviceId: deviceId,
-          );
+          IosProfileDevFastPath.startFromFailedJob(job, deviceId: deviceId);
         },
       ),
       ...job.failureActions,
@@ -1231,11 +1256,14 @@ class FailureHints {
         label: '진단 명령 복사 (flutter + devicectl)',
         tag: 'hint_copy_ios_device_diag_clipboard',
         run: () async {
-          await Clipboard.setData(const ClipboardData(
-            text: '# 터미널에 붙여 넣기 — 한 줄씩\n'
-                'flutter devices --machine\n'
-                'xcrun devicectl list devices\n',
-          ));
+          await Clipboard.setData(
+            const ClipboardData(
+              text:
+                  '# 터미널에 붙여 넣기 — 한 줄씩\n'
+                  'flutter devices --machine\n'
+                  'xcrun devicectl list devices\n',
+            ),
+          );
         },
       ),
       JobAction(
@@ -1256,9 +1284,7 @@ class FailureHints {
         '폰이 잠겨 있어서 거부된 경우입니다 — **재빌드는 필요 없습니다.**',
       );
     } else {
-      job.appendLine(
-        '▌ iPhone 화면을 켜고 **잠금을 해제**한 뒤 다시 실행하세요.',
-      );
+      job.appendLine('▌ iPhone 화면을 켜고 **잠금을 해제**한 뒤 다시 실행하세요.');
     }
     job.appendLine(
       '▌ 홈 화면에서 앱을 직접 탭하거나, iPhone 탭 **「실행」** · '
@@ -1400,7 +1426,8 @@ class FailureHints {
   }
 
   static void _attachDiskFullActions(Job job) {
-    const String clip = '# Mac 디스크 부족 — 개발 캐시만 (프로젝트 소스는 유지)\n'
+    const String clip =
+        '# Mac 디스크 부족 — 개발 캐시만 (프로젝트 소스는 유지)\n'
         'rm -rf ~/Library/Developer/Xcode/DerivedData/*\n'
         'rm -rf ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex/*\n'
         '# Flutter 빌드 임시 (TMPDIR 아래 flutter_tools.*)\n'
@@ -1456,7 +1483,8 @@ class FailureHints {
   }
 
   static void _attachIosInstallSignatureActions(Job job) {
-    const String clip = '# iOS device install — invalid signature / 0xe8008014\n'
+    const String clip =
+        '# iOS device install — invalid signature / 0xe8008014\n'
         'flutter clean\n'
         'rm -rf build/ios ios/Pods ios/Podfile.lock ios/.symlinks\n'
         'flutter pub get\n'
@@ -1507,9 +1535,7 @@ class FailureHints {
         '죽습니다 ("Cannot create a FlutterEngine instance in debug mode" / '
         '"system-debug children" deny). 코드 버그가 아니라 **빌드 종류** 문제.',
       );
-      job.appendLine(
-        '▌ 해결: **release**(또는 profile) 모드로 다시 빌드/설치하세요.',
-      );
+      job.appendLine('▌ 해결: **release**(또는 profile) 모드로 다시 빌드/설치하세요.');
     }
 
     if (failureLogLooksLikeAndroidSdkMissing(joined)) {
@@ -1527,8 +1553,7 @@ class FailureHints {
       );
     }
 
-    if (joined.contains('RAM 부족 — 빌드가 차단') ||
-        joined.contains('강제 종료 방지')) {
+    if (joined.contains('RAM 부족 — 빌드가 차단') || joined.contains('강제 종료 방지')) {
       job.appendLine(
         '▌ **빌드 압력 차단** — Mac 여유 RAM이 너무 낮아 Delete Fix가 '
         '다시 강제 종료될 수 있어요. 「터미널 명령 복사」로 Terminal.app에서 '
@@ -1542,7 +1567,9 @@ class FailureHints {
 
     if (failureLogLooksLikeGradleSourceCompatibilityFinalized(joined)) {
       job.appendLine('');
-      job.appendLine('▌ ─── Android Gradle · sourceCompatibility finalized ───');
+      job.appendLine(
+        '▌ ─── Android Gradle · sourceCompatibility finalized ───',
+      );
       job.appendLine(
         '▌ 원인: Delete Fix JVM 블록이 `compileOptions` 를 너무 늦게 바꿔 '
         'Gradle이 멈췄습니다. **빌드 실패인데 예전 APK가 깔리면 안 됩니다.**',
@@ -1632,9 +1659,7 @@ class FailureHints {
         '▌ build 59 실기기 SOP: SCHEDULE_EXACT_ALARM · USE_FULL_SCREEN_INTENT 는 '
         '허용됐는데 **POST_NOTIFICATIONS 미허용** 이면 알람이 안 울릴 수 있어요.',
       );
-      job.appendLine(
-        '▌ 폰: **설정 → RiseSync → 알림 허용** (또는 앱 「시작하기」→ 권한 설정).',
-      );
+      job.appendLine('▌ 폰: **설정 → RiseSync → 알림 허용** (또는 앱 「시작하기」→ 권한 설정).');
       job.appendLine(
         '▌ Delete Fix SOP 5: Terminal 설치 로그 끝의 **알림 설정 화면 열기** 를 '
         '눌렀거나, 「Terminal에서 빌드」를 다시 실행하세요.',
@@ -2181,7 +2206,9 @@ class FailureHints {
 
     if (failureLogLooksLikeIosEntitlementProvisioningMismatch(joined)) {
       final bool isPla = failureLogLooksLikePlaUpdateRequired(joined);
-      final bool isHomeKit = failureLogLooksLikeHomeKitProvisioningMismatch(joined);
+      final bool isHomeKit = failureLogLooksLikeHomeKitProvisioningMismatch(
+        joined,
+      );
       final bool isTimeSensitive =
           failureLogLooksLikeTimeSensitiveProvisioningMismatch(joined);
       final String? projectRoot = inferProjectRootFromJobLogLines(job.log);
@@ -2198,12 +2225,8 @@ class FailureHints {
 
         job.appendLine('');
         job.appendLine('▌ ─── Delete Fix · PLA 동의 필요 (자동 감지) ───');
-        job.appendLine(
-          '▌ $capsStr entitlement 을 임시 제거하고 재빌드하면 됩니다.',
-        );
-        job.appendLine(
-          '▌ PLA 동의 후에는 다시 .entitlements 파일 주석을 풀어 주세요.',
-        );
+        job.appendLine('▌ $capsStr entitlement 을 임시 제거하고 재빌드하면 됩니다.');
+        job.appendLine('▌ PLA 동의 후에는 다시 .entitlements 파일 주석을 풀어 주세요.');
 
         job.setFailureGuide(
           FailureGuide(
@@ -2215,52 +2238,53 @@ class FailureHints {
                 number: 1,
                 emoji: '🌐',
                 title: 'Safari(사파리)로 Apple 개발자 사이트를 열어요',
-                body: 'developer.apple.com 에 접속해서 내 계정(Account)으로 로그인해요.\n'
+                body:
+                    'developer.apple.com 에 접속해서 내 계정(Account)으로 로그인해요.\n'
                     '화면 상단에 파란색 "Program License Agreement" 배너가 보일 거예요.',
                 actionLabel: 'Apple 개발자 사이트 열기 →',
                 actionTag: 'guide_pla_open_devsite',
-                actionRun: () => Process.run(
-                  'open',
-                  <String>['https://developer.apple.com/account'],
-                ),
+                actionRun: () => Process.run('open', <String>[
+                  'https://developer.apple.com/account',
+                ]),
               ),
               FailureGuideStep(
                 number: 2,
                 emoji: '✍️',
                 title: '"동의(Agree)" 파란 버튼을 눌러요',
-                body: '"Review" 또는 "Agree to the Program License Agreement" 버튼을 눌러요.\n'
+                body:
+                    '"Review" 또는 "Agree to the Program License Agreement" 버튼을 눌러요.\n'
                     '체크박스에 체크하고 → Submit(제출)을 누르면 끝이에요!',
               ),
               FailureGuideStep(
                 number: 3,
                 emoji: '🔁',
                 title: 'Delete Fix로 돌아와서 다시 빌드해요',
-                body: 'iPhone 탭 → 「Terminal에서 빌드」를 다시 눌러요.\n'
+                body:
+                    'iPhone 탭 → 「Terminal에서 빌드」를 다시 눌러요.\n'
                     'Delete Fix가 새 프로파일을 자동으로 받아와서 빌드해 줘요!',
-                actionLabel: projectRoot != null ? 'Xcode 열기 (Signing 확인)' : null,
+                actionLabel: projectRoot != null
+                    ? 'Xcode 열기 (Signing 확인)'
+                    : null,
                 actionTag: 'guide_pla_open_xcode',
                 actionRun: projectRoot != null
                     ? () async {
-                        final String ws =
-                            '$projectRoot/ios/Runner.xcworkspace';
+                        final String ws = '$projectRoot/ios/Runner.xcworkspace';
                         if (await File(ws).exists()) {
                           await Process.run('open', <String>[ws]);
                         } else {
                           final List<String> xcp = <String>[];
                           try {
-                            final ProcessResult r = await Process.run(
-                              'find',
-                              <String>[
-                                projectRoot,
-                                '-maxdepth',
-                                '2',
-                                '-name',
-                                '*.xcodeproj',
-                                '-not',
-                                '-path',
-                                '*/Pods/*',
-                              ],
-                            );
+                            final ProcessResult r =
+                                await Process.run('find', <String>[
+                                  projectRoot,
+                                  '-maxdepth',
+                                  '2',
+                                  '-name',
+                                  '*.xcodeproj',
+                                  '-not',
+                                  '-path',
+                                  '*/Pods/*',
+                                ]);
                             xcp.addAll(
                               (r.stdout as String)
                                   .split('\n')
@@ -2275,7 +2299,8 @@ class FailureHints {
                     : null,
               ),
             ],
-            noteAfter: 'Delete Fix가 $capsStr entitlement 를 임시로 제거해뒀어요.\n'
+            noteAfter:
+                'Delete Fix가 $capsStr entitlement 를 임시로 제거해뒀어요.\n'
                 'PLA 동의 후 재빌드하면 새 프로파일이 자동 생성되고, 그 다음에 .entitlements 파일의 주석을 풀면 기능이 다시 활성화돼요.',
           ),
         );
@@ -2285,22 +2310,18 @@ class FailureHints {
             label: '🌐 PLA 동의 (Apple 사이트)',
             tag: 'open_pla_agreement',
             run: () async {
-              await Process.run(
-                'open',
-                <String>['https://developer.apple.com/account'],
-              );
+              await Process.run('open', <String>[
+                'https://developer.apple.com/account',
+              ]);
             },
           ),
           JobAction(
             label: 'Developer Identifiers',
             tag: 'open_dev_identifiers',
             run: () async {
-              await Process.run(
-                'open',
-                <String>[
-                  'https://developer.apple.com/account/resources/identifiers/list',
-                ],
-              );
+              await Process.run('open', <String>[
+                'https://developer.apple.com/account/resources/identifiers/list',
+              ]);
             },
           ),
           ...job.failureActions,
@@ -2308,7 +2329,8 @@ class FailureHints {
       } else {
         // ── Generic entitlement hint (web-browser, App Groups, etc.) ──────
         job.appendLine('');
-        for (final String line in IosEntitlementProvisioningFix.koreanManualGuidanceLines) {
+        for (final String line
+            in IosEntitlementProvisioningFix.koreanManualGuidanceLines) {
           job.appendLine(line);
         }
         job.setFailureActions(<JobAction>[
@@ -2325,12 +2347,9 @@ class FailureHints {
             label: 'Developer Identifiers',
             tag: 'open_dev_identifiers',
             run: () async {
-              await Process.run(
-                'open',
-                <String>[
-                  'https://developer.apple.com/account/resources/identifiers/list',
-                ],
-              );
+              await Process.run('open', <String>[
+                'https://developer.apple.com/account/resources/identifiers/list',
+              ]);
             },
           ),
           ...job.failureActions,
@@ -2363,7 +2382,9 @@ class FailureHints {
 
     if (failureLogLooksLikeIosNativeAssetsObjectiveCMissing(joined)) {
       job.appendLine('');
-      job.appendLine('▌ ─── Delete Fix 자동 분석 (iOS native assets / objective_c) ───');
+      job.appendLine(
+        '▌ ─── Delete Fix 자동 분석 (iOS native assets / objective_c) ───',
+      );
       job.appendLine(
         '▌ 원인: 꼬인 `build/` 캐시 — manifest 는 objective_c 를 요구하는데 '
         '`build/native_assets/ios` 가 비어 있어요 (코드 버그가 아니라 캐시 문제).',
@@ -2439,7 +2460,9 @@ class FailureHints {
 
     if (failureLogLooksLikeIosAppexDuplicateBundleId(joined)) {
       job.appendLine('');
-      job.appendLine('▌ ─── appex 번들 ID 중복 (DuplicateIdentifier · MIInstaller 57) ───');
+      job.appendLine(
+        '▌ ─── appex 번들 ID 중복 (DuplicateIdentifier · MIInstaller 57) ───',
+      );
       job.appendLine(
         '▌ Share Extension·Safari Content Blocker 등 **확장 타깃**이 '
         '메인 앱과 **같은** PRODUCT_BUNDLE_IDENTIFIER 를 쓰면 installd가 설치를 거절합니다.',
@@ -2479,9 +2502,7 @@ class FailureHints {
           '**불필요한 제거·재설치**가 돌았을 수 있어요. 최신 Delete Fix는 JSON만 읽고 '
           '백업 없으면 강제 삭제를 **하지 않습니다**.',
         );
-        job.appendLine(
-          '▌ iPhone 탭 → **Terminal에서 빌드** 로 스크립트 재생성 후 다시 설치하세요.',
-        );
+        job.appendLine('▌ iPhone 탭 → **Terminal에서 빌드** 로 스크립트 재생성 후 다시 설치하세요.');
       }
     }
 
@@ -2623,7 +2644,9 @@ class FailureHints {
 
     if (failureLogLooksLikeXcodebuildUnknownBuildActionYes(joined)) {
       job.appendLine('');
-      job.appendLine('▌ ─── Delete Fix · xcodebuild `Unknown build action YES` ───');
+      job.appendLine(
+        '▌ ─── Delete Fix · xcodebuild `Unknown build action YES` ───',
+      );
       job.appendLine(
         '▌ Debug fast-path 가 `-parallelizeTargets YES` 를 넘겨 Xcode가 '
         '`YES` 를 build action 으로 오해했어요 (exit 65).',
@@ -2636,7 +2659,9 @@ class FailureHints {
     }
 
     _appendProjectInstallScriptGuidance(job, joined);
-    _attachProjectInstallScriptActions(job, joined);
+    if (!failureLogLooksLikeProjectInstallBlockedByDirtySource(joined)) {
+      _attachProjectInstallScriptActions(job, joined);
+    }
 
     if (failureLogLooksLikeTerminalIosReleaseBuildFailed(joined) ||
         failureLogLooksLikeTerminalBuildExitedBeforeFlutterBuild(joined)) {
@@ -2684,8 +2709,7 @@ class FailureHints {
       _appendIosRebuildKillGuidance(job);
     }
 
-    final String? crashProject =
-        inferProjectRootFromJobLogLines(job.log);
+    final String? crashProject = inferProjectRootFromJobLogLines(job.log);
     if (failureLogLooksLikeCommaPathIosProject(crashProject)) {
       job.appendLine('');
       job.appendLine('▌ ─── 쉼표 경로 프로젝트 ───');
@@ -2712,6 +2736,9 @@ class FailureHints {
       );
     }
 
+    // Keep diagnosis available even when automatic recovery windows are disabled.
+    DeveloperProblemGuide.attachToJob(job, joined);
+
     // Generalised auto-fix registry — runs *after* the human-readable
     // guidance is appended, so the user always sees both the explanation
     // (above) and the auto-repair attempt (below) in chronological order.
@@ -2722,7 +2749,8 @@ class FailureHints {
   }
 
   static Future<void> _runAutoFixRegistry(Job job) async {
-    final String? projectRoot = job.canonicalProjectRoot ??
+    final String? projectRoot =
+        job.canonicalProjectRoot ??
         job.retrySpec?.projectRoot ??
         inferProjectRootFromJobLogLines(job.log);
     final String? bundleId = _inferBundleIdFromJobLog(job.log);
@@ -2746,8 +2774,9 @@ class FailureHints {
               deviceId != null &&
               deviceId.trim().isNotEmpty) {
             job.appendLine('▌ ↻ 소스 수정됨 — 「재설치」 자동 재시도 …');
-            final InstallerPipeline pipe =
-                InstallerPipeline(deviceId: deviceId);
+            final InstallerPipeline pipe = InstallerPipeline(
+              deviceId: deviceId,
+            );
             unawaited(
               pipe.rebuildAndInstall(
                 projectRoot: projectRoot,
@@ -2776,8 +2805,7 @@ class FailureHints {
         );
         return;
       }
-      final InstallerPipeline pipe =
-          InstallerPipeline(deviceId: deviceId);
+      final InstallerPipeline pipe = InstallerPipeline(deviceId: deviceId);
       unawaited(
         pipe.rebuildAndInstall(
           projectRoot: projectRoot,
@@ -2788,10 +2816,7 @@ class FailureHints {
     }
 
     try {
-      await BuildAutoFixRegistry.tryAutoFix(
-        job: job,
-        autoRetry: autoRetry,
-      );
+      await BuildAutoFixRegistry.tryAutoFix(job: job, autoRetry: autoRetry);
     } catch (e, st) {
       job.appendLine('▌ ⚠ 자동 수리 레지스트리 예외 — 무시하고 계속: $e');
       debugPrint('BuildAutoFixRegistry: $e\n$st');
@@ -2802,9 +2827,7 @@ class FailureHints {
   ///   `Building com.example.videoEditorAutoSync for device (ios-release)...`
   /// Returns null if not found.
   static String? _inferBundleIdFromJobLog(List<String> lines) {
-    final RegExp re = RegExp(
-      r'Building (?<id>[A-Za-z0-9._\-]+) for device',
-    );
+    final RegExp re = RegExp(r'Building (?<id>[A-Za-z0-9._\-]+) for device');
     for (final String l in lines) {
       final RegExpMatch? m = re.firstMatch(l);
       if (m == null) continue;
@@ -2852,9 +2875,7 @@ class FailureHints {
         '쓰도록 정리합니다.',
       );
     }
-    job.appendLine(
-      '▌ 팁: 같은 앱에 덮어쓰려면 접미사 없이 설치하거나, 접미사는 `dfbeta` 처럼 짧게.',
-    );
+    job.appendLine('▌ 팁: 같은 앱에 덮어쓰려면 접미사 없이 설치하거나, 접미사는 `dfbeta` 처럼 짧게.');
   }
 
   static void _appendIosRebuildKillGuidance(Job job) {
@@ -2864,9 +2885,7 @@ class FailureHints {
       '▌ Mac이 Xcode·Flutter 빌드 부하로 Delete Fix를 끈 것 같습니다. '
       '다른 앱을 줄이고, 앱을 다시 연 뒤 「재설치」를 한 번 더 누르세요.',
     );
-    job.appendLine(
-      '▌ 로그: ~/Library/Logs/Delete Fix/active_job.log (자동 저장)',
-    );
+    job.appendLine('▌ 로그: ~/Library/Logs/Delete Fix/active_job.log (자동 저장)');
   }
 
   static void _attachScrollRestoreCastActions(Job job) {
@@ -2896,8 +2915,9 @@ class FailureHints {
     final bool missingPlat = looksLikeMissingIosXcodePlatform(joined);
     final bool swiftSym = failureLogLooksLikeSwiftCannotFindInScope(joined);
     final bool swiftSdk = failureLogLooksLikeIosSwiftSdkApiMismatch(joined);
-    final bool sigInstall =
-        failureLogLooksLikeIosDeviceInstallCodeSignature(joined);
+    final bool sigInstall = failureLogLooksLikeIosDeviceInstallCodeSignature(
+      joined,
+    );
     if (!podFail && !missingPlat && !swiftSym && !swiftSdk && !sigInstall) {
       return;
     }
@@ -2927,14 +2947,10 @@ class FailureHints {
         }
       } else {
         await Process.run('open', <String>['-a', 'Xcode']);
-        job.appendLine(
-          '▌ ✓ Xcode만 열었어요. 로그에 (cwd:)가 없어 프로젝트 경로를 못 찾았습니다.',
-        );
+        job.appendLine('▌ ✓ Xcode만 열었어요. 로그에 (cwd:)가 없어 프로젝트 경로를 못 찾았습니다.');
       }
     } else if (podFail) {
-      job.appendLine(
-        '▌ → 자동: Xcode에서 Runner를 엽니다… (끄기: 더보기 → 복구 화면 자동 열기)',
-      );
+      job.appendLine('▌ → 자동: Xcode에서 Runner를 엽니다… (끄기: 더보기 → 복구 화면 자동 열기)');
       if (root != null) {
         await FixShortcuts.openRunnerInXcode(root);
         job.appendLine(
@@ -2943,9 +2959,7 @@ class FailureHints {
         );
       } else {
         await Process.run('open', <String>['-a', 'Xcode']);
-        job.appendLine(
-          '▌ ✓ Xcode만 열었어요. 로그에 (cwd:)가 없어 프로젝트 경로를 못 찾았습니다.',
-        );
+        job.appendLine('▌ ✓ Xcode만 열었어요. 로그에 (cwd:)가 없어 프로젝트 경로를 못 찾았습니다.');
       }
     } else if (sigInstall) {
       job.appendLine(
@@ -2961,16 +2975,12 @@ class FailureHints {
         );
       } else {
         await Process.run('open', <String>['-a', 'Xcode']);
-        job.appendLine(
-          '▌ ✓ Xcode만 열었어요. 로그에 (cwd:)가 없어 프로젝트 경로를 못 찾았습니다.',
-        );
+        job.appendLine('▌ ✓ Xcode만 열었어요. 로그에 (cwd:)가 없어 프로젝트 경로를 못 찾았습니다.');
       }
     }
 
     if (missingPlat) {
-      job.appendLine(
-        '▌ → 자동: Xcode를 켜고 설정(⌘,)을 엽니다… (손쉬운 사용 권한이 필요할 수 있어요)',
-      );
+      job.appendLine('▌ → 자동: Xcode를 켜고 설정(⌘,)을 엽니다… (손쉬운 사용 권한이 필요할 수 있어요)');
       await Process.run('open', <String>['-a', 'Xcode']);
       await Future<void>.delayed(const Duration(milliseconds: 500));
       await FixShortcuts.openXcodeSettingsViaKeyboardShortcut();
@@ -2979,15 +2989,15 @@ class FailureHints {
         '⌘,가 안 먹으면 시스템 설정 → 손쉬운 사용 → Delete Fix 를 켜 주세요.',
       );
     }
-
-    DeveloperProblemGuide.attachToJob(job, joined);
   }
 
   static Future<String> _resolvePodBinForJob(Job job) async {
-    final Map<String, String> env =
-        Map<String, String>.from(Platform.environment);
-    final String? resolved =
-        await IosCocoaPodsPrepare.resolvePodExecutable(env);
+    final Map<String, String> env = Map<String, String>.from(
+      Platform.environment,
+    );
+    final String? resolved = await IosCocoaPodsPrepare.resolvePodExecutable(
+      env,
+    );
     return resolved ?? '/opt/homebrew/bin/pod';
   }
 

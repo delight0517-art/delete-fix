@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'android_export_prefs.dart';
-import 'android_project.dart';
 import 'deploy_platform_targets.dart';
 import 'deploy_track_store.dart';
 import 'models.dart';
@@ -43,11 +42,13 @@ class DeployBacklogService extends ChangeNotifier {
   DateTime? get scannedAt => _scannedAt;
   bool get scanning => _scanning;
 
-  int countForPlatform(DeployPlatform platform) =>
-      needsDeployEntries.where((DeployBacklogEntry e) => e.platform == platform).length;
+  int countForPlatform(DeployPlatform platform) => needsDeployEntries
+      .where((DeployBacklogEntry e) => e.platform == platform)
+      .length;
 
-  int allCountForPlatform(DeployPlatform platform) =>
-      _allEntries.where((DeployBacklogEntry e) => e.platform == platform).length;
+  int allCountForPlatform(DeployPlatform platform) => _allEntries
+      .where((DeployBacklogEntry e) => e.platform == platform)
+      .length;
 
   List<DeployBacklogEntry> filtered({
     DeployPlatform? platform,
@@ -112,16 +113,16 @@ class DeployBacklogService extends ChangeNotifier {
           project: p,
           platform: DeployPlatform.android,
           deviceVersion: null,
-          androidExportPath:
-              AndroidExportPrefs.instance.lastExportPathFor(p.rootPath),
+          androidExportPath: AndroidExportPrefs.instance.lastExportPathFor(
+            p.rootPath,
+          ),
         );
         if (e != null) out.add(e);
       }
 
       if (await WebsiteDeployPrefs.getFeatureEnabled() &&
           await DeployPlatformTargets.hasWebsite(p.rootPath)) {
-        final WebsiteProject? web =
-            await websiteProjectFromRoot(p.rootPath);
+        final WebsiteProject? web = await websiteProjectFromRoot(p.rootPath);
         if (web != null) {
           final DeployBacklogEntry? e = await _scanWebsite(web);
           if (e != null) out.add(e);
@@ -134,9 +135,10 @@ class DeployBacklogService extends ChangeNotifier {
       final Set<String> flutterRootsNorm = list
           .map((FlutterProject p) => _normRoot(p.rootPath))
           .toSet();
-      final List<WebsiteProject> websites = await WebsiteProjectDiscovery.discover(
-        extraRoots: list.map((FlutterProject p) => p.rootPath),
-      );
+      final List<WebsiteProject> websites =
+          await WebsiteProjectDiscovery.discover(
+            extraRoots: list.map((FlutterProject p) => p.rootPath),
+          );
       for (final WebsiteProject w in websites) {
         if (flutterRootsNorm.contains(_normRoot(w.rootPath))) continue;
         final DeployBacklogEntry? e = await _scanWebsite(w);
@@ -144,7 +146,8 @@ class DeployBacklogService extends ChangeNotifier {
       }
     }
 
-    final Map<String, DeployBacklogEntry> deduped = <String, DeployBacklogEntry>{};
+    final Map<String, DeployBacklogEntry> deduped =
+        <String, DeployBacklogEntry>{};
     for (final DeployBacklogEntry e in out) {
       deduped[DeployTrackStore.recordKey(e.projectRoot, e.platform)] = e;
     }
@@ -195,17 +198,13 @@ class DeployBacklogService extends ChangeNotifier {
     final int needA = a.needsDeploy ? 0 : 1;
     final int needB = b.needsDeploy ? 0 : 1;
     if (needA != needB) return needA.compareTo(needB);
-    final int c = a.backlogPathLabel
-        .toLowerCase()
-        .compareTo(b.backlogPathLabel.toLowerCase());
+    final int c = a.backlogPathLabel.toLowerCase().compareTo(
+      b.backlogPathLabel.toLowerCase(),
+    );
     if (c != 0) return c;
     return a.platform.index.compareTo(b.platform.index);
   }
 
-  Future<bool> _hasAndroid(String root) async {
-    final AndroidProjectCheck c = await inspectAndroidProject(root);
-    return c.canBuildApk;
-  }
 
   static String? _iphoneVersionFor(
     FlutterProject p,
@@ -256,12 +255,14 @@ class DeployBacklogService extends ChangeNotifier {
       localVersionLabel: local,
       sourceModifiedAt: modified,
       bundleId: platform == DeployPlatform.iphone
-          ? (project.iosBundleIds.isNotEmpty ? project.iosBundleIds.first : null)
+          ? (project.iosBundleIds.isNotEmpty
+                ? project.iosBundleIds.first
+                : null)
           : platform == DeployPlatform.mac
-              ? (project.macosBundleIds.isNotEmpty
-                  ? project.macosBundleIds.first
-                  : null)
-              : null,
+          ? (project.macosBundleIds.isNotEmpty
+                ? project.macosBundleIds.first
+                : null)
+          : null,
     );
 
     final List<DeployBacklogReason> reasons = <DeployBacklogReason>[];
@@ -283,6 +284,11 @@ class DeployBacklogService extends ChangeNotifier {
       if (!reasons.contains(DeployBacklogReason.versionMismatch)) {
         reasons.add(DeployBacklogReason.versionMismatch);
       }
+      if (compareDeployVersions(local, _normalizeDeviceVersion(deviceVersion)) <
+              0 &&
+          !reasons.contains(DeployBacklogReason.sourceBehindDevice)) {
+        reasons.add(DeployBacklogReason.sourceBehindDevice);
+      }
     }
 
     if (rec?.lastDeployAt != null &&
@@ -295,16 +301,15 @@ class DeployBacklogService extends ChangeNotifier {
       }
     }
 
-    // git HEAD 비교 — mtime보다 확실한 신호(2026-08-13). 이미 한 번 배포된
-    // 적 있을 때만 의미 있음(rec == null이면 이미 neverDeployed로 "신규"
-    // 처리됨). git 저장소가 아니면 판단 불가 — 사용자 지침대로 "항상
-    // 변경됨"으로 안전하게 취급(진짜 바뀐 걸 놓치는 것보다 가끔 다시
-    // 빌드하는 쪽이 안전).
-    if (rec != null) {
+    // Scanner-created records have no deployed Git baseline; compare only after
+    // a successful deploy so first scans aren't mislabeled as source changes.
+    if (rec?.lastDeploySuccess == true) {
+      final DeployTrackRecord deployedRecord = rec!;
       final String? currentRef = await deployCurrentGitRef(project.rootPath);
       final bool changed = currentRef == null
           ? true // git 저장소 아님 → 판단 불가 → 안전하게 "변경됨"
-          : currentRef != rec.lastBuiltGitRef;
+          : deployedRecord.lastBuiltGitRef == null ||
+                currentRef != deployedRecord.lastBuiltGitRef;
       if (changed && !reasons.contains(DeployBacklogReason.gitChanged)) {
         reasons.add(DeployBacklogReason.gitChanged);
       }
@@ -332,10 +337,7 @@ class DeployBacklogService extends ChangeNotifier {
 
     final bool excluded = rec?.excludedFromBacklog ?? false;
     final bool upToDate =
-        !excluded &&
-        reasons.isEmpty &&
-        rec != null &&
-        rec.lastDeploySuccess;
+        !excluded && reasons.isEmpty && rec != null && rec.lastDeploySuccess;
 
     if (upToDate) {
       reasons.add(DeployBacklogReason.upToDate);
@@ -355,20 +357,19 @@ class DeployBacklogService extends ChangeNotifier {
       lastDeployAt: rec?.lastDeployAt,
       lastDeployedVersion: rec?.lastDeployedVersionLabel,
       lastSourceModified: modified,
-      bundleId: rec?.bundleId ??
+      bundleId:
+          rec?.bundleId ??
           (platform == DeployPlatform.iphone
               ? (project.iosBundleIds.isNotEmpty
-                  ? project.iosBundleIds.first
-                  : null)
+                    ? project.iosBundleIds.first
+                    : null)
               : (project.macosBundleIds.isNotEmpty
-                  ? project.macosBundleIds.first
-                  : null)),
+                    ? project.macosBundleIds.first
+                    : null)),
       excluded: excluded,
       installAsSeparateApp: rec?.installAsSeparateApp ?? false,
       siblingBundleSuffix: rec?.siblingBundleSuffix,
-      selected: excluded
-          ? false
-          : (savedSelected ?? defaultSelected),
+      selected: excluded ? false : (savedSelected ?? defaultSelected),
       upToDate: upToDate,
       macBuiltAppPath: macBuiltAppPath,
     );
@@ -412,7 +413,8 @@ class DeployBacklogService extends ChangeNotifier {
 
     if (rec != null) {
       final String? currentRef = await deployCurrentGitRef(web.rootPath);
-      final bool changed = currentRef == null || currentRef != rec.lastBuiltGitRef;
+      final bool changed =
+          currentRef == null || currentRef != rec.lastBuiltGitRef;
       if (changed) reasons.add(DeployBacklogReason.gitChanged);
     }
 
@@ -423,10 +425,7 @@ class DeployBacklogService extends ChangeNotifier {
 
     final bool excluded = rec?.excludedFromBacklog ?? false;
     final bool upToDate =
-        !excluded &&
-        reasons.isEmpty &&
-        rec != null &&
-        rec.lastDeploySuccess;
+        !excluded && reasons.isEmpty && rec != null && rec.lastDeploySuccess;
 
     if (upToDate) {
       reasons.add(DeployBacklogReason.upToDate);
@@ -447,9 +446,7 @@ class DeployBacklogService extends ChangeNotifier {
       lastDeployedVersion: rec?.lastDeployedVersionLabel,
       lastSourceModified: modified,
       excluded: excluded,
-      selected: excluded
-          ? false
-          : (savedSelected ?? defaultSelected),
+      selected: excluded ? false : (savedSelected ?? defaultSelected),
       upToDate: upToDate,
     );
   }

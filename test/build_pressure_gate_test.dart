@@ -1,4 +1,5 @@
 import 'package:app_delete_assistant/desktop/build_pressure_gate.dart';
+import 'package:app_delete_assistant/desktop/mac_disk_space_recovery.dart';
 import 'package:app_delete_assistant/desktop/system_pressure_probe.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,6 +25,56 @@ SystemPressureSnapshot _snap({
 }
 
 void main() {
+  test('disk gate budgets the operation and preserves post-operation space', () {
+    expect(
+      MacDiskSpaceRecovery.hasDiskBudget(
+        freeGb: 53,
+        estimatedOperationGb: 10,
+      ),
+      isTrue,
+    );
+    expect(
+      MacDiskSpaceRecovery.hasDiskBudget(
+        freeGb: 60,
+        estimatedOperationGb: 47,
+      ),
+      isFalse,
+    );
+    expect(
+      MacDiskSpaceRecovery.hasDiskBudget(
+        freeGb: 68,
+        estimatedOperationGb: 47,
+      ),
+      isTrue,
+    );
+  });
+
+  test('parses memory_pressure quick output as available memory', () {
+    final parsed = SystemPressureProbe.parseMemoryPressureForTest(
+      'The system has 17179869184 (1048576 pages with a page size of 16384).\n'
+      'System-wide memory free percentage: 47%',
+    );
+    expect(parsed?.level, MemoryPressureLevel.normal);
+    expect(parsed?.availableMb, closeTo(7700.48, 1));
+  });
+
+  test(
+    'normal OS pressure is not blocked by vm_stat empty pages or old swap',
+    () {
+      final SystemPressureSnapshot snapshot = _snap(
+        freeRamMb: 7680,
+        swapUsedMb: 9700,
+        memPressureLevel: MemoryPressureLevel.normal,
+      );
+      expect(snapshot.likelyToKillIosBuild, isFalse);
+      expect(snapshot.shouldPromptUserBeforeHeavyIosBuild, isFalse);
+      expect(
+        BuildPressureGate.classifyForTest(snapshot),
+        BuildPressureVerdictLevel.ok,
+      );
+    },
+  );
+
   test('blocks jetsam-like 62 MB free + 21 GB swap', () {
     expect(
       BuildPressureGate.classifyForTest(

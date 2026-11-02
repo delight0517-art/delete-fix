@@ -29,17 +29,17 @@ class IosAppLauncherScreen extends StatefulWidget {
 
   /// Separate macOS window — talks to the main window over [LauncherIpc].
   const IosAppLauncherScreen.ipcChild({super.key})
-      : ipcChild = true,
-        deviceLabel = '',
-        getApps = null,
-        isBusy = null,
-        resolveProject = null,
-        onReinstall = null,
-        onReinstallAsSeparateApp = null,
-        onLaunch = null,
-        onLaunchWithLog = null,
-        onMore = null,
-        onUninstall = null;
+    : ipcChild = true,
+      deviceLabel = '',
+      getApps = null,
+      isBusy = null,
+      resolveProject = null,
+      onReinstall = null,
+      onReinstallAsSeparateApp = null,
+      onLaunch = null,
+      onLaunchWithLog = null,
+      onMore = null,
+      onUninstall = null;
 
   final bool ipcChild;
 
@@ -68,6 +68,7 @@ class _IosLauncherRow {
 }
 
 class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
+  final TextEditingController _query = TextEditingController();
   Timer? _poll;
   LauncherPolling? _ipcPoll;
   String? _lastSnapshotFingerprint;
@@ -95,8 +96,8 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
 
   Future<void> _refreshFromMain() async {
     try {
-      final Map<String, dynamic> snap =
-          await LauncherIpcClient.instance.getIosSnapshot();
+      final Map<String, dynamic> snap = await LauncherIpcClient.instance
+          .getIosSnapshot();
       if (!mounted || _ipcPoll?.isRunning != true) return;
       final String fingerprint = jsonEncode(snap);
       if (fingerprint == _lastSnapshotFingerprint) return;
@@ -110,8 +111,9 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
               .toList();
       final List<_IosLauncherRow> rows = <_IosLauncherRow>[];
       for (final dynamic r in rawApps) {
-        final Map<String, dynamic> m =
-            Map<String, dynamic>.from(r as Map<dynamic, dynamic>);
+        final Map<String, dynamic> m = Map<String, dynamic>.from(
+          r as Map<dynamic, dynamic>,
+        );
         final InstalledIosApp app = iosAppFromSnapshotMap(m);
         rows.add(_IosLauncherRow(app: app, rawSnapshot: m));
       }
@@ -132,6 +134,7 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
   void dispose() {
     _poll?.cancel();
     if (_ipcPoll != null) unawaited(_ipcPoll!.disposeCurrentWindowHandler());
+    _query.dispose();
     super.dispose();
   }
 
@@ -148,13 +151,18 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
       try {
         final WindowController c = await WindowController.fromCurrentEngine();
         await c.hide();
-      } catch (_) {/* ignore */}
+      } catch (_) {
+        /* ignore */
+      }
       return;
     }
     if (mounted) Navigator.of(context).pop();
   }
 
-  Future<void> _showActions(InstalledIosApp app, FlutterProject? project) async {
+  Future<void> _showActions(
+    InstalledIosApp app,
+    FlutterProject? project,
+  ) async {
     await showModalBottomSheet<void>(
       context: context,
       builder: (BuildContext ctx) => SafeArea(
@@ -167,7 +175,9 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
               onTap: () {
                 Navigator.pop(ctx);
                 if (widget.ipcChild) {
-                  unawaited(LauncherIpcClient.instance.iosLaunch(app.bundleIdentifier));
+                  unawaited(
+                    LauncherIpcClient.instance.iosLaunch(app.bundleIdentifier),
+                  );
                 } else {
                   unawaited(widget.onLaunch!(app));
                 }
@@ -180,7 +190,10 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
                 Navigator.pop(ctx);
                 if (widget.ipcChild) {
                   unawaited(
-                      LauncherIpcClient.instance.iosLaunchWithLog(app.bundleIdentifier));
+                    LauncherIpcClient.instance.iosLaunchWithLog(
+                      app.bundleIdentifier,
+                    ),
+                  );
                 } else {
                   unawaited(widget.onLaunchWithLog!(app));
                 }
@@ -197,7 +210,11 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
               onTap: () {
                 Navigator.pop(ctx);
                 if (widget.ipcChild) {
-                  unawaited(LauncherIpcClient.instance.iosReinstall(app.bundleIdentifier));
+                  unawaited(
+                    LauncherIpcClient.instance.iosReinstall(
+                      app.bundleIdentifier,
+                    ),
+                  );
                 } else {
                   unawaited(widget.onReinstall!(app));
                 }
@@ -215,8 +232,11 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
               onTap: () {
                 Navigator.pop(ctx);
                 if (widget.ipcChild) {
-                  unawaited(LauncherIpcClient.instance
-                      .iosReinstallSibling(app.bundleIdentifier));
+                  unawaited(
+                    LauncherIpcClient.instance.iosReinstallSibling(
+                      app.bundleIdentifier,
+                    ),
+                  );
                 } else {
                   unawaited(widget.onReinstallAsSeparateApp!(app));
                 }
@@ -228,21 +248,30 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
               onTap: () {
                 Navigator.pop(ctx);
                 if (widget.ipcChild) {
-                  unawaited(LauncherIpcClient.instance.iosInspector(app.bundleIdentifier));
+                  unawaited(
+                    LauncherIpcClient.instance.iosInspector(
+                      app.bundleIdentifier,
+                    ),
+                  );
                 } else {
                   widget.onMore!(app);
                 }
               },
             ),
             ListTile(
-              leading:
-                  Icon(Icons.delete_outline_rounded, color: Colors.red.shade700),
-              title: Text('삭제',
-                  style: TextStyle(color: Colors.red.shade800)),
+              leading: Icon(
+                Icons.delete_outline_rounded,
+                color: Colors.red.shade700,
+              ),
+              title: Text('삭제', style: TextStyle(color: Colors.red.shade800)),
               onTap: () {
                 Navigator.pop(ctx);
                 if (widget.ipcChild) {
-                  unawaited(LauncherIpcClient.instance.iosUninstall(app.bundleIdentifier));
+                  unawaited(
+                    LauncherIpcClient.instance.iosUninstall(
+                      app.bundleIdentifier,
+                    ),
+                  );
                 } else {
                   unawaited(widget.onUninstall!(app));
                 }
@@ -266,11 +295,20 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
       titleDeviceLabel = widget.deviceLabel;
       rows = widget.getApps!()
           .map(
-            (InstalledIosApp a) =>
-                _IosLauncherRow(app: a, rawSnapshot: null),
+            (InstalledIosApp a) => _IosLauncherRow(app: a, rawSnapshot: null),
           )
           .toList();
     }
+
+    final String query = _query.text.trim().toLowerCase();
+    final List<_IosLauncherRow> visibleRows = query.isEmpty
+        ? rows
+        : rows
+              .where((_IosLauncherRow row) {
+                return row.app.name.toLowerCase().contains(query) ||
+                    row.app.bundleIdentifier.toLowerCase().contains(query);
+              })
+              .toList(growable: false);
 
     return Scaffold(
       backgroundColor: const Color(0xFFE8F4FC),
@@ -278,7 +316,9 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(widget.ipcChild ? '앱 형식으로 보기 · 아이폰 (별도 창)' : '앱 형식으로 보기 · 아이폰'),
+            Text(
+              widget.ipcChild ? '앱 형식으로 보기 · 아이폰 (별도 창)' : '앱 형식으로 보기 · 아이폰',
+            ),
             Text(
               titleDeviceLabel,
               style: TextStyle(
@@ -311,49 +351,86 @@ class _IosAppLauncherScreenState extends State<IosAppLauncherScreen> {
           ),
         ],
       ),
-      body: rows.isEmpty
-          ? Center(
-              child: Text(
-                widget.ipcChild
-                    ? '메인 창에서 아이폰을 선택하고 앱 목록을 불러온 뒤\n다시 시도해 주세요.\n(IPC 연결 실패 시 이 메시지가 계속 보일 수 있어요.)'
-                    : '표시할 앱이 없어요.\n필터(개발 앱만)나 검색을 조정해 보세요.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey.shade700),
+      body: Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: TextField(
+              controller: _query,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: '앱 이름·번들 ID 검색…',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: query.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: '검색 지우기',
+                        onPressed: () {
+                          _query.clear();
+                          setState(() {});
+                        },
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                filled: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
-            )
-          : LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints constraints) {
-                final double w = constraints.maxWidth;
-                final int cols = (w / 100).floor().clamp(3, 10);
-                return GridView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 32),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: cols,
-                    mainAxisSpacing: 20,
-                    crossAxisSpacing: 16,
-                    childAspectRatio: 0.82,
-                  ),
-                  itemCount: rows.length,
-                  itemBuilder: (BuildContext context, int index) {
-                    final _IosLauncherRow row = rows[index];
-                    final FlutterProject? project = widget.ipcChild
-                        ? _projectForRow(row)
-                        : widget.resolveProject!(row.app);
-                    final bool busy = widget.ipcChild
-                        ? _ipcBusy.contains(row.app.bundleIdentifier)
-                        : widget.isBusy!(row.app.bundleIdentifier);
-                    return _IosTile(
-                      key: ValueKey<String>(row.app.bundleIdentifier),
-                      app: row.app,
-                      project: project,
-                      busy: busy,
-                      onTap: () => unawaited(_showActions(row.app, project)),
-                      onLongPress: () => unawaited(_showActions(row.app, project)),
-                    );
-                  },
-                );
-              },
             ),
+          ),
+          Expanded(
+            child: visibleRows.isEmpty
+                ? Center(
+                    child: Text(
+                      rows.isNotEmpty
+                          ? '검색과 일치하는 앱이 없어요.'
+                          : widget.ipcChild
+                          ? '메인 창에서 아이폰을 선택하고 앱 목록을 불러온 뒤\n다시 시도해 주세요.\n(IPC 연결 실패 시 이 메시지가 계속 보일 수 있어요.)'
+                          : '표시할 앱이 없어요.\n필터(개발 앱만)나 검색을 조정해 보세요.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey.shade700),
+                    ),
+                  )
+                : LayoutBuilder(
+                    builder:
+                        (BuildContext context, BoxConstraints constraints) {
+                          final double w = constraints.maxWidth;
+                          final int cols = (w / 100).floor().clamp(3, 10);
+                          return GridView.builder(
+                            padding: const EdgeInsets.fromLTRB(16, 24, 16, 32),
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: cols,
+                                  mainAxisSpacing: 20,
+                                  crossAxisSpacing: 16,
+                                  childAspectRatio: 0.82,
+                                ),
+                            itemCount: visibleRows.length,
+                            itemBuilder: (BuildContext context, int index) {
+                              final _IosLauncherRow row = visibleRows[index];
+                              final FlutterProject? project = widget.ipcChild
+                                  ? _projectForRow(row)
+                                  : widget.resolveProject!(row.app);
+                              final bool busy = widget.ipcChild
+                                  ? _ipcBusy.contains(row.app.bundleIdentifier)
+                                  : widget.isBusy!(row.app.bundleIdentifier);
+                              return _IosTile(
+                                key: ValueKey<String>(row.app.bundleIdentifier),
+                                app: row.app,
+                                project: project,
+                                busy: busy,
+                                onTap: () =>
+                                    unawaited(_showActions(row.app, project)),
+                                onLongPress: () =>
+                                    unawaited(_showActions(row.app, project)),
+                              );
+                            },
+                          );
+                        },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -444,14 +521,11 @@ class _IosTileState extends State<_IosTile> {
                           ),
                         )
                       : _provider != null
-                          ? Image(
-                              image: _provider!,
-                              fit: BoxFit.cover,
-                            )
-                          : _LetterAvatar(
-                              name: app.name,
-                              dev: app.builtByDeveloper,
-                            ),
+                      ? Image(image: _provider!, fit: BoxFit.cover)
+                      : _LetterAvatar(
+                          name: app.name,
+                          dev: app.builtByDeveloper,
+                        ),
                 ),
                 if (app.builtByDeveloper)
                   Positioned(
@@ -459,7 +533,9 @@ class _IosTileState extends State<_IosTile> {
                     top: 0,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 5, vertical: 2),
+                        horizontal: 5,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.lightBlue.shade700,
                         borderRadius: BorderRadius.circular(6),
@@ -503,8 +579,9 @@ class _LetterAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String letter =
-        name.isNotEmpty ? String.fromCharCode(name.runes.first) : '?';
+    final String letter = name.isNotEmpty
+        ? String.fromCharCode(name.runes.first)
+        : '?';
     return Container(
       color: dev ? Colors.lightBlue.shade50 : Colors.grey.shade200,
       alignment: Alignment.center,

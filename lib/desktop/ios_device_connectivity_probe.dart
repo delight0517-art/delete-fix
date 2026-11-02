@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'device_tunnel_json.dart';
+
 /// Two-layer connectivity probe for a paired iPhone.
 ///
 /// macOS has **two parallel stacks** for reaching a connected iPhone:
@@ -37,32 +39,32 @@ class IosDeviceConnectivityProbe {
     final DateTime t0 = DateTime.now();
     final Future<_LayerProbeResult> usbmuxdFut =
         _probeUsbmuxdDetailed(expectedUdid: expectedUdid).timeout(
-      const Duration(seconds: 5),
-      onTimeout: () => const _LayerProbeResult(
-        ok: false,
-        detail: 'USB(ioreg) 프로브 시간 초과(5s)',
-      ),
-    );
+          const Duration(seconds: 5),
+          onTimeout: () => const _LayerProbeResult(
+            ok: false,
+            detail: 'USB(ioreg) 프로브 시간 초과(5s)',
+          ),
+        );
     final Future<_LayerProbeResult> coreFut =
         _probeCoreDeviceDetailed(expectedUdid: expectedUdid).timeout(
-      const Duration(seconds: 6),
-      onTimeout: () => const _LayerProbeResult(
-        ok: false,
-        detail: 'CoreDevice(devicectl list) 프로브 시간 초과(6s)',
-      ),
-    );
+          const Duration(seconds: 6),
+          onTimeout: () => const _LayerProbeResult(
+            ok: false,
+            detail: 'CoreDevice(devicectl list) 프로브 시간 초과(6s)',
+          ),
+        );
 
     final List<_LayerProbeResult> results =
         await Future.wait<_LayerProbeResult>(<Future<_LayerProbeResult>>[
-      usbmuxdFut,
-      coreFut,
-    ]).timeout(
-      overallTimeout,
-      onTimeout: () => const <_LayerProbeResult>[
-        _LayerProbeResult(ok: false, detail: '전체 프로브 시간 초과'),
-        _LayerProbeResult(ok: false, detail: '전체 프로브 시간 초과'),
-      ],
-    );
+          usbmuxdFut,
+          coreFut,
+        ]).timeout(
+          overallTimeout,
+          onTimeout: () => const <_LayerProbeResult>[
+            _LayerProbeResult(ok: false, detail: '전체 프로브 시간 초과'),
+            _LayerProbeResult(ok: false, detail: '전체 프로브 시간 초과'),
+          ],
+        );
 
     final _LayerProbeResult usbR = results[0];
     final _LayerProbeResult cdR = results[1];
@@ -98,15 +100,15 @@ class IosDeviceConnectivityProbe {
     String? expectedUdid,
   }) async {
     try {
-      final ProcessResult r = await Process.run(
-        'ioreg',
-        const <String>['-p', 'IOUSB', '-l', '-w', '0'],
-      );
+      final ProcessResult r = await Process.run('ioreg', const <String>[
+        '-p',
+        'IOUSB',
+        '-l',
+        '-w',
+        '0',
+      ]);
       if (r.exitCode != 0) {
-        return _LayerProbeResult(
-          ok: false,
-          detail: 'ioreg exit ${r.exitCode}',
-        );
+        return _LayerProbeResult(ok: false, detail: 'ioreg exit ${r.exitCode}');
       }
       final String out = r.stdout.toString();
       final RegExp iphoneNode = RegExp(
@@ -133,10 +135,13 @@ class IosDeviceConnectivityProbe {
     String? expectedUdid,
   }) async {
     try {
-      final ProcessResult r = await Process.run(
-        'xcrun',
-        const <String>['devicectl', 'list', 'devices'],
-      );
+      final ProcessResult r = await Process.run('xcrun', const <String>[
+        'devicectl',
+        'list',
+        'devices',
+        '--json-output',
+        '-',
+      ]);
       final String errTail = r.stderr.toString().trim();
       if (r.exitCode != 0) {
         return _LayerProbeResult(
@@ -146,47 +151,41 @@ class IosDeviceConnectivityProbe {
         );
       }
       final String out = r.stdout.toString();
-      if (expectedUdid != null &&
-          expectedUdid.isNotEmpty &&
-          !out.contains(expectedUdid)) {
+      final List<CoreDeviceListEntry> devices =
+          DeviceTunnelJson.parsePhysicalDevices(out);
+      if (devices.isEmpty) {
         return const _LayerProbeResult(
           ok: false,
-          detail: '텍스트 목록에 이 CoreDevice UUID 가 안 보임',
+          detail: 'devicectl JSON에 연결 가능한 물리 iPhone/iPad가 없음',
         );
       }
-      final List<String> lines = out.split('\n');
-      for (final String l in lines) {
-        final String low = l.toLowerCase();
-        final bool reachableLine = low.contains('connected') ||
-            low.contains('available') ||
-            (low.contains('paired') &&
-                (low.contains('iphone') || low.contains('ipad')));
-        if (!reachableLine) continue;
-        if (expectedUdid != null && expectedUdid.isNotEmpty) {
-          if (l.contains(expectedUdid)) {
-            return _LayerProbeResult(
-              ok: true,
-              detail: '목록 줄: ${_cap(l.trim(), 220)}',
-            );
-          }
-        } else if (low.contains('iphone') || low.contains('ipad')) {
-          return _LayerProbeResult(
-            ok: true,
-            detail: '목록 줄: ${_cap(l.trim(), 220)}',
-          );
-        }
-      }
-      if (expectedUdid != null &&
-          expectedUdid.isNotEmpty &&
-          out.contains(expectedUdid)) {
+      final CoreDeviceListEntry? device =
+          expectedUdid == null || expectedUdid.isEmpty
+          ? devices
+                .where((CoreDeviceListEntry d) => d.tunnelConnected)
+                .firstOrNull
+          : DeviceTunnelJson.findDevice(expectedUdid, out);
+      if (device == null) {
         return _LayerProbeResult(
-          ok: true,
-          detail: 'UUID는 목록에 있음 (State=available/paired — Delete Fix가 UUID 사용)',
+          ok: false,
+          detail: expectedUdid == null || expectedUdid.isEmpty
+              ? '활성 CoreDevice 터널이 없음'
+              : '선택한 기기 UUID/UDID가 devicectl 목록에 없음',
         );
       }
-      return const _LayerProbeResult(
-        ok: false,
-        detail: 'connected/available/paired 상태 줄을 찾지 못함',
+      if (!device.tunnelConnected) {
+        return _LayerProbeResult(
+          ok: false,
+          detail:
+              '기기는 등록됐지만 CoreDevice 터널 비활성 · '
+              'transport=${device.usbTransport ? 'USB' : 'network/unknown'}',
+        );
+      }
+      return _LayerProbeResult(
+        ok: true,
+        detail:
+            '활성 CoreDevice 터널 확인 · ${device.name} · '
+            'transport=${device.usbTransport ? 'USB' : 'network'}',
       );
     } catch (e) {
       return _LayerProbeResult(ok: false, detail: 'devicectl 예외: $e');
@@ -210,8 +209,8 @@ enum IosConnectivityState {
   /// instead.**
   usbmuxdOnlyCoreDeviceBroken,
 
-  /// CoreDevice has a tunnel (e.g. wireless development) but no physical
-  /// USB connection visible. Rare; treat as CoreDevice-only.
+  /// CoreDevice tunnel is confirmed active but no USB connection is visible;
+  /// this is a real wireless/network connection, not a paired stale record.
   coreDeviceOnly,
 
   /// Neither layer sees the device. The cable is unplugged, the phone is
@@ -249,10 +248,10 @@ class IosDeviceConnectivityReport {
 
   /// Extra lines to paste into job logs (Korean labels).
   List<String> verboseLinesKo() => <String>[
-        '▌ [연결 스택 진단·상세] 전체 ${probeDurationMs}ms · 목표 CoreDevice UUID=${expectedUdid ?? "—"}',
-        '▌ · USB 레이어(ioreg): $usbmuxDetail',
-        '▌ · CoreDevice(`devicectl list devices`): $coreDeviceDetail',
-      ];
+    '▌ [연결 스택 진단·상세] 전체 ${probeDurationMs}ms · 목표 CoreDevice UUID=${expectedUdid ?? "—"}',
+    '▌ · USB 레이어(ioreg): $usbmuxDetail',
+    '▌ · CoreDevice(`devicectl list devices`): $coreDeviceDetail',
+  ];
 
   String oneLineKo() {
     switch (state) {
@@ -262,7 +261,7 @@ class IosDeviceConnectivityReport {
         return '⚠ iPhone 은 Finder 에서 보이지만 CoreDevice 가 끊겼음 — '
             'devicectl 우회, ios-deploy 경로 우선';
       case IosConnectivityState.coreDeviceOnly:
-        return '⚠ CoreDevice 만 통함 (USB 미감지) — 무선 디버깅 추정';
+        return '✓ 무선 연결됨 (CoreDevice 터널 정상 · USB 미감지)';
       case IosConnectivityState.neitherLayerReachable:
         return '✗ iPhone 이 어느 경로로도 안 보임 — 케이블/잠금/Trust 확인';
     }

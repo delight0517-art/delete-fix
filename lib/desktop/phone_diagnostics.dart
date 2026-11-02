@@ -32,20 +32,20 @@ class DiagnosticsSnapshot {
   });
 
   factory DiagnosticsSnapshot.empty() => DiagnosticsSnapshot(
-        takenAt: DateTime.now(),
-        deviceName: null,
-        osVersion: null,
-        modelName: null,
-        batteryPercent: null,
-        charging: null,
-        runningProcesses: const <RunningProcess>[],
-        foregroundProcessName: null,
-        totalStorageBytes: null,
-        freeStorageBytes: null,
-        developerApps: const <IphoneInstalledDevApp>[],
-        errors: const <String>[],
-        commandLog: const <String>[],
-      );
+    takenAt: DateTime.now(),
+    deviceName: null,
+    osVersion: null,
+    modelName: null,
+    batteryPercent: null,
+    charging: null,
+    runningProcesses: const <RunningProcess>[],
+    foregroundProcessName: null,
+    totalStorageBytes: null,
+    freeStorageBytes: null,
+    developerApps: const <IphoneInstalledDevApp>[],
+    errors: const <String>[],
+    commandLog: const <String>[],
+  );
 
   final DateTime takenAt;
 
@@ -136,27 +136,6 @@ class PhoneDiagnosticsService extends ChangeNotifier {
     stop();
     _deviceId = deviceId;
     interval = MemorySafeModeController.instance.diagnosticsPollInterval;
-    // #region agent log
-    try {
-      File(
-        '/Users/rogan/Desktop/appDev/devtool/17AppDelete/.cursor/debug-6965a8.log',
-      ).writeAsStringSync(
-        '${jsonEncode(<String, Object?>{
-          'sessionId': '6965a8',
-          'hypothesisId': 'H3',
-          'location': 'phone_diagnostics.dart:start',
-          'message': 'poll_interval',
-          'data': <String, Object?>{
-            'intervalSec': interval.inSeconds,
-            'memorySafe': MemorySafeModeController.instance.active,
-          },
-          'timestamp': DateTime.now().millisecondsSinceEpoch,
-        })}\n',
-        mode: FileMode.append,
-        flush: true,
-      );
-    } catch (_) {}
-    // #endregion
     _refreshNow();
     _timer = Timer.periodic(interval, (_) => _refreshNow());
   }
@@ -181,34 +160,34 @@ class PhoneDiagnosticsService extends ChangeNotifier {
     final List<String> errors = <String>[];
     final List<String> commands = <String>[];
     try {
-      final Map<String, dynamic> deviceJson =
-          await _run(commands, errors, <String>[
-        'devicectl',
-        'list',
-        'devices',
-        '--json-output',
-        '-',
-      ]);
-      final Map<String, dynamic>? matchedDevice =
-          _findDevice(deviceJson, id);
+      final Map<String, dynamic> deviceJson = await _run(
+        commands,
+        errors,
+        <String>['devicectl', 'list', 'devices', '--json-output', '-'],
+      );
+      final Map<String, dynamic>? matchedDevice = _findDevice(deviceJson, id);
 
-      final Map<String, dynamic> processesJson =
-          await _run(commands, errors, <String>[
-        'devicectl',
-        'device',
-        'info',
-        'processes',
-        '--device',
-        id,
-        '--json-output',
-        '-',
-      ]);
+      final Map<String, dynamic> processesJson = await _run(
+        commands,
+        errors,
+        <String>[
+          'devicectl',
+          'device',
+          'info',
+          'processes',
+          '--device',
+          id,
+          '--json-output',
+          '-',
+        ],
+      );
 
-      final List<RunningProcess> processes =
-          _parseProcesses(processesJson, errors);
+      final List<RunningProcess> processes = _parseProcesses(
+        processesJson,
+        errors,
+      );
 
-      final IphoneStorageSnapshot storage =
-          await IphoneStorageProbe.fetch(id);
+      final IphoneStorageSnapshot storage = await IphoneStorageProbe.fetch(id);
 
       final snapshot = DiagnosticsSnapshot(
         takenAt: DateTime.now(),
@@ -289,20 +268,23 @@ class PhoneDiagnosticsService extends ChangeNotifier {
   }
 
   Map<String, dynamic>? _findDevice(
-      Map<String, dynamic> json, String identifier) {
+    Map<String, dynamic> json,
+    String identifier,
+  ) {
     final raw = (json['result']?['devices'] as List<dynamic>?) ?? const [];
     for (final dynamic d in raw) {
       if (d is! Map<String, dynamic>) continue;
       final hardware = d['hardwareProperties'] as Map<String, dynamic>?;
-      final id = (d['identifier'] as String?) ??
-          (hardware?['udid'] as String?);
+      final id = (d['identifier'] as String?) ?? (hardware?['udid'] as String?);
       if (id == identifier) return d;
     }
     return null;
   }
 
   List<RunningProcess> _parseProcesses(
-      Map<String, dynamic> json, List<String> errors) {
+    Map<String, dynamic> json,
+    List<String> errors,
+  ) {
     final raw =
         (json['result']?['runningProcesses'] as List<dynamic>?) ?? const [];
     final List<RunningProcess> out = <RunningProcess>[];
@@ -314,8 +296,10 @@ class PhoneDiagnosticsService extends ChangeNotifier {
       final name = exec.isEmpty ? 'pid $pid' : exec.split('/').last;
       out.add(RunningProcess(pid: pid, name: name, executable: exec));
     }
-    out.sort((RunningProcess a, RunningProcess b) =>
-        a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    out.sort(
+      (RunningProcess a, RunningProcess b) =>
+          a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+    );
     return out;
   }
 

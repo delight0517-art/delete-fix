@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-
+import 'package:deletefix_ai_feature/deletefix_ai_feature.dart'
+    show ChatGptPlanAuthService;
 import 'ai_storage_service.dart';
 
 Future<void> showAiSettingsSheet(BuildContext context) {
@@ -26,6 +27,9 @@ class _AiSettingsBodyState extends State<_AiSettingsBody>
   final TextEditingController _c = TextEditingController();
   final TextEditingController _budget = TextEditingController();
   int _tab = 0;
+  bool _chatGptConnected = false;
+  String? _chatGptEmail;
+  bool _chatGptBusy = false;
 
   @override
   void initState() {
@@ -38,6 +42,7 @@ class _AiSettingsBodyState extends State<_AiSettingsBody>
     });
     unawaited(_loadBudget());
     unawaited(_loadKey());
+    unawaited(_loadChatGpt());
   }
 
   Future<void> _loadBudget() async {
@@ -83,12 +88,78 @@ class _AiSettingsBodyState extends State<_AiSettingsBody>
     setState(() {});
   }
 
+  Future<void> _loadChatGpt() async {
+    final ChatGptPlanAuthService auth = ChatGptPlanAuthService.instance;
+    final bool connected = await auth.hasSession;
+    final String? email = connected ? await auth.email : null;
+    if (mounted) {
+      setState(() {
+        _chatGptConnected = connected;
+        _chatGptEmail = email;
+      });
+    }
+  }
+
+  Future<void> _connectChatGpt() async {
+    setState(() => _chatGptBusy = true);
+    try {
+      await ChatGptPlanAuthService.instance.signIn();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('ChatGPT 연결 실패: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _chatGptBusy = false);
+      await _loadChatGpt();
+    }
+  }
+
+  Future<void> _disconnectChatGpt() async {
+    final bool confirmed =
+        await showDialog<bool>(
+          context: context,
+          builder: (BuildContext context) => AlertDialog(
+            title: const Text('ChatGPT 연결 해제'),
+            content: const Text(
+              'Delete Fix의 저장된 로그인 토큰을 지우고 가능한 경우 ChatGPT에서 이 연결을 취소합니다.',
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('취소'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('연결 해제'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed) return;
+    setState(() => _chatGptBusy = true);
+    try {
+      await ChatGptPlanAuthService.instance.disconnect();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('로컬 연결 정보 삭제 실패: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _chatGptBusy = false);
+      await _loadChatGpt();
+    }
+  }
+
   Future<void> _saveKey() async {
     await _store.saveApiKey(_providerForTab(), _c.text.trim());
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('API 키를 저장했어요')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('API 키를 저장했어요')));
   }
 
   Future<void> _clearKey() async {
@@ -101,24 +172,24 @@ class _AiSettingsBodyState extends State<_AiSettingsBody>
   Future<void> _saveBudget() async {
     final double? v = double.tryParse(_budget.text.trim());
     if (v == null || v < 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('예산 숫자가 올바르지 않아요')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('예산 숫자가 올바르지 않아요')));
       return;
     }
     await _store.setBudgetLimitUsd(v);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('예산 한도: \$${v.toStringAsFixed(2)}')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('예산 한도: \$${v.toStringAsFixed(2)}')));
   }
 
   Future<void> _resetSpent() async {
     await _store.resetTotalSpent();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('누적 사용액을 0으로 초기화했어요')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('누적 사용액을 0으로 초기화했어요')));
   }
 
   @override
@@ -139,8 +210,10 @@ class _AiSettingsBodyState extends State<_AiSettingsBody>
                   const Expanded(
                     child: Text(
                       'AI API 키 · 예산',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                   IconButton(
@@ -170,7 +243,9 @@ class _AiSettingsBodyState extends State<_AiSettingsBody>
                     Text(
                       _providerTitle(),
                       style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 15),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     TextField(
@@ -181,7 +256,7 @@ class _AiSettingsBodyState extends State<_AiSettingsBody>
                         labelText: 'API 키',
                         hintText: '붙여 넣은 뒤 저장',
                       ),
-                      maxLines: 2,
+                      maxLines: 1,
                     ),
                     const SizedBox(height: 12),
                     Row(
@@ -197,11 +272,68 @@ class _AiSettingsBodyState extends State<_AiSettingsBody>
                         ),
                       ],
                     ),
+                    if (_tab == 2) ...<Widget>[
+                      const SizedBox(height: 20),
+                      const Divider(),
+                      const Text(
+                        'ChatGPT 플랜으로 로그인',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '로그인 후 이 채팅의 프롬프트와 사용자가 요청해 제공한 앱 목록이 OpenAI Responses API로 전송됩니다. ChatGPT 대화 기록이나 메모리는 읽지 않습니다. 토큰은 macOS 키체인에 저장됩니다.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _chatGptConnected
+                            ? '연결됨${_chatGptEmail?.isNotEmpty == true ? ' · $_chatGptEmail' : ''}'
+                            : '연결되지 않음',
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          FilledButton.icon(
+                            onPressed: _chatGptBusy ? null : _connectChatGpt,
+                            icon: const Icon(Icons.login_rounded),
+                            label: Text(
+                              _chatGptBusy
+                                  ? '연결 중…'
+                                  : _chatGptConnected
+                                  ? 'ChatGPT 다시 연결'
+                                  : 'Continue with ChatGPT',
+                            ),
+                          ),
+                          if (_chatGptConnected)
+                            OutlinedButton(
+                              onPressed: _chatGptBusy
+                                  ? null
+                                  : _disconnectChatGpt,
+                              child: const Text('연결 해제'),
+                            ),
+                          TextButton(
+                            onPressed: () => ChatGptPlanAuthService.instance
+                                .openUsageSettings(),
+                            child: const Text('사용량 관리'),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 28),
                     const Text(
                       '예산 (USD)',
-                      style:
-                          TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(

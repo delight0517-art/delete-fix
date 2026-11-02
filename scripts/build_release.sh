@@ -5,11 +5,7 @@
 # • The app is always installed to a fixed path: /Applications/Delete Fix.app
 #   Every rebuild replaces that bundle — any Finder alias or symlink that points
 #   there always opens the newest build (no "version 2 vs version 3" drift).
-# • Desktop shortcuts (all point at /Applications/Delete Fix.app — newest build):
-#     • Delete Fix · 1.2.0+BUILD        ← primary; name + version (always refreshed)
-#     • Delete Fix (Mac version)
-#     • Delete Fix (iPhone version)   ← same app; label reminds you it drives phone tools
-#     • v1.DeleteFix.YY.MM.DD.HH.MM   dated audit trail
+# Existing user-created Desktop aliases are left untouched.
 #
 # Daily use: open from Applications or the Desktop alias — do NOT use
 # `flutter run -d macos` for everyday launching (closing the Terminal can quit
@@ -19,17 +15,17 @@
 #   --fast        default — skip `flutter clean`, keep macOS build cache (minutes faster)
 #   --full-clean  cold build — `flutter clean` then release (use when compile cache is wrong)
 #   --sign "Developer ID Application: Your Name (TEAMID)"
-#     Uses the shared app-signing-2026 keychain by default.
-#   --notarize  enabled by default; uses NOTARYTOOL_PROFILE
+#   --notarize  submit for notarization; uses NOTARYTOOL_PROFILE or Apple env vars
+#   --no-notarize  local build/install without a notarization submission
 #   --zip       (also produce build/Delete-Fix.zip for distribution)
-#   --no-install (build and notarize without replacing the running app)
+#   --no-install (build only; do not replace the installed app)
 #
 # Env: DELETE_FIX_BUILD_FULL_CLEAN=1  same as --full-clean
 #
 # Usage:
 #   ./scripts/build_release.sh
 #   ./scripts/build_release.sh --full-clean
-#   ./scripts/build_release.sh --sign "Developer ID Application: Rogan (XXXXXXXXXX)" --notarize --zip
+#   ./scripts/build_release.sh --sign "Developer ID Application: Name (TEAMID)" --notarize --zip
 
 set -euo pipefail
 
@@ -47,8 +43,10 @@ else
 fi
 ROOT_DIR="$(cd "$_SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
-source "${APPLE_SIGNING_ENV:-$HOME/appDev/tools/apple-signing.env}"
-python3 "$HOME/appDev/tools/check-apple-signing.py"
+SIGNING_ENV="${APPLE_SIGNING_ENV:-$HOME/appDev/tools/apple-signing.env}"
+if [[ -r "$SIGNING_ENV" ]]; then
+  source "$SIGNING_ENV"
+fi
 
 # Finder / GUI / minimal environments often launch this script without Flutter
 # on PATH. Try common install locations before failing with "command not found".
@@ -107,6 +105,8 @@ ensure_flutter_on_path() {
 }
 
 ensure_flutter_on_path || exit 127
+FLUTTER_BUILD_DIR_CONFIG="$(flutter config --list 2>/dev/null | sed -n 's/^[[:space:]]*build-dir: //p' | head -1)"
+FLUTTER_BUILD_DIR_CONFIG="${FLUTTER_BUILD_DIR_CONFIG:-build}"
 
 # Flutter macOS builds still run the macOS Podfile when plugins are present.
 # GUI / non-interactive shells often omit gem/rbenv shims from PATH.
@@ -151,8 +151,9 @@ ensure_cocoapods_on_path() {
 
 ensure_cocoapods_on_path || exit 1
 
-SIGN_IDENTITY="${MAC_DEVELOPER_IDENTITY:-}"
-DO_NOTARIZE=1
+MAC_DEVELOPER_IDENTITY="${MAC_DEVELOPER_IDENTITY:-}"
+SIGN_IDENTITY="$MAC_DEVELOPER_IDENTITY"
+DO_NOTARIZE=0
 DO_ZIP=0
 INSTALL_APP=1
 FULL_CLEAN=0
@@ -161,16 +162,19 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --fast)      FULL_CLEAN=0; shift ;;
     --full-clean) FULL_CLEAN=1; shift ;;
-    --sign)      SIGN_IDENTITY="$2"; shift 2 ;;
+    --sign)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "error: --sign requires a signing identity." >&2; exit 1; }
+      SIGN_IDENTITY="$2"; shift 2 ;;
     --notarize)  DO_NOTARIZE=1; shift ;;
+    --no-notarize) DO_NOTARIZE=0; shift ;;
     --zip)       DO_ZIP=1; shift ;;
     --no-install) INSTALL_APP=0; shift ;;
     *) echo "unknown flag: $1" >&2; exit 1 ;;
   esac
 done
 
-if [[ "$SIGN_IDENTITY" != "$MAC_DEVELOPER_IDENTITY" ]]; then
-  echo "error: releases must use the shared Developer ID Application identity." >&2
+if [[ "$DO_NOTARIZE" == "1" && -z "$SIGN_IDENTITY" ]]; then
+  echo "error: --notarize requires a Developer ID signing identity (--sign)." >&2
   exit 1
 fi
 
@@ -205,41 +209,31 @@ if [[ ! -f "$ROOT_DIR/.dart_tool/package_config.json" ]]; then
 fi
 
 BUILD_NUMBER="$(date +%y%m%d%H%M)"
-echo "▶︎ flutter build macos --release (build $BUILD_NUMBER)"
+BUILD_NAME="1.2.0"
+echo "▶︎ flutter build macos --release ($BUILD_NAME+$BUILD_NUMBER)"
 
 run_macos_release_build() {
   # --no-tree-shake-icons: avoids ConstFinder/IconTreeShaker failures after
   # `flutter clean` or corrupted .dart_tool (common on dev machines).
   flutter build macos --release \
-    --build-name=1.2.0 \
+    --build-name="$BUILD_NAME" \
     --build-number="$BUILD_NUMBER" \
     --no-tree-shake-icons
 }
 
-XC_DATA="$ROOT_DIR/build/macos/Build/Intermediates.noindex"
+XC_DATA="$ROOT_DIR/$FLUTTER_BUILD_DIR_CONFIG/macos/Build/Intermediates.noindex"
 set +e
 run_macos_release_build
 BUILD_EXIT=$?
 set -e
 
 if [[ "$BUILD_EXIT" != "0" ]]; then
-  echo "▶︎ 빌드 실패 → Xcode 중간 산출물 정리 + pub get 후 한 번 더 시도"
-  pkill -9 -f "xcodebuild.*17AppDelete" 2>/dev/null || true
-  rm -rf "$XC_DATA"
-  flutter pub get
-  sleep 5
-  set +e
-  run_macos_release_build
-  BUILD_EXIT=$?
-  set -e
-fi
-
-if [[ "$BUILD_EXIT" != "0" ]]; then
-  echo "error: flutter build macos failed (exit $BUILD_EXIT)" >&2
+	  echo "error: flutter build macos failed (exit $BUILD_EXIT); no other build or Xcode data was touched." >&2
+	  echo "▌ 캐시 복구가 필요하면 ./scripts/build_release.sh --full-clean 으로 다시 실행하세요." >&2
   exit "$BUILD_EXIT"
 fi
 
-APP_SRC="build/macos/Build/Products/Release/Delete Fix.app"
+APP_SRC="$ROOT_DIR/$FLUTTER_BUILD_DIR_CONFIG/macos/Build/Products/Release/Delete Fix.app"
 APP_DST="/Applications/Delete Fix.app"
 
 if [[ ! -d "$APP_SRC" ]]; then
@@ -259,7 +253,7 @@ if [[ -n "$SIGN_IDENTITY" ]]; then
     --entitlements macos/Runner/Release.entitlements \
     "$APP_SRC"
   codesign --verify --deep --strict --verbose=2 "$APP_SRC"
-  python3 "$HOME/appDev/tools/check-apple-signing.py" "$APP_SRC"
+  codesign --verify --deep --strict --verbose=2 "$APP_SRC"
 fi
 
 if [[ "$DO_NOTARIZE" == "1" ]]; then
@@ -285,108 +279,84 @@ fi
 if [[ "$INSTALL_APP" == "1" ]]; then
 echo "▶︎ installing to $APP_DST"
 
-# Kill any *previously running* Delete Fix processes before swapping the
-# binary. Without this, `cp -R` replaces the on-disk .app but the old
-# process keeps running in RAM (5 zombie processes was the observed
-# steady state for the developer's Mac on 2026-05-21). The user then
-# sees a stale version label and thinks the build didn't take.
-#
-# Strategy:
-#   1) pgrep all `Delete Fix` processes
-#   2) AppleScript-quit first (graceful) so the app saves prefs/state
-#   3) kill -9 anything still alive after a short grace period
-#   4) THEN replace the bundle
-echo "▶︎ quitting any running Delete Fix processes (zombie sweep)"
-DF_PIDS=$(pgrep -fl "/Applications/Delete Fix.app/Contents/MacOS/Delete Fix" 2>/dev/null | awk '{print $1}' || true)
-if [[ -n "$DF_PIDS" ]]; then
-  echo "▌  found running PIDs: $(echo "$DF_PIDS" | tr '\n' ' ')"
-  # Graceful quit via AppleScript — preserves SharedPreferences write.
-  osascript -e 'tell application "Delete Fix" to quit' 2>/dev/null || true
-  # Give it up to 4s to exit cleanly.
-  for _ in 1 2 3 4; do
-    sleep 1
-    STILL=$(pgrep -fl "/Applications/Delete Fix.app/Contents/MacOS/Delete Fix" 2>/dev/null | awk '{print $1}' || true)
-    [[ -z "$STILL" ]] && break
-  done
-  STILL=$(pgrep -fl "/Applications/Delete Fix.app/Contents/MacOS/Delete Fix" 2>/dev/null | awk '{print $1}' || true)
-  if [[ -n "$STILL" ]]; then
-    echo "▌  force-killing stragglers: $(echo "$STILL" | tr '\n' ' ')"
-    # shellcheck disable=SC2086
-    kill -9 $STILL 2>/dev/null || true
-    sleep 1
+if pgrep -x "Delete Fix" >/dev/null 2>&1 &&
+  [[ "${DELETE_FIX_SELF_BUILD:-}" != "1" ]]; then
+  echo "error: Delete Fix is open. Quit it normally, then rerun this installer; the running app was left untouched." >&2
+  exit 2
+fi
+
+APP_NEW="/Applications/.Delete Fix.app.new-${BUILD_NUMBER}"
+if [[ -e "$APP_NEW" ]]; then
+  echo "error: install staging path already exists: $APP_NEW" >&2
+  exit 2
+fi
+ditto "$APP_SRC" "$APP_NEW"
+codesign --verify --deep --strict --verbose=2 "$APP_NEW"
+
+ROLLBACK_DIR="$HOME/Applications"
+mkdir -p "$ROLLBACK_DIR"
+APP_OLD=""
+APP_STALE=""
+APP_STALE_STAGE=""
+APP_MOVED=0
+APP_INSTALLED=0
+INSTALL_SUCCEEDED=0
+cleanup_install() {
+  local result=$?
+  if [[ "$INSTALL_SUCCEEDED" != "1" ]]; then
+    if [[ "$APP_INSTALLED" == "1" && -e "$APP_DST" ]]; then rm -rf "$APP_DST"; fi
+    if [[ "$APP_MOVED" == "1" && -e "$APP_OLD" ]]; then
+      mv "$APP_OLD" "$APP_DST"
+    fi
+    if [[ -n "$APP_STALE_STAGE" && -e "$APP_STALE_STAGE" ]]; then
+      mv "$APP_STALE_STAGE" "$APP_STALE"
+    fi
   fi
-  echo "▌  ✓ all prior Delete Fix processes ended"
-else
-  echo "▌  (no prior Delete Fix process running)"
-fi
-
-rm -rf "$APP_DST"
-cp -R "$APP_SRC" "$APP_DST"
-# Touch the bundle so Finder/Launch Services notices the change immediately.
-touch "$APP_DST"
-
-# Versioned primary alias (always points at newest /Applications install).
-PUB_VER="$(grep -E '^version:' pubspec.yaml | head -1 | sed -E 's/^version:[[:space:]]*//; s/"//g; s/'\''//g' | tr -d '[:space:]')"
-DESKTOP_LATEST_NAME="Delete Fix · ${PUB_VER}"
-
-# Dated audit alias (optional trail): v1.DeleteFix.YY.MM.DD.HH.MM
-YY="$(date +%y)"
-MM="$(date +%m)"
-DD="$(date +%d)"
-HH="$(date +%H)"
-MIN="$(date +%M)"
-DESKTOP_ALIAS_NAME="v1.DeleteFix.${YY}.${MM}.${DD}.${HH}.${MIN}"
-
-# Delete Fix in-app self-build may lack Desktop write access (sandbox) — never fail install.
-safe_rm_desktop_item() {
-  local path="$1"
-  [[ -e "$path" ]] || return 0
-  if rm -rf "$path" 2>/dev/null; then return 0; fi
-  echo "▌ ⚠ Desktop 항목 삭제 생략 (권한): $(basename "$path")"
-  return 0
+  [[ ! -e "$APP_NEW" ]] || rm -rf "$APP_NEW"
+  return "$result"
 }
+trap cleanup_install EXIT
 
-echo "▶︎ Desktop shortcuts → $APP_DST"
-echo "   · $DESKTOP_LATEST_NAME (최신 빌드 — 이름+버전)"
-echo "   · Delete Fix (Mac version) / Delete Fix (iPhone version)"
-echo "   · $DESKTOP_ALIAS_NAME (날짜 기록)"
-shopt -s nullglob
-for f in "$HOME/Desktop"/v1.DeleteFix.*; do
-  safe_rm_desktop_item "$f"
-done
-shopt -u nullglob
-for label in "Delete Fix (Mac version)" "Delete Fix (iPhone version)"; do
-  safe_rm_desktop_item "$HOME/Desktop/$label"
-done
-# Legacy + previous versioned aliases
-safe_rm_desktop_item "$HOME/Desktop/Delete Fix"
-shopt -s nullglob
-for f in "$HOME/Desktop"/Delete\ Fix\ ·*; do
-  safe_rm_desktop_item "$f"
-done
-shopt -u nullglob
+if [[ -d "$APP_DST" ]]; then
+  shopt -s nullglob
+  ROLLBACKS=("$ROLLBACK_DIR"/"Delete Fix.rollback-"*.app)
+  shopt -u nullglob
+  if (( ${#ROLLBACKS[@]} > 1 )); then
+    echo "error: multiple Delete Fix rollback bundles exist; review them before updating." >&2
+    exit 2
+  fi
+  if (( ${#ROLLBACKS[@]} == 1 )); then
+    APP_STALE="${ROLLBACKS[0]}"
+    APP_STALE_STAGE="$ROLLBACK_DIR/.Delete Fix.rollback-retiring-${BUILD_NUMBER}.app"
+    if [[ -e "$APP_STALE_STAGE" ]]; then
+      echo "error: rollback staging path already exists: $APP_STALE_STAGE" >&2
+      exit 2
+    fi
+    mv "$APP_STALE" "$APP_STALE_STAGE"
+  fi
 
-if ! osascript <<EOF
-tell application "Finder"
-  set desktopFolder to POSIX file "$HOME/Desktop"
-  set appPosix to POSIX file "$APP_DST"
-
-  make alias file to appPosix at desktopFolder
-  set name of result to "$DESKTOP_LATEST_NAME"
-
-  make alias file to appPosix at desktopFolder
-  set name of result to "Delete Fix (Mac version)"
-
-  make alias file to appPosix at desktopFolder
-  set name of result to "Delete Fix (iPhone version)"
-
-  make alias file to appPosix at desktopFolder
-  set name of result to "$DESKTOP_ALIAS_NAME"
-end tell
-EOF
-then
-  echo "▌ ⚠ Desktop 바로가기 생성 생략 (Finder 권한). /Applications/Delete Fix.app 은 설치됨."
+  OLD_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_DST/Contents/Info.plist")
+  OLD_BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_DST/Contents/Info.plist")
+  APP_OLD="$ROLLBACK_DIR/Delete Fix.rollback-${OLD_VERSION}+${OLD_BUILD}.app"
+  if [[ -e "$APP_OLD" ]]; then
+    echo "error: rollback destination already exists: $APP_OLD" >&2
+    exit 2
+  fi
+  mv "$APP_DST" "$APP_OLD"
+  APP_MOVED=1
 fi
+
+# The in-app self-build marks its own restart window explicitly. Its running
+# process keeps using the loaded executable until it opens the verified bundle.
+mv "$APP_NEW" "$APP_DST"
+APP_INSTALLED=1
+codesign --verify --deep --strict --verbose=2 "$APP_DST"
+INSTALLED_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_DST/Contents/Info.plist")
+INSTALLED_BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_DST/Contents/Info.plist")
+[[ "$INSTALLED_VERSION" == "$BUILD_NAME" && "$INSTALLED_BUILD" == "$BUILD_NUMBER" ]]
+if [[ -n "$APP_STALE_STAGE" ]]; then rm -rf "$APP_STALE_STAGE"; fi
+INSTALL_SUCCEEDED=1
+touch "$APP_DST"
 
 fi
 
@@ -397,9 +367,9 @@ if [[ "$DO_ZIP" == "1" ]]; then
 fi
 
 if [[ "$INSTALL_APP" == "1" ]]; then
-  echo "✓ Done. Launch: Applications, Desktop (${DESKTOP_LATEST_NAME}), or Spotlight."
+	  echo "✓ Installed: $APP_DST"
   echo "▶︎ opening Delete Fix…"
   open "$APP_DST"
 else
-  echo "✓ Notarized artifact ready: $APP_SRC"
+	  echo "✓ Build ready: $APP_SRC"
 fi

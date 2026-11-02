@@ -18,6 +18,26 @@ class DiagnosticClassifier {
       findings.add(f);
     }
 
+    if (failureLogLooksLikeMissingDevelopmentCertificatePrivateKey(corpus)) {
+      add(
+        DiagnosticFinding(
+          id: 'ios_development_certificate_private_key_missing',
+          priority: 99,
+          severity: DiagnosticSeverity.critical,
+          titleKo: 'iPhone 빌드 서명 키가 이 Mac에 없음',
+          bodyKo:
+              '▌ 빌드가 기기 설치 전에 중단됐습니다. Apple 계정 인증서에 해당하는 '
+              '개인 키가 이 Mac 키체인에 없어 `devicectl` 설치까지 진행되지 않았어요. '
+              '프로필 빌드도 같은 기기 서명 키가 필요합니다.',
+          actionsKo: <String>[
+            '인증서를 만든 Mac의 키체인에서 Apple Development 인증서와 개인 키를 함께 내보내 이 Mac에 가져오기',
+            '원본 키가 없으면 Xcode → Settings → Accounts → 팀 인증서에서 새 인증서 생성 (기존 인증서 폐기 영향 확인)',
+            '키 설치 후 Delete Fix에서 다시 빌드·설치',
+          ],
+        ),
+      );
+    }
+
     if (failureLogLooksLikeAdHocSigningConflictsWithEntitlements(corpus) ||
         failureLogLooksLikeNetworkExtensionSigningFailure(corpus)) {
       add(
@@ -219,10 +239,7 @@ class DiagnosticClassifier {
           bodyKo:
               '▌ `Instance of SiblingBundleIdPatchPlan` 는 **표시 오류**였습니다 '
               '(최신 Delete Fix에서 수정). 번들 ID 자체는 `${_extractBuildBundleId(corpus)}` 로 빌드됐을 수 있어요.',
-          actionsKo: <String>[
-            '더보기 → Delete Fix 자체 최신 빌드',
-            '재설치 한 번 더',
-          ],
+          actionsKo: <String>['더보기 → Delete Fix 자체 최신 빌드', '재설치 한 번 더'],
         ),
       );
     }
@@ -260,10 +277,7 @@ class DiagnosticClassifier {
               '▌ **이전 「설치만 느림」 문제와 다릅니다.** '
               'Mac에서 Firebase Pod C++ 컴파일 중이면 **3~8분**은 흔합니다. '
               'CPU 300%대·조용한 로그는 정상입니다.',
-          actionsKo: <String>[
-            '직전 성공 시간(3분 전후)과 비교',
-            '두 번째 빌드부터는 훨씬 빨라짐',
-          ],
+          actionsKo: <String>['직전 성공 시간(3분 전후)과 비교', '두 번째 빌드부터는 훨씬 빨라짐'],
         ),
       );
     }
@@ -275,8 +289,7 @@ class DiagnosticClassifier {
           priority: 50,
           severity: DiagnosticSeverity.info,
           titleKo: '경로 미러 재사용 (속도 최적화)',
-          bodyKo:
-              '▌ 공백·쉼표 경로 프로젝트에서 rsync 를 건너뛰었습니다. 정상입니다.',
+          bodyKo: '▌ 공백·쉼표 경로 프로젝트에서 rsync 를 건너뛰었습니다. 정상입니다.',
           actionsKo: const <String>[],
         ),
       );
@@ -396,8 +409,7 @@ class DiagnosticClassifier {
     if (input.pendingCrash != null) {
       final String? crashProject =
           input.pendingCrash!['activeProjectPath'] as String?;
-      if (crashProject != null &&
-          IosProjectPathRisk.hasComma(crashProject)) {
+      if (crashProject != null && IosProjectPathRisk.hasComma(crashProject)) {
         add(
           DiagnosticFinding(
             id: 'comma_path_crash',
@@ -439,7 +451,8 @@ class DiagnosticClassifier {
       );
     } else if (corpus.contains('phase=ios_rebuild') ||
         corpus.contains('phase: ios_rebuild')) {
-      final bool recentKill = corpus.contains('previous_run_unclean_exit') &&
+      final bool recentKill =
+          corpus.contains('previous_run_unclean_exit') &&
           corpus.contains('재설치');
       final bool installStuckNow =
           failureLogLooksLikeStuckDeviceInstallAfterBuild(corpus);
@@ -482,10 +495,7 @@ class DiagnosticClassifier {
           bodyKo:
               '▌ 바탕화면 폴더를 읽을 권한이 없어 Mac 앱 목록 스캔이 '
               '실패할 수 있어요.',
-          actionsKo: <String>[
-            '더보기 → 전체 디스크 접근 안내',
-            '시스템 설정에서 Delete Fix 허용',
-          ],
+          actionsKo: <String>['더보기 → 전체 디스크 접근 안내', '시스템 설정에서 Delete Fix 허용'],
         ),
       );
     }
@@ -538,7 +548,12 @@ class DiagnosticClassifier {
     }
 
     if (input.openFailureCount == 0 &&
-        findings.where((DiagnosticFinding f) => f.severity == DiagnosticSeverity.critical).isEmpty) {
+        findings
+            .where(
+              (DiagnosticFinding f) =>
+                  f.severity == DiagnosticSeverity.critical,
+            )
+            .isEmpty) {
       if (findings.isEmpty) {
         add(
           DiagnosticFinding(
@@ -549,16 +564,16 @@ class DiagnosticClassifier {
             bodyKo:
                 '▌ 미해결 실패 기록 0건 · 세션 idle. '
                 'errors.log 꼬리는 **과거 기록**일 수 있으니 위 항목을 참고하세요.',
-            actionsKo: <String>[
-              '작업 실행 시 앱 콘솔(터미널 아이콘)을 열어 두기',
-            ],
+            actionsKo: <String>['작업 실행 시 앱 콘솔(터미널 아이콘)을 열어 두기'],
           ),
         );
       }
     }
 
-    findings.sort((DiagnosticFinding a, DiagnosticFinding b) =>
-        b.priority.compareTo(a.priority));
+    findings.sort(
+      (DiagnosticFinding a, DiagnosticFinding b) =>
+          b.priority.compareTo(a.priority),
+    );
 
     return DiagnosticReport(
       appBuild: currentBuild,
@@ -569,9 +584,7 @@ class DiagnosticClassifier {
   }
 
   static String _extractBuildBundleId(String corpus) {
-    final RegExp re = RegExp(
-      r'Building ([a-zA-Z0-9._-]+) for device',
-    );
+    final RegExp re = RegExp(r'Building ([a-zA-Z0-9._-]+) for device');
     return re.firstMatch(corpus)?.group(1) ?? '(확인 필요)';
   }
 
@@ -603,9 +616,7 @@ class DiagnosticClassifier {
     buf.writeln(
       '생성: ${report.generatedAt.toIso8601String()} · 앱 ${report.appBuild}',
     );
-    buf.writeln(
-      '▌ 아래는 로그·작업 기록을 분석한 **요약**입니다. 원문은 이어지는 번들을 보세요.',
-    );
+    buf.writeln('▌ 아래는 로그·작업 기록을 분석한 **요약**입니다. 원문은 이어지는 번들을 보세요.');
     buf.writeln();
     if (report.findings.isEmpty) {
       buf.writeln('(분류할 만한 신호가 없어요 — 로그가 비어 있거나 아직 작업 전입니다.)');
@@ -684,14 +695,14 @@ class DiagnosticInputs {
   final String? currentAppBuild;
 
   String get combinedCorpus => <String>[
-        errorsLogTail,
-        activeJobLog,
-        failuresBundle,
-        recentJobsSection,
-        aiLogTail,
-        if (sessionState != null) sessionState.toString(),
-        if (pendingCrash != null) pendingCrash.toString(),
-      ].join('\n');
+    errorsLogTail,
+    activeJobLog,
+    failuresBundle,
+    recentJobsSection,
+    aiLogTail,
+    if (sessionState != null) sessionState.toString(),
+    if (pendingCrash != null) pendingCrash.toString(),
+  ].join('\n');
 
   bool get selfBuildLooksSuccessful =>
       activeJobLog.contains('✓ 빌드 완료') &&
@@ -711,11 +722,11 @@ enum DiagnosticSeverity {
   critical;
 
   String get labelKo => switch (this) {
-        DiagnosticSeverity.info => '정보',
-        DiagnosticSeverity.notice => '참고',
-        DiagnosticSeverity.warning => '주의',
-        DiagnosticSeverity.critical => '긴급',
-      };
+    DiagnosticSeverity.info => '정보',
+    DiagnosticSeverity.notice => '참고',
+    DiagnosticSeverity.warning => '주의',
+    DiagnosticSeverity.critical => '긴급',
+  };
 }
 
 class DiagnosticFinding {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'developer_problem_report.dart';
@@ -12,8 +13,10 @@ abstract final class DeveloperProblemGuide {
 
   static void attachToJob(Job job, String logText) {
     final String? projectRoot = inferProjectRootFromJobLogLines(job.log);
-    final DeveloperProblemReport? report =
-        classify(logText: logText, projectRoot: projectRoot);
+    final DeveloperProblemReport? report = classify(
+      logText: logText,
+      projectRoot: projectRoot,
+    );
     if (report == null) return;
 
     job.setDeveloperProblemReport(report);
@@ -29,20 +32,62 @@ abstract final class DeveloperProblemGuide {
   static DeveloperProblemReport? classify({
     required String logText,
     String? projectRoot,
+    bool? appleApiReady,
   }) {
+    // A missing GUI account can accompany a stale profile even when API access works.
+    if (failureLogLooksLikeIosProfileCertificateMismatch(logText)) {
+      return DeveloperProblemReport(
+        kind: DeveloperProblemKind.profileCertificateMismatch,
+        headlineKo: '프로파일과 개발 인증서가 맞지 않아요',
+        summaryKo:
+            '이 앱의 프로비저닝 프로파일에 현재 서명 인증서가 포함되지 않아 설치용 빌드가 멈췄어요. '
+            '${appleApiReady == true
+                ? '저장된 Apple API 연결은 정상입니다.'
+                : appleApiReady == false
+                ? '저장된 Apple API 연결 확인에 성공하지 못했어요.'
+                : '먼저 아래 「Apple 연결 확인」을 눌러 기존 연결을 확인하세요.'}',
+        isCodeBug: false,
+        steps: <DeveloperProblemManualStep>[
+          DeveloperProblemManualStep(
+            kind: DeveloperProblemStepKind.mustDo,
+            titleKo: appleApiReady == true
+                ? '기존 연결로 프로파일 갱신'
+                : 'Apple 서명 연결 확인',
+            bodyKo: appleApiReady == true
+                ? '현재 앱·iPhone·개발 인증서를 포함한 프로파일로 갱신하고 API 인증 빌드 경로로 다시 빌드하세요.'
+                : '저장된 API 연결을 먼저 확인하세요. 사용할 수 없다면 Xcode → Settings → Accounts에서 기존 Apple 계정에 로그인하세요.',
+          ),
+          const DeveloperProblemManualStep(
+            kind: DeveloperProblemStepKind.mustDo,
+            titleKo: '서명 검증 후 업데이트 설치',
+            bodyKo:
+                '다시 빌드한 앱의 서명과 버전을 확인한 뒤 설치하세요. 기존 인증서를 폐기하거나 앱을 삭제할 필요는 없어요.',
+          ),
+        ],
+        noteAfterKo:
+            '연결 확인은 프로파일 복구 완료를 뜻하지 않아요. 서명된 빌드와 설치 결과를 확인할 때까지 이 문제는 미해결입니다.',
+      );
+    }
+
     if (failureLogLooksLikeIosNoXcodeAccount(logText)) {
       return DeveloperProblemReport(
         kind: DeveloperProblemKind.xcodeNoAccount,
         headlineKo: 'Xcode에 Apple ID가 없어요',
         summaryKo:
-            '실기기 설치에는 **코드 서명**이 필요합니다. Delete Fix가 대신 로그인할 수 없어요 — '
-            'Mac의 Xcode에 계정을 한 번만 추가하면 됩니다.',
+            'Xcode GUI 계정이 연결되지 않았어요. 저장된 Apple API 연결이 유효하면 '
+            '그 연결로 서명할 수 있으니 아래 「Apple 연결 확인」을 먼저 누르세요. '
+            '${appleApiReady == true
+                ? '저장된 API 연결은 정상입니다.'
+                : appleApiReady == false
+                ? '기존 API 연결을 확인하지 못했어요.'
+                : ''}',
         isCodeBug: false,
         steps: <DeveloperProblemManualStep>[
           const DeveloperProblemManualStep(
             kind: DeveloperProblemStepKind.mustDo,
-            titleKo: 'Xcode → Settings → Accounts',
-            bodyKo: '왼쪽 하단 **+** → **Apple ID** 추가 → 본인 팀 선택',
+            titleKo: '기존 Apple 연결 또는 Xcode 계정 사용',
+            bodyKo:
+                'API 연결이 정상이면 해당 인증 빌드 경로로 재시도하세요. 사용할 수 없다면 Xcode → Settings → Accounts에서 기존 계정에 로그인하세요.',
           ),
           const DeveloperProblemManualStep(
             kind: DeveloperProblemStepKind.mustDo,
@@ -50,8 +95,7 @@ abstract final class DeveloperProblemGuide {
             bodyKo: '프로젝트 열기 → 각 타깃 → **Automatically manage signing** 체크',
           ),
         ],
-        noteAfterKo:
-            '계정 추가 후 iPhone 탭에서 「Terminal에서 빌드」 또는 「재설치」를 다시 누르세요.',
+        noteAfterKo: '계정 추가 후 iPhone 탭에서 「Terminal에서 빌드」 또는 「재설치」를 다시 누르세요.',
       );
     }
 
@@ -121,8 +165,7 @@ abstract final class DeveloperProblemGuide {
           const DeveloperProblemManualStep(
             kind: DeveloperProblemStepKind.autoHealed,
             titleKo: 'Delete Fix 자동 수리 시도',
-            bodyKo:
-                '미승인 web-browser 제거 · stale 프로비저닝 제거 · appex Team 주입 등',
+            bodyKo: '미승인 web-browser 제거 · stale 프로비저닝 제거 · appex Team 주입 등',
           ),
           ...IosEntitlementProvisioningFix.koreanManualGuidanceLines
               .where((String l) => l.startsWith('▌ 【'))
@@ -161,45 +204,59 @@ abstract final class DeveloperProblemGuide {
     return null;
   }
 
+  static Future<void> _checkAppleAccess(Job job, String logText) async {
+    final String? helperPath =
+        Platform.environment['DELETE_FIX_APPLE_PREFLIGHT'];
+    bool ready = false;
+    try {
+      if (helperPath != null && await File(helperPath).exists()) {
+        final ProcessResult result = await Process.run(helperPath, <String>[
+          'apple',
+        ]).timeout(const Duration(seconds: 20));
+        if (result.exitCode == 0) {
+          final Object? value = jsonDecode(result.stdout.toString());
+          ready = value is Map && value['state'] == 'ready';
+        }
+      }
+    } catch (_) {
+      // Provider output can contain account details; show only the readiness result.
+    }
+    final String? root = inferProjectRootFromJobLogLines(job.log);
+    final DeveloperProblemReport? report = classify(
+      logText: logText,
+      projectRoot: root,
+      appleApiReady: ready,
+    );
+    if (report == null) return;
+    job.setDeveloperProblemReport(report);
+    final FailureGuide? guide = _failureGuideFor(report, root);
+    if (guide != null) job.setFailureGuide(guide);
+    job.appendLine(
+      ready
+          ? '▌ Apple 연결 확인 완료 · 기존 API 사용 가능 · 프로파일 갱신/서명 빌드 확인 필요'
+          : '▌ Apple 연결 확인 실패 · Xcode 계정 연결 또는 기존 API 연결 재확인 필요',
+    );
+  }
+
   static FailureGuide? _failureGuideFor(
     DeveloperProblemReport report,
     String? projectRoot,
   ) {
     switch (report.kind) {
       case DeveloperProblemKind.xcodeNoAccount:
+      case DeveloperProblemKind.profileCertificateMismatch:
         return FailureGuide(
           emoji: '🍎',
-          headline: 'Xcode에 Apple ID를 추가해 주세요',
-          subheadline: '실기기 설치에는 서명이 필수예요 — 2분이면 끝나요',
+          headline: report.headlineKo,
+          subheadline: report.summaryKo,
           steps: <FailureGuideStep>[
-            FailureGuideStep(
-              number: 1,
-              emoji: '⚙️',
-              title: 'Xcode → Settings → Accounts',
-              body: '**+** 버튼 → Apple ID 로그인',
-              actionLabel: 'Xcode 열기',
-              actionTag: 'guide_open_xcode',
-              actionRun: () => Process.run('open', <String>['-a', 'Xcode']),
-            ),
-            FailureGuideStep(
-              number: 2,
-              emoji: '✍️',
-              title: 'Signing & Capabilities',
-              body: projectRoot != null
-                  ? '프로젝트를 연 뒤 각 타깃에서 Team · Automatically manage signing'
-                  : '프로젝트 → 각 타깃 → Team 선택',
-              actionLabel: projectRoot != null ? '프로젝트 폴더 열기' : null,
-              actionTag: 'guide_open_project',
-              actionRun: projectRoot != null
-                  ? () => Process.run('open', <String>[projectRoot])
-                  : null,
-            ),
-            const FailureGuideStep(
-              number: 3,
-              emoji: '🔁',
-              title: 'Delete Fix에서 다시 빌드',
-              body: 'iPhone 탭 → Terminal에서 빌드 또는 재설치',
-            ),
+            for (final (index, step) in report.manualSteps.indexed)
+              FailureGuideStep(
+                number: index + 1,
+                emoji: '✍️',
+                title: step.titleKo,
+                body: step.bodyKo,
+              ),
           ],
         );
       case DeveloperProblemKind.entitlementAlarmKit:
@@ -227,12 +284,9 @@ abstract final class DeveloperProblemGuide {
               body: 'developer.apple.com → App ID → AlarmKit → entitlements 복구',
               actionLabel: 'Identifiers 열기',
               actionTag: 'guide_open_identifiers',
-              actionRun: () => Process.run(
-                'open',
-                <String>[
-                  'https://developer.apple.com/account/resources/identifiers/list',
-                ],
-              ),
+              actionRun: () => Process.run('open', <String>[
+                'https://developer.apple.com/account/resources/identifiers/list',
+              ]),
             ),
           ],
           noteAfter: report.noteAfterKo,
@@ -250,9 +304,17 @@ abstract final class DeveloperProblemGuide {
     final List<JobAction> extra = <JobAction>[];
     switch (report.kind) {
       case DeveloperProblemKind.xcodeNoAccount:
+      case DeveloperProblemKind.profileCertificateMismatch:
         extra.add(
           JobAction(
-            label: 'Xcode Accounts 열기',
+            label: 'Apple 연결 확인',
+            tag: 'devguide_apple_access',
+            run: () => _checkAppleAccess(job, job.log.join('\n')),
+          ),
+        );
+        extra.add(
+          JobAction(
+            label: 'Xcode 열기',
             tag: 'devguide_xcode',
             run: () => Process.run('open', <String>['-a', 'Xcode']),
           ),
@@ -262,12 +324,9 @@ abstract final class DeveloperProblemGuide {
           JobAction(
             label: 'Developer Identifiers',
             tag: 'devguide_identifiers',
-            run: () => Process.run(
-              'open',
-              <String>[
-                'https://developer.apple.com/account/resources/identifiers/list',
-              ],
-            ),
+            run: () => Process.run('open', <String>[
+              'https://developer.apple.com/account/resources/identifiers/list',
+            ]),
           ),
         );
       default:

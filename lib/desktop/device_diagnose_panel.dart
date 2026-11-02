@@ -89,8 +89,8 @@ class _DeviceDiagnosePanelState extends State<DeviceDiagnosePanel> {
     try {
       final IosDeviceConnectivityReport report =
           await IosDeviceConnectivityProbe.probe(
-        expectedUdid: widget.expectedUdid,
-      );
+            expectedUdid: widget.expectedUdid,
+          );
       final LastKnownIphoneRecord? lkProj = widget.currentProjectRoot == null
           ? null
           : await LastKnownIphonePerProject.get(widget.currentProjectRoot!);
@@ -102,11 +102,11 @@ class _DeviceDiagnosePanelState extends State<DeviceDiagnosePanel> {
         grep: 'iPhone|iPad|iPod|USB Product Name',
         max: 30,
       );
-      final String dctl = await _runHead(
-        'xcrun',
-        const <String>['devicectl', 'list', 'devices'],
-        max: 30,
-      );
+      final String dctl = await _runHead('xcrun', const <String>[
+        'devicectl',
+        'list',
+        'devices',
+      ], max: 30);
       if (!mounted) return;
       setState(() {
         _report = report;
@@ -131,14 +131,18 @@ class _DeviceDiagnosePanelState extends State<DeviceDiagnosePanel> {
     int max = 40,
   }) async {
     try {
-      final ProcessResult r =
-          await Process.run(exe, args).timeout(const Duration(seconds: 6));
+      final ProcessResult r = await Process.run(
+        exe,
+        args,
+      ).timeout(const Duration(seconds: 6));
       final String out = r.stdout.toString();
       final List<String> lines = out.split('\n');
       Iterable<String> kept = lines;
       if (grep != null) {
-        final List<String> needles =
-            grep.split('|').map((String s) => s.toLowerCase()).toList();
+        final List<String> needles = grep
+            .split('|')
+            .map((String s) => s.toLowerCase())
+            .toList();
         kept = lines.where((String l) {
           final String low = l.toLowerCase();
           return needles.any(low.contains);
@@ -181,8 +185,12 @@ class _DeviceDiagnosePanelState extends State<DeviceDiagnosePanel> {
       b.writeln('(아직 측정 중)');
     } else {
       b.writeln('state: ${r.state.name}');
-      b.writeln('usbmuxd(ioreg)         : ${r.usbmuxdReachable ? "OK" : "NO"} — ${r.usbmuxDetail}');
-      b.writeln('CoreDevice(devicectl)  : ${r.coreDeviceReachable ? "OK" : "NO"} — ${r.coreDeviceDetail}');
+      b.writeln(
+        'usbmuxd(ioreg)         : ${r.usbmuxdReachable ? "OK" : "NO"} — ${r.usbmuxDetail}',
+      );
+      b.writeln(
+        'CoreDevice(devicectl)  : ${r.coreDeviceReachable ? "OK" : "NO"} — ${r.coreDeviceDetail}',
+      );
       b.writeln('probe 소요: ${r.probeDurationMs}ms');
     }
     b.writeln();
@@ -194,9 +202,7 @@ class _DeviceDiagnosePanelState extends State<DeviceDiagnosePanel> {
     );
     b.writeln('## 직전 연결값 (global)');
     b.writeln(
-      _lastKnownGlobal == null
-          ? '(없음)'
-          : _lastKnownGlobal!.oneLineKo(),
+      _lastKnownGlobal == null ? '(없음)' : _lastKnownGlobal!.oneLineKo(),
     );
     b.writeln();
     b.writeln('## ioreg (USB 트리, iPhone/iPad/Product Name 필터)');
@@ -222,7 +228,7 @@ class _DeviceDiagnosePanelState extends State<DeviceDiagnosePanel> {
             '도구가 더 안정적이에요. Delete Fix는 이 경우 자동으로 ios-deploy '
             '를 우선합니다.';
       case IosConnectivityState.coreDeviceOnly:
-        return '⚠ CoreDevice 만 통하고 USB 가 안 보입니다 (무선 디버깅 추정).';
+        return '✓ 무선 연결됨 — CoreDevice 터널이 활성이고 USB는 연결되지 않았습니다.';
       case IosConnectivityState.neitherLayerReachable:
         if (_lastKnownProject != null || _lastKnownGlobal != null) {
           return '✗ 두 계층 모두 폰을 못 봅니다. **직전 연결값**으로 '
@@ -248,10 +254,7 @@ class _DeviceDiagnosePanelState extends State<DeviceDiagnosePanel> {
               const Expanded(
                 child: Text(
                   '연결 진단 (라이브 · 5초마다 갱신)',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
               ),
               IconButton(
@@ -275,7 +278,10 @@ class _DeviceDiagnosePanelState extends State<DeviceDiagnosePanel> {
                     child: Center(child: CircularProgressIndicator()),
                   )
                 else
-                  _ProbeSummaryTile(report: r, interpretation: _interpretation()),
+                  _ProbeSummaryTile(
+                    report: r,
+                    interpretation: _interpretation(),
+                  ),
                 const SizedBox(height: 12),
                 _SectionHeader(
                   icon: Icons.cable_rounded,
@@ -285,10 +291,7 @@ class _DeviceDiagnosePanelState extends State<DeviceDiagnosePanel> {
                   label: '이 프로젝트',
                   record: _lastKnownProject,
                 ),
-                _RememberedDeviceTile(
-                  label: '전역',
-                  record: _lastKnownGlobal,
-                ),
+                _RememberedDeviceTile(label: '전역', record: _lastKnownGlobal),
                 const SizedBox(height: 12),
                 _SectionHeader(
                   icon: Icons.developer_board_rounded,
@@ -330,10 +333,7 @@ class _DeviceDiagnosePanelState extends State<DeviceDiagnosePanel> {
 }
 
 class _ProbeSummaryTile extends StatelessWidget {
-  const _ProbeSummaryTile({
-    required this.report,
-    required this.interpretation,
-  });
+  const _ProbeSummaryTile({required this.report, required this.interpretation});
   final IosDeviceConnectivityReport report;
   final String interpretation;
 
@@ -342,10 +342,10 @@ class _ProbeSummaryTile extends StatelessWidget {
     final Color accent;
     switch (report.state) {
       case IosConnectivityState.bothLayersWork:
+      case IosConnectivityState.coreDeviceOnly:
         accent = Colors.green.shade700;
         break;
       case IosConnectivityState.usbmuxdOnlyCoreDeviceBroken:
-      case IosConnectivityState.coreDeviceOnly:
         accent = Colors.orange.shade800;
         break;
       case IosConnectivityState.neitherLayerReachable:
@@ -475,19 +475,13 @@ class _RememberedDeviceTile extends StatelessWidget {
             width: 80,
             child: Text(
               label,
-              style: TextStyle(
-                fontSize: 11,
-                color: Colors.grey.shade700,
-              ),
+              style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
             ),
           ),
           Expanded(
             child: SelectableText(
               record?.oneLineKo() ?? '(없음)',
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontFamily: 'Menlo',
-              ),
+              style: const TextStyle(fontSize: 11.5, fontFamily: 'Menlo'),
             ),
           ),
         ],

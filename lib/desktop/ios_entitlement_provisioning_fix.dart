@@ -16,11 +16,7 @@ const List<String> _plaBlockedEntitlementKeys = <String>[
   'com.apple.developer.usernotifications.time-sensitive',
 ];
 
-enum IosEntitlementProvisioningFixOutcome {
-  patched,
-  noMatch,
-  error,
-}
+enum IosEntitlementProvisioningFixOutcome { patched, noMatch, error }
 
 class IosEntitlementProvisioningFixResult {
   const IosEntitlementProvisioningFixResult({
@@ -58,7 +54,7 @@ abstract final class IosEntitlementProvisioningFix {
     '▌ ──────────────────────────────────────────────',
     '▌ 【1】 Xcode에 Apple ID 로그인',
     '▌   · Xcode → Settings(설정) → Accounts(계정) → + → Apple ID 추가',
-    '▌   · Team **V3J8MR637G**(또는 본인 팀) 선택',
+    '▌   · Team **본인 Apple 개발자 팀** 선택',
     '▌   · `ios/Runner.xcworkspace` → Runner + Extension 각 타깃',
     '▌     → Signing & Capabilities → Team · Automatically manage signing',
     '▌ ──────────────────────────────────────────────',
@@ -73,7 +69,7 @@ abstract final class IosEntitlementProvisioningFix {
     '▌   · 승인 후 Runner.entitlements 에 web-browser 키 복구',
     '▌ ──────────────────────────────────────────────',
     '▌ 💡 iPhone 탭 → 「Terminal에서 빌드」로 스크립트를 **다시 생성**하세요 '
-    '(우하단 Delete Fix 버전이 최신인지 확인)',
+        '(우하단 Delete Fix 버전이 최신인지 확인)',
   ];
 
   /// Terminal `deletefix_report_entitlement_provisioning` — mirrors [koreanManualGuidanceLines].
@@ -114,7 +110,7 @@ deletefix_report_entitlement_provisioning() {
   fi
   echo "▌ 【1】 Xcode에 Apple ID 로그인"
   echo "▌   · Xcode → Settings(설정) → Accounts(계정) → + → Apple ID 추가"
-  echo "▌   · Team **V3J8MR637G**(또는 본인 팀) 선택"
+  echo "▌   · Team **본인 Apple 개발자 팀** 선택"
   echo "▌   · ios/Runner.xcworkspace → Runner + Extension 각 타깃"
   echo "▌     → Signing & Capabilities → Team · Automatically manage signing"
   echo "▌ ──────────────────────────────────────────────"
@@ -200,9 +196,7 @@ deletefix_report_entitlement_provisioning() {
         final bool stripped = await _stripWebBrowserEntitlement(f, log: put);
         if (stripped) {
           touched.add(f.path);
-          fixes.add(
-            'removed com.apple.developer.web-browser (${f.path})',
-          );
+          fixes.add('removed com.apple.developer.web-browser (${f.path})');
         }
       }
     }
@@ -212,8 +206,10 @@ deletefix_report_entitlement_provisioning() {
         failureLogLooksLikeTimeSensitiveProvisioningMismatch(logText)) {
       final List<File> ents = await _findEntitlements(projectRoot);
       for (final File f in ents) {
-        final List<String> stripped =
-            await _stripPlaBlockedEntitlements(f, log: put);
+        final List<String> stripped = await _stripPlaBlockedEntitlements(
+          f,
+          log: put,
+        );
         if (stripped.isNotEmpty) {
           touched.add(f.path);
           for (final String key in stripped) {
@@ -236,10 +232,7 @@ deletefix_report_entitlement_provisioning() {
     }
 
     final IosXcodeSigningEnsureResult signing =
-        await IosXcodeSigningAutofix.ensure(
-      projectRoot: projectRoot,
-      log: put,
-    );
+        await IosXcodeSigningAutofix.ensure(projectRoot: projectRoot, log: put);
     if (signing.fix?.applied ?? false) {
       fixes.add('Development Team · Automatic signing');
       if (signing.audit.pbxprojFile.path.isNotEmpty) {
@@ -247,7 +240,8 @@ deletefix_report_entitlement_provisioning() {
       }
     }
 
-    final String? team = signing.fix?.developmentTeam ??
+    final String? team =
+        signing.fix?.developmentTeam ??
         await IosXcodeSigningAutofix.discoverDevelopmentTeam(
           nearProjectRoot: projectRoot,
         );
@@ -260,7 +254,9 @@ deletefix_report_entitlement_provisioning() {
         );
         if (ext) {
           touched.add(pbx.path);
-          fixes.add('DEVELOPMENT_TEAM on all targets incl. extensions (${pbx.path})');
+          fixes.add(
+            'DEVELOPMENT_TEAM on all targets incl. extensions (${pbx.path})',
+          );
         }
       }
     }
@@ -282,9 +278,7 @@ deletefix_report_entitlement_provisioning() {
       put('▌ ⚠ App Groups 는 developer.apple.com 에서 **직접** 등록해야 합니다.');
     }
     if (failureLogLooksLikePlaUpdateRequired(logText)) {
-      put(
-        '▌ ⚠ PLA 동의 필요: developer.apple.com → Account → 최신 계약 동의 후 재빌드',
-      );
+      put('▌ ⚠ PLA 동의 필요: developer.apple.com → Account → 최신 계약 동의 후 재빌드');
       put(
         '▌   HomeKit · Time Sensitive entitlement 를 임시 제거했습니다 '
         '(PLA 동의 후 .entitlements 복구)',
@@ -363,8 +357,7 @@ echo "▌ Delete Fix · dev 빌드: AlarmKit 등 포털 미등록 entitlement �
 
   static Future<List<File>> _findPbxprojs(String root) async {
     final List<File> out = <File>[];
-    final File runner =
-        File('$root/ios/Runner.xcodeproj/project.pbxproj');
+    final File runner = File('$root/ios/Runner.xcodeproj/project.pbxproj');
     if (await runner.exists()) out.add(runner);
     final Directory d = Directory(root);
     if (!await d.exists()) return out;
@@ -429,9 +422,7 @@ echo "▌ Delete Fix · dev 빌드: AlarmKit 등 포털 미등록 entitlement �
 
     final String escaped = key.replaceAll('.', r'\.');
     var after = before.replaceAll(
-      RegExp(
-        r'\s*<key>' + escaped + r'</key>\s*(?:\n\s*)?<true\s*/>\s*\n?',
-      ),
+      RegExp(r'\s*<key>' + escaped + r'</key>\s*(?:\n\s*)?<true\s*/>\s*\n?'),
       '\n',
     );
     after = after.replaceAll(
@@ -448,9 +439,7 @@ echo "▌ Delete Fix · dev 빌드: AlarmKit 등 포털 미등록 entitlement �
     );
     await backup.writeAsString(before, flush: true);
     await f.writeAsString(after, flush: true);
-    log?.call(
-      '▌ Delete Fix self-heal: $reasonKo — `$key` 임시 제거 · ${f.path}',
-    );
+    log?.call('▌ Delete Fix self-heal: $reasonKo — `$key` 임시 제거 · ${f.path}');
     return true;
   }
 
@@ -533,10 +522,12 @@ echo "▌ Delete Fix · dev 빌드: AlarmKit 등 포털 미등록 entitlement �
           hasTeamInBlock = true;
           if (trimmed.contains('DEVELOPMENT_TEAM = ;') ||
               trimmed.contains('DEVELOPMENT_TEAM = "";')) {
-            out.add(line.replaceFirst(
-              RegExp(r'DEVELOPMENT_TEAM\s*=\s*[^;]*;'),
-              'DEVELOPMENT_TEAM = $developmentTeam;',
-            ));
+            out.add(
+              line.replaceFirst(
+                RegExp(r'DEVELOPMENT_TEAM\s*=\s*[^;]*;'),
+                'DEVELOPMENT_TEAM = $developmentTeam;',
+              ),
+            );
             continue;
           }
         }

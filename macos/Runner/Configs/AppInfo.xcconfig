@@ -7,4 +7,4 @@ PRODUCT_NAME = Delete Fix
 PRODUCT_BUNDLE_IDENTIFIER = dev.rogan.deletefix
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 Rogan. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 GeunHu Kim.

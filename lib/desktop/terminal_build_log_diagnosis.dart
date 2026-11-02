@@ -36,6 +36,19 @@ enum TerminalBuildLogKind {
 TerminalBuildLogDiagnosis? diagnoseTerminalBuildLog(String logText) {
   if (logText.trim().isEmpty) return null;
 
+  if (failureLogLooksLikeIosProfileCertificateMismatch(logText)) {
+    return const TerminalBuildLogDiagnosis(
+      kind: TerminalBuildLogKind.codeSigning,
+      headlineKo: '프로파일·개발 인증서 불일치',
+      detailKo:
+          '현재 인증서를 포함한 프로파일 갱신이 필요해요. '
+          '「Apple 연결 확인」으로 기존 API 연결을 먼저 확인하고, '
+          '연결이 정상이면 해당 인증 빌드 경로를 사용하세요. '
+          '사용할 수 없다면 Xcode → Settings → Accounts에서 로그인하세요.',
+      playbookTag: 'terminal_profile_certificate_mismatch',
+    );
+  }
+
   if (failureLogLooksLikeZshAndroidRecipePasteFailure(logText)) {
     return const TerminalBuildLogDiagnosis(
       kind: TerminalBuildLogKind.terminalEarlyExit,
@@ -155,8 +168,9 @@ TerminalBuildLogDiagnosis? diagnoseTerminalBuildLog(String logText) {
   }
 
   if (failureLogLooksLikeDartMissingImportFile(logText)) {
-    final String? missing =
-        DartMissingFileAutofix.parseMissingRelativePath(logText);
+    final String? missing = DartMissingFileAutofix.parseMissingRelativePath(
+      logText,
+    );
     return TerminalBuildLogDiagnosis(
       kind: TerminalBuildLogKind.dartMissingImportFile,
       headlineKo: 'Flutter 앱 · import 대상 파일 없음',
@@ -255,8 +269,7 @@ TerminalBuildLogDiagnosis? diagnoseTerminalBuildLog(String logText) {
     return const TerminalBuildLogDiagnosis(
       kind: TerminalBuildLogKind.codeSigning,
       headlineKo: '코드 서명 / 프로비저닝',
-      detailKo:
-          '별도 앱 번들 ID 는 Apple 개발자 포털·Xcode 서명 프로필에 등록되어 있어야 합니다.',
+      detailKo: '별도 앱 번들 ID 는 Apple 개발자 포털·Xcode 서명 프로필에 등록되어 있어야 합니다.',
       playbookTag: 'terminal_signing',
     );
   }

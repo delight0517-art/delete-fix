@@ -298,6 +298,7 @@ except Exception:
     required String scriptKindKo,
     bool bodyRunsWithSetE = true,
     String? sentinelPath,
+    String completionHook = '',
     String successKoMessage = '빌드·설치가 완료됐어요. 이 창을 닫아도 됩니다.',
   }) {
     final String qRoot = _shellQuote(projectRoot);
@@ -441,6 +442,7 @@ elif [[ \$DELETEFIX_STATUS -ne 0 ]]; then
   fi
 fi
 
+$completionHook
 $sentinelFooter
 echo ""
 echo "✓ $scriptKindKo 종료 (exit \$DELETEFIX_STATUS)"

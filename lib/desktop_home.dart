@@ -11,12 +11,16 @@ import 'ai/ai_chat_screen.dart';
 import 'ai/ai_chat_window_launcher.dart';
 import 'ai/ai_history_screen.dart';
 import 'ai/ai_settings_sheet.dart';
+import 'ai/ios_install_preferences.dart';
 import 'desktop/agent_diagnostic_bundle.dart';
 import 'desktop/app_build_identity.dart';
 import 'desktop/delete_fix_repo_locator.dart';
 import 'desktop/delete_fix_ui_theme.dart';
 import 'desktop/devicectl_cli.dart';
 import 'desktop/device_connection_monitor.dart';
+import 'desktop/hot_reload_mode.dart';
+import 'desktop/storage_guard_capacity.dart';
+import 'desktop/storage_report_handoff.dart';
 import 'desktop/device_connection_status_bar.dart';
 import 'desktop/diagnostics_sheet.dart';
 import 'desktop/drop_kind_tiles.dart';
@@ -55,12 +59,12 @@ import 'desktop/external_terminal_install_queue.dart';
 import 'desktop/job_retry.dart';
 import 'desktop/build_output_info_sheet.dart';
 import 'desktop/deploy_backlog_sheet.dart';
+import 'desktop/deploy_backlog_service.dart';
+import 'desktop/deploy_queue_runner.dart';
 import 'desktop/ui_nag_prefs.dart';
 import 'desktop/unified_scan_coordinator.dart';
 import 'desktop/update_all_apps_strip.dart';
 import 'desktop/build_shortcut.dart';
-import 'desktop/deploy_backlog_service.dart';
-import 'desktop/deploy_queue_runner.dart';
 import 'desktop/build_shortcuts_runner.dart';
 import 'desktop/build_shortcuts_store.dart';
 import 'desktop/build_shortcuts_screen.dart';
@@ -126,6 +130,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
 
   List<_IosDevice> _devices = <_IosDevice>[];
   String? _selectedDeviceId;
+  bool _selectedDeviceWasUserChosen = false;
   List<InstalledIosApp> _apps = <InstalledIosApp>[];
   bool _loadingDevices = false;
   bool _loadingApps = false;
@@ -144,6 +149,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
 
   /// Last successful app inventory for the selected CoreDevice id.
   bool _appsInventoryOk = false;
+  String? _appsInventoryDeviceId;
   final Set<String> _busyBundleIds = <String>{};
   final Set<String> _busyIphoneProjectRoots = <String>{};
   String? _focusedIphoneRootPath;
@@ -155,6 +161,16 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
   bool _showOnboarding = false;
   bool _pulseDropZone = false;
   bool _refreshingAll = false;
+  bool _autoIphoneUpdateRunning = false;
+  String? _autoIphoneUpdateDeviceId;
+  DateTime? _autoIphoneUpdateProjectScanAt;
+  DateTime? _lastAutoIphoneUpdateCheck;
+  final StorageGuardCapacity _storageCapacity = StorageGuardCapacity();
+  bool _storageCapacityRefreshing = false;
+  bool _storageCapacityReadyPending = false;
+  bool _aiInstallReconcileRunning = false;
+  bool _aiInstallConfirmationVisible = false;
+  String? _lastAiInstallPromptFingerprint;
 
   /// Mirrors [RecoveryPrefs.getShowWirelessIosDevices]; menu + device filter.
   bool _showWirelessIosDevices = false;
@@ -166,6 +182,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
   Timer? _relativeTimeTicker;
   Timer? _deviceDiscoveryTicker;
   DateTime? _lastAutomaticTunnelWarmup;
+  bool _hasBeenResumed = false;
   _TopTab _tab = _TopTab.iphone;
 
   /// Shown in the app bar — comes from PackageInfo (build_release.sh sets build-number).
@@ -206,7 +223,11 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
   }
 
   void _onDeviceLinkChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (!_deviceLink.isConnected) _lastAiInstallPromptFingerprint = null;
+    setState(() {});
+    unawaited(_reconcileAiIosInstallPreferences());
+    unawaited(_autoUpdateConnectedIphone(trigger: 'device-link-changed'));
   }
 
   void _onSimulatorModeChanged() {
@@ -250,9 +271,19 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
 
   void _onJobControllerForDeviceLink() {
     _deviceLink.setPaused(JobController.instance.suspendBackgroundDevicectl);
+    if (mounted) {
+      if (_storageCapacityReadyPending) {
+        unawaited(_onStorageCapacityReady());
+      } else {
+        unawaited(
+          _autoUpdateConnectedIphone(trigger: 'job-contention-changed'),
+        );
+      }
+    }
   }
 
   void _syncDeviceLinkMonitor() {
+    if (deleteFixHotReloadSafeSession) return;
     final String? id = _selectedDeviceId;
     if (id == null) {
       _deviceLink.configure(deviceId: null);
@@ -267,6 +298,421 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
             (id: d.identifier, tunnelReady: d.isTunnelConnected)),
       ),
     );
+    unawaited(_autoUpdateConnectedIphone(trigger: 'device-list-sync'));
+  }
+
+  void _selectIphoneDevice(String id) {
+    if (_selectedDeviceId == id) {
+      _selectedDeviceWasUserChosen = true;
+      return;
+    }
+    setState(() {
+      _selectedDeviceId = id;
+      _selectedDeviceWasUserChosen = true;
+      _apps = <InstalledIosApp>[];
+      _appsAt = null;
+      _appsInventoryOk = false;
+      _appsInventoryDeviceId = null;
+      _autoIphoneUpdateDeviceId = null;
+    });
+  }
+
+  Future<void> _autoUpdateConnectedIphone({
+    required String trigger,
+    Set<String>? capacityKeys,
+  }) async {
+    if (deleteFixHotReloadSafeSession ||
+        !mounted ||
+        _aiInstallConfirmationVisible ||
+        _autoIphoneUpdateRunning ||
+        _storageCapacityRefreshing) {
+      return;
+    }
+    final List<_IosDevice> connectedDevices = _devices
+        .where((d) => d.isTunnelConnected)
+        .toList();
+    if (connectedDevices.isEmpty) {
+      _autoIphoneUpdateDeviceId = null;
+      return;
+    }
+    final List<_IosDevice> usbDevices = connectedDevices
+        .where((d) => d.isUsbTransport)
+        .toList();
+    final List<_IosDevice> wirelessDevices = connectedDevices
+        .where((d) => !d.isUsbTransport)
+        .toList();
+    final _IosDevice? selected = connectedDevices
+        .where((d) => d.identifier == _selectedDeviceId)
+        .firstOrNull;
+    final _IosDevice? device =
+        selected != null &&
+            (selected.isUsbTransport || _selectedDeviceWasUserChosen)
+        ? selected
+        : usbDevices.length == 1
+        ? usbDevices.single
+        : usbDevices.isEmpty && wirelessDevices.length == 1
+        ? wirelessDevices.single
+        : null;
+    if (device == null) return;
+    if (!device.isUsbTransport && !_showWirelessIosDevices) return;
+    final String id = device.identifier;
+    if (_loadingApps || !_appsInventoryOk || _appsInventoryDeviceId != id) {
+      return;
+    }
+    if (ProjectStore.instance.scanning ||
+        ProjectStore.instance.scannedAt == null) {
+      return;
+    }
+    final DateTime projectScanAt = ProjectStore.instance.scannedAt!;
+    if (_autoIphoneUpdateProjectScanAt != projectScanAt) {
+      _autoIphoneUpdateProjectScanAt = projectScanAt;
+      _autoIphoneUpdateDeviceId = null;
+    }
+    if (_autoIphoneUpdateDeviceId == id) return;
+    if (DeployQueueRunner.isRunning ||
+        JobController.instance.hasRunningIosHeavyContention) {
+      return;
+    }
+    final DateTime now = DateTime.now();
+    if (_lastAutoIphoneUpdateCheck != null &&
+        now.difference(_lastAutoIphoneUpdateCheck!) <
+            const Duration(minutes: 1)) {
+      return;
+    }
+    _lastAutoIphoneUpdateCheck = now;
+
+    _autoIphoneUpdateRunning = true;
+    try {
+      if (!mounted ||
+          DeployQueueRunner.isRunning ||
+          JobController.instance.hasRunningIosHeavyContention) {
+        return;
+      }
+
+      final DeployBacklogService backlog = DeployBacklogService.instance;
+      // refresh() is intentionally a no-op while another scan owns the service;
+      // don't read that scan's stale rows and mark this device up to date.
+      if (backlog.scanning) return;
+      await backlog.refresh(
+        projects: ProjectStore.instance.projects,
+        iphoneApps: _apps,
+      );
+      if (!mounted ||
+          _selectedDeviceId != id ||
+          !_appsInventoryOk ||
+          _appsInventoryDeviceId != id) {
+        return;
+      }
+      final Set<String> aiInstallRoots = (await IosInstallPreferences.load())
+          .map((IosInstallPreference app) => app.projectRoot)
+          .toSet();
+      final List<DeployBacklogEntry> updates = backlog.needsDeployEntries
+          .where(
+            (e) =>
+                e.selected &&
+                e.shouldAutoUpdateInstalledIphone &&
+                !aiInstallRoots.contains(e.projectRoot) &&
+                (capacityKeys == null ||
+                    capacityKeys.contains(StorageGuardCapacity.key(e, id))),
+          )
+          .toList();
+      await _storageCapacity.cancelSatisfied(backlog.allEntries, id);
+      if (capacityKeys == null) {
+        final waiting = await _storageCapacity.waitingKeys();
+        updates.removeWhere(
+          (entry) => waiting.contains(StorageGuardCapacity.key(entry, id)),
+        );
+      }
+      if (updates.isEmpty) {
+        _autoIphoneUpdateDeviceId = id;
+        final List<DeployBacklogEntry> staleSources = backlog.needsDeployEntries
+            .where((e) => e.sourceVersionBehindDevice)
+            .toList();
+        for (final DeployBacklogEntry entry in staleSources) {
+          await SilentLog.info(
+            'iphone_auto_update_blocked_stale_source',
+            'project=${entry.projectRoot} bundle=${entry.bundleId ?? "unknown"} '
+                'source=${entry.localVersion} installed=${entry.deviceVersion}; '
+                'install skipped to prevent downgrade; source version/build needs reconciliation',
+          );
+        }
+        return;
+      }
+      _autoIphoneUpdateDeviceId = id;
+      await SilentLog.info(
+        'iphone_auto_update_started',
+        'trigger=$trigger device=$id pending=${updates.length}',
+      );
+      final DeployQueueRunReport report = await DeployQueueRunner.runSelected(
+        entries: updates,
+        iphoneDeviceId: id,
+        iphoneDeviceName: device.name,
+        launchIphoneAfter: false,
+        automaticIphoneUpdate: true,
+      );
+      await SilentLog.info(
+        'iphone_auto_update_finished',
+        'device=$id ${report.message}',
+      );
+      if (mounted && report.failed > 0) {
+        await _showAutoIphoneUpdateProblem(
+          detail: report.message,
+          title: 'iPhone 자동 업데이트 실패',
+        );
+      }
+    } catch (e, stackTrace) {
+      unawaited(
+        SilentLog.error(
+          'iphone_auto_update_failed',
+          e,
+          stackTrace: stackTrace,
+          context: <String, Object?>{'device': id},
+          pushFailureRecord: false,
+        ),
+      );
+      if (mounted) {
+        await _showAutoIphoneUpdateProblem(
+          detail: e.toString(),
+          title: 'iPhone 자동 업데이트 오류',
+        );
+      }
+    } finally {
+      _autoIphoneUpdateRunning = false;
+      if (_storageCapacityReadyPending) unawaited(_onStorageCapacityReady());
+      unawaited(_reconcileAiIosInstallPreferences());
+    }
+  }
+
+  Future<void> _reconcileAiIosInstallPreferences() async {
+    if (deleteFixHotReloadSafeSession ||
+        !mounted ||
+        _aiInstallReconcileRunning ||
+        !_deviceLink.isConnected ||
+        _loadingApps ||
+        !_appsInventoryOk ||
+        _appsInventoryDeviceId != _selectedDeviceId ||
+        _selectedDeviceId == null) {
+      return;
+    }
+    final String deviceId = _selectedDeviceId!;
+    _aiInstallReconcileRunning = true;
+    try {
+      final List<IosInstallPreference> preferences =
+          await IosInstallPreferences.load();
+      if (preferences.isEmpty) return;
+      await UnifiedScanCoordinator.instance.refresh(
+        refreshDeployBacklog: true,
+        iphoneApps: _apps,
+      );
+      if (!mounted ||
+          _selectedDeviceId != deviceId ||
+          !_deviceLink.isConnected ||
+          !_appsInventoryOk ||
+          _appsInventoryDeviceId != deviceId) {
+        return;
+      }
+
+      final List<DeployBacklogEntry> entries =
+          DeployBacklogService.instance.allEntries;
+      final Map<String, InstalledIosApp> installed = <String, InstalledIosApp>{
+        for (final InstalledIosApp app in _apps) app.bundleIdentifier: app,
+      };
+      final List<DeployBacklogEntry> actions = <DeployBacklogEntry>[];
+      final List<String> labels = <String>[];
+      for (final IosInstallPreference preference in preferences) {
+        final DeployBacklogEntry? entry = entries
+            .where(
+              (DeployBacklogEntry e) =>
+                  e.platform == DeployPlatform.iphone &&
+                  e.projectRoot == preference.projectRoot &&
+                  e.bundleId == preference.bundleId,
+            )
+            .firstOrNull;
+        if (entry == null || entry.excluded) continue;
+        final InstalledIosApp? installedApp = installed[preference.bundleId];
+        var action = '';
+        if (installedApp == null) {
+          action = '설치';
+        } else if (isComparableDeployVersion(entry.localVersion) &&
+            isComparableDeployVersion(installedApp.version) &&
+            compareDeployVersions(entry.localVersion, installedApp.version) >=
+                0 &&
+            (compareDeployVersions(entry.localVersion, installedApp.version) >
+                    0 ||
+                entry.hasConfirmedUpdate)) {
+          action = '업데이트 ${installedApp.version} → ${entry.localVersion}';
+        }
+        if (action.isEmpty) continue;
+        entry.selected = true;
+        actions.add(entry);
+        labels.add('${preference.name} · $action');
+      }
+      if (actions.isEmpty) return;
+      if (DeployQueueRunner.isRunning ||
+          _autoIphoneUpdateRunning ||
+          JobController.instance.hasRunningIosCoreDeviceContention) {
+        return;
+      }
+      final String fingerprint =
+          '$deviceId\n${labels.join('\n')}\n${_apps.map((app) => '${app.bundleIdentifier}:${app.version}').join('|')}';
+      if (_lastAiInstallPromptFingerprint == fingerprint) return;
+      _lastAiInstallPromptFingerprint = fingerprint;
+
+      _aiInstallConfirmationVisible = true;
+      final bool confirmed;
+      try {
+        confirmed =
+            await showDialog<bool>(
+              context: context,
+              builder: (BuildContext dialogContext) => AlertDialog(
+                title: const Text('AI 채팅에 요청한 iPhone 앱'),
+                content: Text(
+                  '연결된 iPhone의 설치 목록을 확인했어요. 현재 Mac의 Delete Fix 소스를 기준으로 다음 작업을 진행할까요?\n\n${labels.join('\n')}',
+                ),
+                actions: <Widget>[
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('나중에'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const Text('진행'),
+                  ),
+                ],
+              ),
+            ) ??
+            false;
+      } finally {
+        _aiInstallConfirmationVisible = false;
+      }
+      if (!confirmed ||
+          !mounted ||
+          _selectedDeviceId != deviceId ||
+          !_deviceLink.isConnected ||
+          !_appsInventoryOk ||
+          _appsInventoryDeviceId != deviceId) {
+        if (!confirmed) {
+          unawaited(
+            _autoUpdateConnectedIphone(
+              trigger: 'ai-install-confirmation-declined',
+            ),
+          );
+        }
+        return;
+      }
+      final DeployQueueRunReport report = await DeployQueueRunner.runSelected(
+        entries: actions,
+        iphoneDeviceId: deviceId,
+        iphoneDeviceName: _deviceDisplayName(deviceId),
+        launchIphoneAfter: false,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(report.message)));
+      }
+      unawaited(
+        _autoUpdateConnectedIphone(trigger: 'ai-install-confirmation-finished'),
+      );
+    } catch (error, stackTrace) {
+      await SilentLog.error(
+        'ai_ios_install_preference_reconcile_failed',
+        '$error\n$stackTrace',
+      );
+    } finally {
+      _aiInstallReconcileRunning = false;
+    }
+  }
+
+  Future<void> _onStorageCapacityReady() async {
+    if (!mounted) return;
+    if (_storageCapacityRefreshing ||
+        _autoIphoneUpdateRunning ||
+        DeployQueueRunner.isRunning ||
+        JobController.instance.hasRunningIosCoreDeviceContention) {
+      _storageCapacityReadyPending = true;
+      return;
+    }
+    _storageCapacityReadyPending = false;
+    _storageCapacityRefreshing = true;
+    _autoIphoneUpdateDeviceId = null;
+    _lastAutoIphoneUpdateCheck = null;
+    Set<String> keys = {};
+    try {
+      keys = await _storageCapacity.readyKeys();
+      if (keys.isEmpty) return;
+      await SilentLog.info(
+        'storage_guard_capacity_ready',
+        'Rechecking deferred iPhone builds.',
+      );
+      await _refreshDevices();
+      await UnifiedScanCoordinator.instance.refresh(
+        scanProjects: true,
+        scanMacApps: false,
+        force: true,
+      );
+    } catch (error) {
+      await SilentLog.info('storage_guard_capacity_retry_error', '$error');
+      return;
+    } finally {
+      _storageCapacityRefreshing = false;
+    }
+    if (!mounted) return;
+    _autoIphoneUpdateDeviceId = null;
+    _lastAutoIphoneUpdateCheck = null;
+    await _autoUpdateConnectedIphone(
+      trigger: 'storage-capacity-ready',
+      capacityKeys: keys,
+    );
+    if (_storageCapacityReadyPending) unawaited(_onStorageCapacityReady());
+  }
+
+  Future<void> _showAutoIphoneUpdateProblem({
+    required String title,
+    required String detail,
+  }) async {
+    if (!mounted) return;
+    final bool openBacklog =
+        await showDialog<bool>(
+          context: context,
+          builder: (BuildContext dialogContext) => AlertDialog(
+            icon: Icon(Icons.error_outline_rounded, color: Colors.red.shade700),
+            title: Text(title, style: TextStyle(color: Colors.red.shade800)),
+            content: SizedBox(
+              width: 440,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(detail),
+                  const SizedBox(height: 12),
+                  const Text(
+                    '새 버전 설치는 확인되지 않았습니다. 작업 서랍에서 원인을 확인하고 다시 시도할 수 있어요.',
+                  ),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('닫기'),
+              ),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.red.shade700,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                icon: const Icon(Icons.build_circle_outlined),
+                label: const Text('iPhone 대기열 열기'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (openBacklog && mounted) {
+      await _openDeployBacklogSheet(platform: DeployPlatform.iphone);
+    }
   }
 
   String? _deviceDisplayName(String deviceId) {
@@ -274,6 +720,15 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       if (d.identifier == deviceId) return d.name;
     }
     return _deviceLink.deviceName;
+  }
+
+  bool get _selectedDeviceHasWirelessTunnel {
+    final String? id = _selectedDeviceId;
+    if (id == null) return false;
+    return _devices.any(
+      (_IosDevice d) =>
+          d.identifier == id && d.isTunnelConnected && !d.isUsbTransport,
+    );
   }
 
   /// Defers first `devicectl` burst slightly when memory-safe mode is on.
@@ -307,21 +762,20 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     LinkedScripts.instance.addListener(_onLinkedScriptsChanged);
     ManualFolderLinks.instance.addListener(_onManualFoldersChanged);
     MemorySafeModeController.instance.addListener(_onMemorySafeModeChanged);
-    _deviceLink.addListener(_onDeviceLinkChanged);
-    DeviceLinkSelfHealCoordinator.instance.attach(
-      monitor: _deviceLink,
-      refreshDevices: _refreshDevices,
-      showSnackKo: (String msg) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            content: Text(msg),
-          ),
-        );
-      },
-    );
-    JobController.instance.addListener(_onJobControllerForDeviceLink);
+    if (!deleteFixHotReloadSafeSession) {
+      _deviceLink.addListener(_onDeviceLinkChanged);
+      DeviceLinkSelfHealCoordinator.instance.attach(
+        monitor: _deviceLink,
+        refreshDevices: _refreshDevices,
+        showSnackKo: (String msg) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(behavior: SnackBarBehavior.floating, content: Text(msg)),
+          );
+        },
+      );
+      JobController.instance.addListener(_onJobControllerForDeviceLink);
+    }
     unawaited(LinkedScripts.instance.load());
     unawaited(ManualFolderLinks.instance.load());
     unawaited(BuildShortcutsStore.instance.load());
@@ -337,6 +791,16 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         unawaited(_registerLauncherIpc());
+        unawaited(
+          _storageCapacity.start(
+            _onStorageCapacityReady,
+            onError: (error) {
+              unawaited(
+                SilentLog.info('storage_guard_capacity_watch_error', '$error'),
+              );
+            },
+          ),
+        );
       });
     }
     _checkOnboarding();
@@ -349,7 +813,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
         }
       }),
     );
-    _scheduleInitialPhoneBootstrap();
+    if (!deleteFixHotReloadSafeSession) _scheduleInitialPhoneBootstrap();
     unawaited(
       UnifiedScanCoordinator.instance.refresh(
         scanProjects: true,
@@ -361,15 +825,20 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     _relativeTimeTicker = Timer.periodic(const Duration(seconds: 10), (_) {
       if (mounted) setState(() {});
     });
-    _deviceDiscoveryTicker = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (!mounted ||
-          _tab != _TopTab.iphone ||
-          _loadingDevices ||
-          JobController.instance.hasRunningIosCoreDeviceContention) {
-        return;
-      }
-      unawaited(_refreshDevices(automatic: true));
-    });
+    if (!deleteFixHotReloadSafeSession) {
+      _deviceDiscoveryTicker = Timer.periodic(const Duration(minutes: 1), (_) {
+        final bool autoUpdatePending =
+            _selectedDeviceId == null ||
+            _autoIphoneUpdateDeviceId != _selectedDeviceId;
+        if (!mounted ||
+            (_tab != _TopTab.iphone && !autoUpdatePending) ||
+            _loadingDevices ||
+            JobController.instance.hasRunningIosCoreDeviceContention) {
+          return;
+        }
+        unawaited(_refreshDevices(automatic: true));
+      });
+    }
     unawaited(_loadPackageLabel());
   }
 
@@ -440,19 +909,35 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
+      // Disk discovery is foreground work. Stop before native window/app
+      // teardown begins so a long Directory.list cannot hold Flutter's IO pool
+      // open while the engine is shutting down. A resumed app refreshes via
+      // ScanRefreshCoordinator.
       ProjectStore.instance.cancelActiveScan();
       MacAppStore.instance.cancelActiveScan();
     }
     if (state == AppLifecycleState.resumed) {
+      _hasBeenResumed = true;
       ScanRefreshCoordinator.instance.onAppResumed();
       // Plugging in USB after switching back from Xcode/Finder often leaves the
       // picker stale until devicectl is polled again — refresh only when useful.
-      if (_tab == _TopTab.iphone &&
+      if (!deleteFixHotReloadSafeSession &&
+          _tab == _TopTab.iphone &&
           !_loadingDevices &&
           (_devices.isEmpty ||
               (_appsLoadError != null && _appsLoadError!.trim().isNotEmpty))) {
-        unawaited(_refreshDevices());
+        unawaited(_refreshDevices(automatic: true));
       }
+    } else if (state == AppLifecycleState.detached && _hasBeenResumed) {
+      ProjectStore.instance.cancelActiveScan();
+      MacAppStore.instance.cancelActiveScan();
+      unawaited(
+        CrashSessionTracker.instance.markPlannedExit(
+          'normal_app_quit',
+          onlyWhenIdle: true,
+        ),
+      );
+      _deviceLink.disposeMonitor();
     }
   }
 
@@ -667,7 +1152,12 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
   }
 
   void _onProjectStoreChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    if (!ProjectStore.instance.scanning &&
+        ProjectStore.instance.scannedAt != null) {
+      unawaited(_autoUpdateConnectedIphone(trigger: 'project-scan-completed'));
+    }
   }
 
   void _onAndroidExportPrefsChanged() {
@@ -770,6 +1260,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
 
   @override
   void dispose() {
+    _storageCapacity.dispose();
     WidgetsBinding.instance.removeObserver(this);
     ScanRefreshCoordinator.instance.stop();
     FailureLogStore.instance.removeListener(_onFailureLogChanged);
@@ -794,6 +1285,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     RunningAppsService.instance.stop();
     _relativeTimeTicker?.cancel();
     _deviceDiscoveryTicker?.cancel();
+    _deviceLink.disposeMonitor();
     _searchController.dispose();
     if (Platform.isMacOS) {
       unawaited(LauncherIpc.unregisterMain());
@@ -920,32 +1412,22 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     return (physical: physical, tunnel: tunnel);
   }
 
-  void _coredeviceBootWarmAgentLog(
-    String message,
-    int physicalCount,
-    int tunnelCount,
-  ) {
-    // #region agent log
-    try {
-      File(
-        '/Users/rogan/Desktop/appDev/devtool/17AppDelete/.cursor/debug-6965a8.log',
-      ).writeAsStringSync(
-        '${jsonEncode(<String, Object?>{
-          'sessionId': '6965a8',
-          'hypothesisId': 'H7',
-          'location': 'desktop_home:_refreshDevicesBody',
-          'message': message,
-          'data': <String, Object?>{'physical': physicalCount, 'tunnel': tunnelCount},
-          'timestamp': DateTime.now().millisecondsSinceEpoch,
-        })}\n',
-        mode: FileMode.append,
-        flush: true,
-      );
-    } catch (_) {}
-    // #endregion
-  }
-
   Future<void> _refreshDevices({bool automatic = false}) async {
+    if (deleteFixHotReloadSafeSession) {
+      if (!mounted) return;
+      setState(() {
+        _devices = <_IosDevice>[];
+        _selectedDeviceId = null;
+        _apps = <InstalledIosApp>[];
+        _appsInventoryOk = false;
+        _appsInventoryDeviceId = null;
+        _loadingDevices = false;
+        _loadingApps = false;
+        _toolError = null;
+        _appsLoadError = '핫 리로드 안전 세션에서는 iPhone 조회·설치 작업을 사용하지 않아요.';
+      });
+      return;
+    }
     final Future<void>? peer = _devicesRefreshGate;
     if (peer != null) {
       await peer;
@@ -1001,7 +1483,6 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
           'coredevice_list_empty_first_try',
           'retry_after_2s',
         );
-        _coredeviceBootWarmAgentLog('list_empty_retry', 0, 0);
         await Future<void>.delayed(const Duration(seconds: 2));
         if (!mounted) return;
         result = await fetchList();
@@ -1046,11 +1527,6 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
               'coredevice_cold_tunnel_warmup',
               'probe_devices=${warmIds.length}',
             );
-            _coredeviceBootWarmAgentLog(
-              'warm_start',
-              parsedPhysical.length,
-              tunnelReady.length,
-            );
             await IosConnectionHeal.warmTunnelCandidates(warmIds);
             if (!mounted) return;
             result = await fetchList();
@@ -1059,11 +1535,6 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
               parsedPhysical = lists.physical;
               tunnelReady = lists.tunnel;
             }
-            _coredeviceBootWarmAgentLog(
-              'warm_done',
-              parsedPhysical.length,
-              tunnelReady.length,
-            );
           }
         }
       }
@@ -1120,6 +1591,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
 
       if (!mounted) return;
       setState(() {
+        final String? previousDeviceId = _selectedDeviceId;
         _devices = eligible;
         if (_selectedDeviceId == null ||
             !eligible.any(
@@ -1128,6 +1600,14 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
           _selectedDeviceId = eligible.isNotEmpty
               ? eligible.first.identifier
               : null;
+        }
+        if (_selectedDeviceId != previousDeviceId) {
+          _selectedDeviceWasUserChosen = false;
+          _apps = <InstalledIosApp>[];
+          _appsAt = null;
+          _appsInventoryOk = false;
+          _appsInventoryDeviceId = null;
+          _autoIphoneUpdateDeviceId = null;
         }
         _loadingDevices = false;
         _devicesAt = DateTime.now();
@@ -1179,6 +1659,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
           setState(() {
             _loadingApps = false;
             _appsInventoryOk = false;
+            _appsInventoryDeviceId = null;
           });
         } else {
           await _refreshApps(resumeDiagnostics: false);
@@ -1190,6 +1671,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
         setState(() {
           _apps = <InstalledIosApp>[];
           _appsInventoryOk = false;
+          _appsInventoryDeviceId = null;
           _appsLoadError = null;
         });
         _syncDeviceLinkMonitor();
@@ -1275,7 +1757,10 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     return apps;
   }
 
-  Future<void> _refreshApps({bool resumeDiagnostics = true}) async {
+  Future<void> _refreshApps({
+    bool resumeDiagnostics = true,
+    bool deepRecovery = true,
+  }) async {
     final Future<void>? peer = _appsRefreshGate;
     if (peer != null) {
       await peer;
@@ -1283,6 +1768,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     }
     final Future<void> mine = _refreshAppsBody(
       resumeDiagnostics: resumeDiagnostics,
+      deepRecovery: deepRecovery,
     );
     _appsRefreshGate = mine;
     try {
@@ -1301,7 +1787,10 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     Duration(seconds: 90),
   ];
 
-  Future<void> _refreshAppsBody({required bool resumeDiagnostics}) async {
+  Future<void> _refreshAppsBody({
+    required bool resumeDiagnostics,
+    required bool deepRecovery,
+  }) async {
     final String? rawId = _selectedDeviceId;
     if (rawId == null) return;
     final String deviceId = rawId;
@@ -1347,7 +1836,9 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       // warm them — historically we only healed after a failure.
       await IosConnectionHeal.heal(deviceId);
       Object? lastError;
-      final int maxAttempts = ramCritical ? 2 : _appsInventoryTimeouts.length;
+      final int maxAttempts = deepRecovery
+          ? (ramCritical ? 2 : _appsInventoryTimeouts.length)
+          : 1;
       for (int attempt = 0; attempt < maxAttempts; attempt++) {
         try {
           if (attempt > 0) {
@@ -1359,18 +1850,24 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
             timeout: _appsInventoryTimeouts[attempt],
           );
           if (!mounted) return;
+          if (_selectedDeviceId != deviceId) return;
           setState(() {
             _apps = apps;
             _loadingApps = false;
             _appsAt = DateTime.now();
             _appsInventoryOk = true;
+            _appsInventoryDeviceId = deviceId;
           });
           _deviceLink.markConnected(name: _deviceDisplayName(deviceId));
           unawaited(_refreshCrashes());
+          unawaited(_reconcileAiIosInstallPreferences());
           unawaited(
             UnifiedScanCoordinator.instance.refreshDeployBacklogFromCache(
               iphoneApps: _apps,
             ),
+          );
+          unawaited(
+            _autoUpdateConnectedIphone(trigger: 'apps-inventory-loaded'),
           );
           return;
         } catch (e) {
@@ -1388,7 +1885,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       }
 
       List<InstalledIosApp>? rescued;
-      if (!ramCritical) {
+      if (deepRecovery && !ramCritical) {
         rescued = await IosAutoRecovery.deepHealThenFetchInstalledApps(
           deviceId: deviceId,
           fetchInstalledApps: () => _fetchInstalledAppsForDevice(
@@ -1402,15 +1899,21 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       if (!mounted) return;
       final List<InstalledIosApp>? rescuedApps = rescued;
       if (rescuedApps != null) {
+        if (_selectedDeviceId != deviceId) return;
         setState(() {
           _apps = rescuedApps;
           _loadingApps = false;
           _appsAt = DateTime.now();
           _appsInventoryOk = true;
+          _appsInventoryDeviceId = deviceId;
           _appsLoadError = null;
         });
         _deviceLink.markConnected(name: _deviceDisplayName(deviceId));
         unawaited(_refreshCrashes());
+        unawaited(_reconcileAiIosInstallPreferences());
+        unawaited(
+          _autoUpdateConnectedIphone(trigger: 'apps-inventory-recovered'),
+        );
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             behavior: SnackBarBehavior.floating,
@@ -1422,6 +1925,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
 
       final DateTime? cachedAt = _appsAt;
       if (_apps.isNotEmpty &&
+          _appsInventoryDeviceId == deviceId &&
           cachedAt != null &&
           DateTime.now().difference(cachedAt) < const Duration(hours: 24)) {
         final int ageMin = DateTime.now().difference(cachedAt).inMinutes;
@@ -1429,6 +1933,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
         setState(() {
           _loadingApps = false;
           _appsInventoryOk = true;
+          _appsInventoryDeviceId = null;
           _appsLoadError =
               'devicectl 시간 초과 — **$ageMin분 전** 캐시된 앱 목록을 표시합니다. '
               'USB·잠금 해제 후 **[새로 고침]** 으로 최신 목록을 받으세요.';
@@ -1550,7 +2055,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       enableWirelessList: _enableWirelessDeviceList,
       refreshDevices: _refreshDevices,
       selectDevice: (String id) {
-        setState(() => _selectedDeviceId = id);
+        _selectIphoneDevice(id);
         _syncDeviceLinkMonitor();
       },
     );
@@ -1607,7 +2112,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     final IosWirelessDeployReady? prep = await _runWirelessDeployPreflight();
     if (prep == null || !mounted) return;
     if (prep.deviceId != _selectedDeviceId) {
-      setState(() => _selectedDeviceId = prep.deviceId);
+      _selectIphoneDevice(prep.deviceId);
       _syncDeviceLinkMonitor();
     }
     if (!mounted) return;
@@ -1632,7 +2137,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     final IosWirelessDeployReady? prep = await _runWirelessDeployPreflight();
     if (prep == null || !mounted) return;
     if (prep.deviceId != _selectedDeviceId) {
-      setState(() => _selectedDeviceId = prep.deviceId);
+      _selectIphoneDevice(prep.deviceId);
       _syncDeviceLinkMonitor();
     }
     if (!mounted) return;
@@ -3245,6 +3750,176 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
             'busyBundleIds': _busyBundleIds.toList(),
           };
         },
+        getIosInstallCandidates: () async {
+          final String? deviceId = _selectedDeviceId;
+          await UnifiedScanCoordinator.instance.refresh(
+            refreshDeployBacklog: true,
+            iphoneApps: _apps,
+          );
+          final List<DeployBacklogEntry> sourceApps = DeployBacklogService
+              .instance
+              .allEntries
+              .where(
+                (DeployBacklogEntry e) =>
+                    e.platform == DeployPlatform.iphone &&
+                    e.bundleId?.isNotEmpty == true,
+              )
+              .toList(growable: false);
+          if (deviceId == null ||
+              !_devices.any((_IosDevice d) => d.identifier == deviceId)) {
+            return <String, dynamic>{
+              'connected': false,
+              'inventoryVerified': false,
+              'sourceApps': sourceApps
+                  .map(
+                    (DeployBacklogEntry e) => <String, Object?>{
+                      'name': e.displayTitle,
+                      'bundleId': e.bundleId,
+                      'version': e.localVersion,
+                      'projectRoot': e.projectRoot,
+                      'excluded': e.excluded,
+                    },
+                  )
+                  .toList(),
+              'candidates': <Object>[],
+            };
+          }
+          final List<DeployBacklogEntry> excluded = sourceApps
+              .where((DeployBacklogEntry e) => e.excluded)
+              .toList(growable: false);
+          final List<DeployBacklogEntry> candidates = sourceApps
+              .where((DeployBacklogEntry e) => !e.excluded && e.needsDeploy)
+              .toList(growable: false);
+          final bool connected =
+              _deviceLink.deviceId == deviceId && _deviceLink.isConnected;
+          final bool inventoryVerified =
+              _appsInventoryOk && _appsInventoryDeviceId == deviceId;
+          return <String, dynamic>{
+            'connected': connected,
+            'inventoryVerified': inventoryVerified,
+            'device': _devices
+                .firstWhere((_IosDevice d) => d.identifier == deviceId)
+                .name,
+            'deviceId': deviceId,
+            'installedApps': _apps
+                .map(
+                  (InstalledIosApp a) => <String, Object?>{
+                    'name': a.name,
+                    'bundleId': a.bundleIdentifier,
+                    'version': a.version,
+                    'builtByDeveloper': a.builtByDeveloper,
+                    'removable': a.removable,
+                  },
+                )
+                .toList(),
+            'sourceApps': sourceApps
+                .map(
+                  (DeployBacklogEntry e) => <String, Object?>{
+                    'name': e.displayTitle,
+                    'bundleId': e.bundleId,
+                    'version': e.localVersion,
+                    'projectRoot': e.projectRoot,
+                    'excluded': e.excluded,
+                  },
+                )
+                .toList(),
+            'candidates': candidates
+                .map(
+                  (DeployBacklogEntry e) => <String, Object?>{
+                    'name': e.displayTitle,
+                    'bundleId': e.bundleId,
+                    'version': e.localVersion,
+                    'projectRoot': e.projectRoot,
+                  },
+                )
+                .toList(),
+            'excluded': excluded
+                .map((DeployBacklogEntry e) => e.displayTitle)
+                .toList(),
+          };
+        },
+        installIosCandidates: (List<String> roots) async {
+          final String? deviceId = _selectedDeviceId;
+          if (deviceId == null ||
+              !_devices.any((_IosDevice d) => d.identifier == deviceId)) {
+            return <String, dynamic>{
+              'started': false,
+              'message': '선택된 iPhone 기기가 연결되어 있지 않습니다.',
+            };
+          }
+          await UnifiedScanCoordinator.instance.refresh(
+            refreshDeployBacklog: true,
+            iphoneApps: _apps,
+          );
+          final Set<String> requested = roots.toSet();
+          final List<DeployBacklogEntry> selected = DeployBacklogService
+              .instance
+              .allEntries
+              .where(
+                (DeployBacklogEntry e) =>
+                    e.platform == DeployPlatform.iphone &&
+                    requested.contains(e.projectRoot) &&
+                    !e.excluded &&
+                    e.needsDeploy &&
+                    e.canQueue,
+              )
+              .toList(growable: false);
+          if (selected.isEmpty) {
+            return <String, dynamic>{
+              'started': false,
+              'message': '선택한 앱 중 현재 설치 가능한 후보가 없습니다. 목록을 다시 확인해 주세요.',
+            };
+          }
+          final String deviceName = _devices
+              .firstWhere((_IosDevice d) => d.identifier == deviceId)
+              .name;
+          final DeployQueueRunReport report =
+              await DeployQueueRunner.runSelected(
+                entries: selected,
+                iphoneDeviceId: deviceId,
+                iphoneDeviceName: deviceName,
+              );
+          return <String, dynamic>{
+            'started': report.attempted > 0,
+            'attempted': report.attempted,
+            'succeeded': report.succeeded,
+            'failed': report.failed,
+            'skipped': report.skipped,
+            'message': report.message,
+          };
+        },
+        openDeployBacklog: () =>
+            _openDeployBacklogSheet(platform: DeployPlatform.iphone),
+        openIosApps: () async {
+          if (!mounted) return;
+          setState(() => _tab = _TopTab.iphone);
+        },
+        openMacApps: () async {
+          if (!mounted) return;
+          setState(() => _tab = _TopTab.mac);
+        },
+        excludeIosProjects: (List<String> roots) async {
+          final Set<String> allowedRoots = DeployBacklogService
+              .instance
+              .allEntries
+              .where(
+                (DeployBacklogEntry e) => e.platform == DeployPlatform.iphone,
+              )
+              .map((DeployBacklogEntry e) => e.projectRoot)
+              .toSet();
+          for (final String root in roots.toSet().intersection(allowedRoots)) {
+            await DeployTrackStore.instance.setExcluded(
+              projectRoot: root,
+              platform: DeployPlatform.iphone,
+              excluded: true,
+            );
+            DeployBacklogService.instance.applyEntryTrackPatch(
+              projectRoot: root,
+              platform: DeployPlatform.iphone,
+              excluded: true,
+            );
+          }
+        },
         reinstallIosByBundleId: (String bid) async {
           final InstalledIosApp? app = _findIosApp(bid);
           if (app != null) await _reinstall(app);
@@ -3670,6 +4345,27 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               const Text('Delete Fix'),
+              if (deleteFixHotReloadSafeSession) ...<Widget>[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDCEBFF),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    'HOT RELOAD · DEBUG',
+                    style: TextStyle(
+                      color: Color(0xFF174EA6),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(width: 8),
               TextButton.icon(
                 style: TextButton.styleFrom(
@@ -3743,6 +4439,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
                           compact: true,
                           status: _deviceLink.status,
                           deviceName: _deviceLink.deviceName,
+                          wirelessConnected: _selectedDeviceHasWirelessTunnel,
                           onRefresh: _refreshDevices,
                         );
                       },
@@ -3750,176 +4447,6 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
                   },
                 ),
               ],
-        getIosInstallCandidates: () async {
-          final String? deviceId = _selectedDeviceId;
-          await UnifiedScanCoordinator.instance.refresh(
-            refreshDeployBacklog: true,
-            iphoneApps: _apps,
-          );
-          final List<DeployBacklogEntry> sourceApps = DeployBacklogService
-              .instance
-              .allEntries
-              .where(
-                (DeployBacklogEntry e) =>
-                    e.platform == DeployPlatform.iphone &&
-                    e.bundleId?.isNotEmpty == true,
-              )
-              .toList(growable: false);
-          if (deviceId == null ||
-              !_devices.any((_IosDevice d) => d.identifier == deviceId)) {
-            return <String, dynamic>{
-              'connected': false,
-              'inventoryVerified': false,
-              'sourceApps': sourceApps
-                  .map(
-                    (DeployBacklogEntry e) => <String, Object?>{
-                      'name': e.displayTitle,
-                      'bundleId': e.bundleId,
-                      'version': e.localVersion,
-                      'projectRoot': e.projectRoot,
-                      'excluded': e.excluded,
-                    },
-                  )
-                  .toList(),
-              'candidates': <Object>[],
-            };
-          }
-          final List<DeployBacklogEntry> excluded = sourceApps
-              .where((DeployBacklogEntry e) => e.excluded)
-              .toList(growable: false);
-          final List<DeployBacklogEntry> candidates = sourceApps
-              .where((DeployBacklogEntry e) => !e.excluded && e.needsDeploy)
-              .toList(growable: false);
-          final bool connected =
-              _deviceLink.deviceId == deviceId && _deviceLink.isConnected;
-          final bool inventoryVerified =
-              _appsInventoryOk && _appsInventoryDeviceId == deviceId;
-          return <String, dynamic>{
-            'connected': connected,
-            'inventoryVerified': inventoryVerified,
-            'device': _devices
-                .firstWhere((_IosDevice d) => d.identifier == deviceId)
-                .name,
-            'deviceId': deviceId,
-            'installedApps': _apps
-                .map(
-                  (InstalledIosApp a) => <String, Object?>{
-                    'name': a.name,
-                    'bundleId': a.bundleIdentifier,
-                    'version': a.version,
-                    'builtByDeveloper': a.builtByDeveloper,
-                    'removable': a.removable,
-                  },
-                )
-                .toList(),
-            'sourceApps': sourceApps
-                .map(
-                  (DeployBacklogEntry e) => <String, Object?>{
-                    'name': e.displayTitle,
-                    'bundleId': e.bundleId,
-                    'version': e.localVersion,
-                    'projectRoot': e.projectRoot,
-                    'excluded': e.excluded,
-                  },
-                )
-                .toList(),
-            'candidates': candidates
-                .map(
-                  (DeployBacklogEntry e) => <String, Object?>{
-                    'name': e.displayTitle,
-                    'bundleId': e.bundleId,
-                    'version': e.localVersion,
-                    'projectRoot': e.projectRoot,
-                  },
-                )
-                .toList(),
-            'excluded': excluded
-                .map((DeployBacklogEntry e) => e.displayTitle)
-                .toList(),
-          };
-        },
-        installIosCandidates: (List<String> roots) async {
-          final String? deviceId = _selectedDeviceId;
-          if (deviceId == null ||
-              !_devices.any((_IosDevice d) => d.identifier == deviceId)) {
-            return <String, dynamic>{
-              'started': false,
-              'message': '선택된 iPhone 기기가 연결되어 있지 않습니다.',
-            };
-          }
-          await UnifiedScanCoordinator.instance.refresh(
-            refreshDeployBacklog: true,
-            iphoneApps: _apps,
-          );
-          final Set<String> requested = roots.toSet();
-          final List<DeployBacklogEntry> selected = DeployBacklogService
-              .instance
-              .allEntries
-              .where(
-                (DeployBacklogEntry e) =>
-                    e.platform == DeployPlatform.iphone &&
-                    requested.contains(e.projectRoot) &&
-                    !e.excluded &&
-                    e.needsDeploy &&
-                    e.canQueue,
-              )
-              .toList(growable: false);
-          if (selected.isEmpty) {
-            return <String, dynamic>{
-              'started': false,
-              'message': '선택한 앱 중 현재 설치 가능한 후보가 없습니다. 목록을 다시 확인해 주세요.',
-            };
-          }
-          final String deviceName = _devices
-              .firstWhere((_IosDevice d) => d.identifier == deviceId)
-              .name;
-          final DeployQueueRunReport report =
-              await DeployQueueRunner.runSelected(
-                entries: selected,
-                iphoneDeviceId: deviceId,
-                iphoneDeviceName: deviceName,
-              );
-          return <String, dynamic>{
-            'started': report.attempted > 0,
-            'attempted': report.attempted,
-            'succeeded': report.succeeded,
-            'failed': report.failed,
-            'skipped': report.skipped,
-            'message': report.message,
-          };
-        },
-        openDeployBacklog: () =>
-            _openDeployBacklogSheet(platform: DeployPlatform.iphone),
-        openIosApps: () async {
-          if (!mounted) return;
-          setState(() => _tab = _TopTab.iphone);
-        },
-        openMacApps: () async {
-          if (!mounted) return;
-          setState(() => _tab = _TopTab.mac);
-        },
-        excludeIosProjects: (List<String> roots) async {
-          final Set<String> allowedRoots = DeployBacklogService
-              .instance
-              .allEntries
-              .where(
-                (DeployBacklogEntry e) => e.platform == DeployPlatform.iphone,
-              )
-              .map((DeployBacklogEntry e) => e.projectRoot)
-              .toSet();
-          for (final String root in roots.toSet().intersection(allowedRoots)) {
-            await DeployTrackStore.instance.setExcluded(
-              projectRoot: root,
-              platform: DeployPlatform.iphone,
-              excluded: true,
-            );
-            DeployBacklogService.instance.applyEntryTrackPatch(
-              projectRoot: root,
-              platform: DeployPlatform.iphone,
-              excluded: true,
-            );
-          }
-        },
             ],
           ),
         ),
@@ -3932,6 +4459,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
           ),
         ),
         actions: <Widget>[
+          const StorageReportHandoffAction(),
           ListenableBuilder(
             listenable: LocaleController.instance,
             builder: (BuildContext _, Widget? _) {
@@ -3979,6 +4507,11 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.refresh_rounded),
+          ),
+          IconButton(
+            tooltip: s.aiChatTooltip,
+            onPressed: _openAiChat,
+            icon: const Icon(Icons.chat_bubble_outline_rounded),
           ),
           ListenableBuilder(
             listenable: FailureLogStore.instance,
@@ -4482,401 +5015,436 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
               Expanded(
                 child: Column(
                   children: <Widget>[
-              ListenableBuilder(
-                listenable: Listenable.merge(<Listenable>[
-                  MemorySafeModeController.instance,
-                  AndroidExportPrefs.instance,
-                ]),
-                builder: (BuildContext _, Widget? child) {
-                  return _TopTabBar(
-                    strings: s,
-                    showAndroidTab: AndroidExportPrefs.instance.showAndroidTab,
-                    selected: _tab,
-                    onChange: (_TopTab t) {
-                      setState(() => _tab = t);
-                      if (t == _TopTab.mac) {
-                        ScanRefreshCoordinator.instance.onMacTabVisible();
-                      }
-                    },
-                    onSelfBuild: () => unawaited(_startSelfBuildFromMenu()),
-                    onSelfBuildTerminal: () =>
-                        unawaited(_startSelfBuildViaTerminal()),
-                    onTopStripFolderDrop: _onTopStripFolderDrop,
-                    isDirectorySync: _isDirectorySync,
-                    onStripDragHighlight: (bool v) =>
-                        setState(() => _isDragging = v),
-                    memorySafeModeActive:
-                        MemorySafeModeController.instance.active,
-                    memorySafeBootFromEnv: MemorySafeModeController
-                        .instance
-                        .bootstrappedFromLowMemoryEnv,
-                    onOpenDeployBacklog: () =>
-                        unawaited(_openDeployBacklogSheet()),
-                    onOpenDeployBacklogForPlatform: (DeployPlatform p) =>
-                        unawaited(_openDeployBacklogSheet(platform: p)),
-                    buildShortcutPlatform: _buildShortcutPlatformForTab(_tab),
-                    onRunBuildShortcut: (BuildShortcut s) async {
-                      await _runBuildShortcut(s);
-                    },
-                    onOpenBuildShortcutsWindow: () =>
-                        unawaited(_openBuildShortcutsWindow()),
-                  );
-                },
-              ),
-              if (_tab == _TopTab.android)
-                Expanded(child: const AndroidExportTab())
-              else if (_tab == _TopTab.mac)
-                Expanded(child: const MacAppsTab())
-              else
-                Expanded(
-                  child: DropTarget(
-                    onDragEntered: (_) => setState(() => _isDragging = true),
-                    onDragExited: (_) => setState(() => _isDragging = false),
-                    onDragDone: (DropDoneDetails details) {
-                      setState(() => _isDragging = false);
-                      _handleDropDone(details);
-                    },
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              const Expanded(child: IosSimulatorModeBanner()),
-                              const SizedBox(width: 12),
-                              const IosSimulatorModeToggle(),
-                            ],
+                    ListenableBuilder(
+                      listenable: Listenable.merge(<Listenable>[
+                        MemorySafeModeController.instance,
+                        AndroidExportPrefs.instance,
+                      ]),
+                      builder: (BuildContext _, Widget? child) {
+                        return _TopTabBar(
+                          strings: s,
+                          showAndroidTab:
+                              AndroidExportPrefs.instance.showAndroidTab,
+                          selected: _tab,
+                          onChange: (_TopTab t) {
+                            setState(() => _tab = t);
+                            if (t == _TopTab.mac) {
+                              ScanRefreshCoordinator.instance.onMacTabVisible();
+                            }
+                          },
+                          onSelfBuild: () =>
+                              unawaited(_startSelfBuildFromMenu()),
+                          onSelfBuildTerminal: () =>
+                              unawaited(_startSelfBuildViaTerminal()),
+                          onTopStripFolderDrop: _onTopStripFolderDrop,
+                          isDirectorySync: _isDirectorySync,
+                          onStripDragHighlight: (bool v) =>
+                              setState(() => _isDragging = v),
+                          memorySafeModeActive:
+                              MemorySafeModeController.instance.active,
+                          memorySafeBootFromEnv: MemorySafeModeController
+                              .instance
+                              .bootstrappedFromLowMemoryEnv,
+                          onOpenDeployBacklog: () =>
+                              unawaited(_openDeployBacklogSheet()),
+                          onOpenDeployBacklogForPlatform: (DeployPlatform p) =>
+                              unawaited(_openDeployBacklogSheet(platform: p)),
+                          buildShortcutPlatform: _buildShortcutPlatformForTab(
+                            _tab,
                           ),
-                          const SizedBox(height: 12),
-                          _buildIphoneCommandCenter(context),
-                          const SizedBox(height: 12),
-                          const TerminalOnlyBuildBanner(),
-                          const SizedBox(height: 12),
-                          Column(
-                            key: _topInstallDropAreaKey,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              ListenableBuilder(
-                                listenable: Listenable.merge(<Listenable>[
-                                  _deviceLink,
-                                  IosSimulatorModeController.instance,
-                                ]),
-                                builder: (BuildContext context, Widget? child) {
-                                  if (IosSimulatorModeController
-                                      .instance
-                                      .active) {
-                                    return _SimulatorTargetCard(
-                                      name:
-                                          IosSimulatorModeController
-                                              .instance
-                                              .selectedSimulatorName ??
-                                          'iOS Simulator',
-                                      id:
-                                          IosSimulatorModeController
-                                              .instance
-                                              .selectedSimulatorId ??
-                                          '—',
-                                      busy: IosSimulatorModeController
-                                          .instance
-                                          .busy,
-                                      onRefresh: () => unawaited(
-                                        IosSimulatorModeController.instance
-                                            .refreshSimulator(),
-                                      ),
-                                    );
-                                  }
-                                  return _DeviceCard(
-                                    strings: s,
-                                    loading: _loadingDevices,
-                                    loadingApps: _loadingApps,
-                                    appsInventoryOk: _appsInventoryOk,
-                                    devices: _devices,
-                                    selectedId: _selectedDeviceId,
-                                    linkStatus: _deviceLink.status,
-                                    linkDeviceName: _deviceLink.deviceName,
-                                    connectionBanner:
-                                        _connectionModeBannerForSelection(),
-                                    listFilterCaption:
-                                        _deviceListFilterCaption(),
-                                    onEnableWirelessDevices:
-                                        _shouldOfferWirelessEnableButton()
-                                        ? _enableWirelessDeviceList
-                                        : null,
-                                    onWirelessSetupGuide:
-                                        _showWirelessSetupGuide,
-                                    onSelect: (String id) {
-                                      setState(() => _selectedDeviceId = id);
-                                      _syncDeviceLinkMonitor();
-                                      _diag.start(id);
-                                      _refreshApps();
-                                    },
-                                    error: _toolError,
-                                    appsLoadError: _appsLoadError,
-                                    onRefresh: _refreshDevices,
-                                    lastCheckedAt: _devicesAt,
-                                  );
-                                },
-                              ),
-                              const SizedBox(height: 14),
-                              _DropZone(
-                                key: _dropZoneKey,
-                                strings: s,
-                                deviceConnected:
-                                    _iosTargetReadyForBuild ||
-                                    (_deviceLink.isConnected &&
-                                        (_appsInventoryOk || _loadingApps)),
-                                wirelessHint: _wirelessInstallHintForDropZone(),
-                                pulse: _pulseDropZone,
-                                onOpenFullDiskAccess: () => unawaited(
-                                  showFullDiskAccessGuideSheet(context),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 22),
-                          _SectionHeader(
-                            title: pinned.isNotEmpty
-                                ? '고정 · 자주 쓰는 앱'
-                                : '폰에 깔린 개발 앱',
-                            subtitle: _appsAt == null
-                                ? s.appsSectionSubtitleNever
-                                : s.appsSectionSubtitleWithTimes(
-                                    s.formatTimeHms(_appsAt!),
-                                    s.formatRelative(_appsAt!),
-                                  ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
+                          onRunBuildShortcut: (BuildShortcut s) async {
+                            await _runBuildShortcut(s);
+                          },
+                          onOpenBuildShortcutsWindow: () =>
+                              unawaited(_openBuildShortcutsWindow()),
+                        );
+                      },
+                    ),
+                    if (_tab == _TopTab.android)
+                      Expanded(child: const AndroidExportTab())
+                    else if (_tab == _TopTab.mac)
+                      Expanded(child: const MacAppsTab())
+                    else
+                      Expanded(
+                        child: DropTarget(
+                          onDragEntered: (_) =>
+                              setState(() => _isDragging = true),
+                          onDragExited: (_) =>
+                              setState(() => _isDragging = false),
+                          onDragDone: (DropDoneDetails details) {
+                            setState(() => _isDragging = false);
+                            _handleDropDone(details);
+                          },
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: <Widget>[
-                                IconButton(
-                                  tooltip: '앱 목록 새로고침',
-                                  onPressed:
-                                      _selectedDeviceId == null || _loadingApps
-                                      ? null
-                                      : _refreshApps,
-                                  icon: _loadingApps
-                                      ? const SizedBox(
-                                          width: 14,
-                                          height: 14,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(
-                                          Icons.refresh_rounded,
-                                          size: 18,
-                                        ),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    const Expanded(
+                                      child: IosSimulatorModeBanner(),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    const IosSimulatorModeToggle(),
+                                  ],
                                 ),
-                                IconButton(
-                                  tooltip: '앱 형식으로 보기 — 아이콘 격자 런처',
-                                  onPressed: _selectedDeviceId == null
-                                      ? null
-                                      : () => unawaited(_openAppLauncherMode()),
-                                  icon: const Icon(
-                                    Icons.apps_rounded,
-                                    size: 20,
-                                  ),
-                                ),
-                                FilterChip(
-                                  label: const Text('개발 앱만'),
-                                  selected: _showOnlyDevApps,
-                                  onSelected: (bool v) =>
-                                      setState(() => _showOnlyDevApps = v),
-                                ),
-                                const SizedBox(width: 8),
-                                SizedBox(
-                                  width: 220,
-                                  child: TextField(
-                                    controller: _searchController,
-                                    decoration: InputDecoration(
-                                      isDense: true,
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 10,
-                                          ),
-                                      hintText: '검색',
-                                      prefixIcon: const Icon(
-                                        Icons.search_rounded,
-                                        size: 18,
-                                      ),
-                                      filled: true,
-                                      fillColor: Colors.white,
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(10),
-                                        borderSide: BorderSide.none,
+                                const SizedBox(height: 12),
+                                _buildIphoneCommandCenter(context),
+                                const SizedBox(height: 12),
+                                const TerminalOnlyBuildBanner(),
+                                const SizedBox(height: 12),
+                                Column(
+                                  key: _topInstallDropAreaKey,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: <Widget>[
+                                    ListenableBuilder(
+                                      listenable: Listenable.merge(<Listenable>[
+                                        _deviceLink,
+                                        IosSimulatorModeController.instance,
+                                      ]),
+                                      builder: (BuildContext context, Widget? child) {
+                                        if (IosSimulatorModeController
+                                            .instance
+                                            .active) {
+                                          return _SimulatorTargetCard(
+                                            name:
+                                                IosSimulatorModeController
+                                                    .instance
+                                                    .selectedSimulatorName ??
+                                                'iOS Simulator',
+                                            id:
+                                                IosSimulatorModeController
+                                                    .instance
+                                                    .selectedSimulatorId ??
+                                                '—',
+                                            busy: IosSimulatorModeController
+                                                .instance
+                                                .busy,
+                                            onRefresh: () => unawaited(
+                                              IosSimulatorModeController
+                                                  .instance
+                                                  .refreshSimulator(),
+                                            ),
+                                          );
+                                        }
+                                        return _DeviceCard(
+                                          strings: s,
+                                          loading: _loadingDevices,
+                                          loadingApps: _loadingApps,
+                                          appsInventoryOk: _appsInventoryOk,
+                                          devices: _devices,
+                                          selectedId: _selectedDeviceId,
+                                          linkStatus: _deviceLink.status,
+                                          linkDeviceName:
+                                              _deviceLink.deviceName,
+                                          connectionBanner:
+                                              _connectionModeBannerForSelection(),
+                                          listFilterCaption:
+                                              _deviceListFilterCaption(),
+                                          onEnableWirelessDevices:
+                                              _shouldOfferWirelessEnableButton()
+                                              ? _enableWirelessDeviceList
+                                              : null,
+                                          onWirelessSetupGuide:
+                                              _showWirelessSetupGuide,
+                                          onSelect: (String id) {
+                                            _selectIphoneDevice(id);
+                                            _syncDeviceLinkMonitor();
+                                            _diag.start(id);
+                                            _refreshApps();
+                                          },
+                                          error: _toolError,
+                                          appsLoadError: _appsLoadError,
+                                          onRefresh: _refreshDevices,
+                                          lastCheckedAt: _devicesAt,
+                                        );
+                                      },
+                                    ),
+                                    const SizedBox(height: 14),
+                                    _DropZone(
+                                      key: _dropZoneKey,
+                                      strings: s,
+                                      deviceConnected:
+                                          _iosTargetReadyForBuild ||
+                                          (_deviceLink.isConnected &&
+                                              (_appsInventoryOk ||
+                                                  _loadingApps)),
+                                      wirelessHint:
+                                          _wirelessInstallHintForDropZone(),
+                                      pulse: _pulseDropZone,
+                                      onOpenFullDiskAccess: () => unawaited(
+                                        showFullDiskAccessGuideSheet(context),
                                       ),
                                     ),
+                                  ],
+                                ),
+                                const SizedBox(height: 22),
+                                _SectionHeader(
+                                  title: pinned.isNotEmpty
+                                      ? '고정 · 자주 쓰는 앱'
+                                      : '폰에 깔린 개발 앱',
+                                  subtitle: _appsAt == null
+                                      ? s.appsSectionSubtitleNever
+                                      : s.appsSectionSubtitleWithTimes(
+                                          s.formatTimeHms(_appsAt!),
+                                          s.formatRelative(_appsAt!),
+                                        ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      IconButton(
+                                        tooltip: '앱 목록 새로고침',
+                                        onPressed:
+                                            _selectedDeviceId == null ||
+                                                _loadingApps
+                                            ? null
+                                            : _refreshApps,
+                                        icon: _loadingApps
+                                            ? const SizedBox(
+                                                width: 14,
+                                                height: 14,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                              )
+                                            : const Icon(
+                                                Icons.refresh_rounded,
+                                                size: 18,
+                                              ),
+                                      ),
+                                      IconButton(
+                                        tooltip: '앱 형식으로 보기 — 아이콘 격자 런처',
+                                        onPressed: _selectedDeviceId == null
+                                            ? null
+                                            : () => unawaited(
+                                                _openAppLauncherMode(),
+                                              ),
+                                        icon: const Icon(
+                                          Icons.apps_rounded,
+                                          size: 20,
+                                        ),
+                                      ),
+                                      FilterChip(
+                                        label: const Text('개발 앱만'),
+                                        selected: _showOnlyDevApps,
+                                        onSelected: (bool v) => setState(
+                                          () => _showOnlyDevApps = v,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      SizedBox(
+                                        width: 220,
+                                        child: TextField(
+                                          controller: _searchController,
+                                          decoration: InputDecoration(
+                                            isDense: true,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                  horizontal: 12,
+                                                  vertical: 10,
+                                                ),
+                                            hintText: '검색',
+                                            prefixIcon: const Icon(
+                                              Icons.search_rounded,
+                                              size: 18,
+                                            ),
+                                            filled: true,
+                                            fillColor: Colors.white,
+                                            border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              borderSide: BorderSide.none,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
+                                const SizedBox(height: 12),
+                                if (_loadingApps)
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 40),
+                                    child: Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                  )
+                                else if (visibleApps.isEmpty)
+                                  _EmptyState(
+                                    showingDevOnly: _showOnlyDevApps,
+                                    onShowDropZone: _focusDropZone,
+                                    onPickFolder: _pickFolderAndInstall,
+                                  )
+                                else ...<Widget>[
+                                  for (final InstalledIosApp app in pinned)
+                                    Padding(
+                                      key: _keyForCard(app.bundleIdentifier),
+                                      padding: const EdgeInsets.only(
+                                        bottom: 12,
+                                      ),
+                                      child: _AppCard(
+                                        app: app,
+                                        project: _projectFor(app),
+                                        busy: _busyBundleIds.contains(
+                                          app.bundleIdentifier,
+                                        ),
+                                        pinned: true,
+                                        linkedScriptLabel: _linkedScriptLabel(
+                                          app.bundleIdentifier,
+                                        ),
+                                        onRunLinkedScript: () =>
+                                            _runLinkedScript(app),
+                                        onClearLinkedScript: () async {
+                                          await LinkedScripts.instance.unlink(
+                                            app.bundleIdentifier,
+                                          );
+                                        },
+                                        manualFolderLinked: ManualFolderLinks
+                                            .instance
+                                            .hasLink(app.bundleIdentifier),
+                                        onUnlinkManualFolder: () async {
+                                          await ManualFolderLinks.instance
+                                              .unlink(app.bundleIdentifier);
+                                        },
+                                        onReinstall: () => _reinstall(app),
+                                        onLaunch: () => _launch(app),
+                                        onLaunchWithLog: () =>
+                                            _launchWithLiveLog(app),
+                                        onUninstall: () => _uninstall(app),
+                                        onForceUninstall: () => _uninstall(app),
+                                        onCopyIosTerminalRecipe:
+                                            _onCopyIosTerminalRecipeFor(
+                                              app,
+                                              _projectFor(app),
+                                            ),
+                                        onLaunchViaTerminal:
+                                            _onLaunchViaTerminalFor(
+                                              _projectFor(app),
+                                            ),
+                                        onProjectInstallScript:
+                                            _onProjectInstallScriptFor(
+                                              _projectFor(app),
+                                            ),
+                                        onWirelessDeploy:
+                                            _projectFor(app) != null
+                                            ? () => unawaited(
+                                                _wirelessDeployInstalledApp(
+                                                  app,
+                                                ),
+                                              )
+                                            : null,
+                                        onMore: () => _openInspector(app),
+                                        onTogglePin: () => PinnedApps.instance
+                                            .toggle(app.bundleIdentifier),
+                                        deviceName:
+                                            _iphoneDisplayNameForSelection(),
+                                      ),
+                                    ),
+                                  if (pinned.isNotEmpty) ...<Widget>[
+                                    const SizedBox(height: 8),
+                                    const _SectionHeader(
+                                      title: '폰에 깔린 모든 개발 앱',
+                                    ),
+                                    const SizedBox(height: 12),
+                                  ],
+                                  for (final InstalledIosApp app in rest)
+                                    Padding(
+                                      key: _keyForCard(app.bundleIdentifier),
+                                      padding: const EdgeInsets.only(
+                                        bottom: 12,
+                                      ),
+                                      child: _AppCard(
+                                        app: app,
+                                        project: _projectFor(app),
+                                        busy: _busyBundleIds.contains(
+                                          app.bundleIdentifier,
+                                        ),
+                                        pinned: false,
+                                        linkedScriptLabel: _linkedScriptLabel(
+                                          app.bundleIdentifier,
+                                        ),
+                                        onRunLinkedScript: () =>
+                                            _runLinkedScript(app),
+                                        onClearLinkedScript: () async {
+                                          await LinkedScripts.instance.unlink(
+                                            app.bundleIdentifier,
+                                          );
+                                        },
+                                        manualFolderLinked: ManualFolderLinks
+                                            .instance
+                                            .hasLink(app.bundleIdentifier),
+                                        onUnlinkManualFolder: () async {
+                                          await ManualFolderLinks.instance
+                                              .unlink(app.bundleIdentifier);
+                                        },
+                                        onReinstall: () => _reinstall(app),
+                                        onLaunch: () => _launch(app),
+                                        onLaunchWithLog: () =>
+                                            _launchWithLiveLog(app),
+                                        onUninstall: () => _uninstall(app),
+                                        onForceUninstall: () => _uninstall(app),
+                                        onCopyIosTerminalRecipe:
+                                            _onCopyIosTerminalRecipeFor(
+                                              app,
+                                              _projectFor(app),
+                                            ),
+                                        onLaunchViaTerminal:
+                                            _onLaunchViaTerminalFor(
+                                              _projectFor(app),
+                                            ),
+                                        onProjectInstallScript:
+                                            _onProjectInstallScriptFor(
+                                              _projectFor(app),
+                                            ),
+                                        onWirelessDeploy:
+                                            _projectFor(app) != null
+                                            ? () => unawaited(
+                                                _wirelessDeployInstalledApp(
+                                                  app,
+                                                ),
+                                              )
+                                            : null,
+                                        onMore: () => _openInspector(app),
+                                        onTogglePin: () => PinnedApps.instance
+                                            .toggle(app.bundleIdentifier),
+                                        deviceName:
+                                            _iphoneDisplayNameForSelection(),
+                                      ),
+                                    ),
+                                ],
                               ],
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          if (_loadingApps)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 40),
-                              child: Center(child: CircularProgressIndicator()),
-                            )
-                          else if (visibleApps.isEmpty)
-                            _EmptyState(
-                              showingDevOnly: _showOnlyDevApps,
-                              onShowDropZone: _focusDropZone,
-                              onPickFolder: _pickFolderAndInstall,
-                            )
-                          else ...<Widget>[
-                            for (final InstalledIosApp app in pinned)
-                              Padding(
-                                key: _keyForCard(app.bundleIdentifier),
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: _AppCard(
-                                  app: app,
-                                  project: _projectFor(app),
-                                  busy: _busyBundleIds.contains(
-                                    app.bundleIdentifier,
-                                  ),
-                                  pinned: true,
-                                  linkedScriptLabel: _linkedScriptLabel(
-                                    app.bundleIdentifier,
-                                  ),
-                                  onRunLinkedScript: () =>
-                                      _runLinkedScript(app),
-                                  onClearLinkedScript: () async {
-                                    await LinkedScripts.instance.unlink(
-                                      app.bundleIdentifier,
-                                    );
-                                  },
-                                  manualFolderLinked: ManualFolderLinks.instance
-                                      .hasLink(app.bundleIdentifier),
-                                  onUnlinkManualFolder: () async {
-                                    await ManualFolderLinks.instance.unlink(
-                                      app.bundleIdentifier,
-                                    );
-                                  },
-                                  onReinstall: () => _reinstall(app),
-                                  onLaunch: () => _launch(app),
-                                  onLaunchWithLog: () =>
-                                      _launchWithLiveLog(app),
-                                  onUninstall: () => _uninstall(app),
-                                  onForceUninstall: () => _uninstall(app),
-                                  onCopyIosTerminalRecipe:
-                                      _onCopyIosTerminalRecipeFor(
-                                        app,
-                                        _projectFor(app),
-                                      ),
-                                  onLaunchViaTerminal: _onLaunchViaTerminalFor(
-                                    _projectFor(app),
-                                  ),
-                                  onProjectInstallScript:
-                                      _onProjectInstallScriptFor(
-                                        _projectFor(app),
-                                      ),
-                                  onWirelessDeploy: _projectFor(app) != null
-                                      ? () => unawaited(
-                                          _wirelessDeployInstalledApp(app),
-                                        )
-                                      : null,
-                                  onMore: () => _openInspector(app),
-                                  onTogglePin: () => PinnedApps.instance.toggle(
-                                    app.bundleIdentifier,
-                                  ),
-                                  deviceName: _iphoneDisplayNameForSelection(),
-                                ),
-                              ),
-                            if (pinned.isNotEmpty) ...<Widget>[
-                              const SizedBox(height: 8),
-                              const _SectionHeader(title: '폰에 깔린 모든 개발 앱'),
-                              const SizedBox(height: 12),
-                            ],
-                            for (final InstalledIosApp app in rest)
-                              Padding(
-                                key: _keyForCard(app.bundleIdentifier),
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: _AppCard(
-                                  app: app,
-                                  project: _projectFor(app),
-                                  busy: _busyBundleIds.contains(
-                                    app.bundleIdentifier,
-                                  ),
-                                  pinned: false,
-                                  linkedScriptLabel: _linkedScriptLabel(
-                                    app.bundleIdentifier,
-                                  ),
-                                  onRunLinkedScript: () =>
-                                      _runLinkedScript(app),
-                                  onClearLinkedScript: () async {
-                                    await LinkedScripts.instance.unlink(
-                                      app.bundleIdentifier,
-                                    );
-                                  },
-                                  manualFolderLinked: ManualFolderLinks.instance
-                                      .hasLink(app.bundleIdentifier),
-                                  onUnlinkManualFolder: () async {
-                                    await ManualFolderLinks.instance.unlink(
-                                      app.bundleIdentifier,
-                                    );
-                                  },
-                                  onReinstall: () => _reinstall(app),
-                                  onLaunch: () => _launch(app),
-                                  onLaunchWithLog: () =>
-                                      _launchWithLiveLog(app),
-                                  onUninstall: () => _uninstall(app),
-                                  onForceUninstall: () => _uninstall(app),
-                                  onCopyIosTerminalRecipe:
-                                      _onCopyIosTerminalRecipeFor(
-                                        app,
-                                        _projectFor(app),
-                                      ),
-                                  onLaunchViaTerminal: _onLaunchViaTerminalFor(
-                                    _projectFor(app),
-                                  ),
-                                  onProjectInstallScript:
-                                      _onProjectInstallScriptFor(
-                                        _projectFor(app),
-                                      ),
-                                  onWirelessDeploy: _projectFor(app) != null
-                                      ? () => unawaited(
-                                          _wirelessDeployInstalledApp(app),
-                                        )
-                                      : null,
-                                  onMore: () => _openInspector(app),
-                                  onTogglePin: () => PinnedApps.instance.toggle(
-                                    app.bundleIdentifier,
-                                  ),
-                                  deviceName: _iphoneDisplayNameForSelection(),
-                                ),
-                              ),
-                          ],
-                        ],
+                        ),
                       ),
+                    AnimatedBuilder(
+                      animation: JobController.instance,
+                      builder: (BuildContext _, _) {
+                        final shouldOpen = JobController.instance.shouldOpen;
+                        if (shouldOpen && !_drawerExpanded) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (!mounted) return;
+                            setState(() => _drawerExpanded = true);
+                            JobController.instance.markOpened();
+                          });
+                        }
+                        return JobDrawer(
+                          expanded: _drawerExpanded,
+                          onToggle: () => setState(() {
+                            _drawerExpanded = !_drawerExpanded;
+                            if (_drawerExpanded) {
+                              JobController.instance.markOpened();
+                            }
+                          }),
+                        );
+                      },
                     ),
-                  ),
+                  ],
                 ),
-              AnimatedBuilder(
-                animation: JobController.instance,
-                builder: (BuildContext _, _) {
-                  final shouldOpen = JobController.instance.shouldOpen;
-                  if (shouldOpen && !_drawerExpanded) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (!mounted) return;
-                      setState(() => _drawerExpanded = true);
-                      JobController.instance.markOpened();
-                    });
-                  }
-                  return JobDrawer(
-                    expanded: _drawerExpanded,
-                    onToggle: () => setState(() {
-                      _drawerExpanded = !_drawerExpanded;
-                      if (_drawerExpanded) {
-                        JobController.instance.markOpened();
-                      }
-                    }),
-                  );
-                },
-              ),
-            ],
-          ),
               ),
             ],
           ),
@@ -5236,13 +5804,19 @@ class _DeviceCard extends StatelessWidget {
     final bool hasError = error != null;
     final bool appsConcern =
         appsLoadError != null && appsLoadError!.trim().isNotEmpty;
-    // Avoid contradictory UX: when the current device list is non-empty, treat
-    // the card headline as connected even if the async monitor briefly lags.
+    // A listed/paired device is not necessarily online; only its active tunnel
+    // can turn this selected-device status green.
+    final _IosDevice? selectedDevice = devices
+        .where((_IosDevice d) => d.identifier == selectedId)
+        .firstOrNull;
+    final bool selectedTunnelReady = selectedDevice?.isTunnelConnected == true;
+    final bool selectedWirelessConnected =
+        selectedTunnelReady && selectedDevice?.isUsbTransport == false;
     final DeviceLinkStatus displayLinkStatus = hasError
         ? linkStatus
         : loading
         ? DeviceLinkStatus.checking
-        : devices.isNotEmpty
+        : selectedTunnelReady
         ? DeviceLinkStatus.connected
         : linkStatus == DeviceLinkStatus.unknown
         ? DeviceLinkStatus.unknown
@@ -5279,6 +5853,7 @@ class _DeviceCard extends StatelessWidget {
               strings: strings,
               status: displayLinkStatus,
               deviceName: linkDeviceName,
+              wirelessConnected: selectedWirelessConnected,
               onRefresh: onRefresh,
             ),
             const SizedBox(height: 12),
@@ -6834,7 +7409,7 @@ class _IosDevice {
 
   bool get isPhysicalIos {
     final String r = (reality ?? '').trim().toLowerCase();
-    if (r == 'simulator') return false;
+    if (r.contains('simulat')) return false;
     final String dt = (deviceType ?? '').toLowerCase();
     if (dt.contains('iphone') || dt.contains('ipad') || dt.contains('ipod')) {
       return true;

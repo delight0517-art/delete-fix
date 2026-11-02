@@ -19,7 +19,7 @@ class UiResponsivenessMonitor extends ChangeNotifier
   static final UiResponsivenessMonitor instance = UiResponsivenessMonitor._();
 
   static const int _slowFrameMs = 48;
-  static const int _severeFrameMs = 120;
+  static const int _severeFrameMs = 500;
   static const int _freezeGapMs = 1200;
   static const int _freezeGapSoftMs = 500;
   /// Gaps this large are usually sleep / background / display off — not jank.
@@ -403,7 +403,7 @@ class UiResponsivenessMonitor extends ChangeNotifier
     required int frameMs,
     required int? gapMs,
   }) {
-    if ((gapMs ?? 0) >= 2000 || frameMs >= 350) {
+    if ((gapMs ?? 0) >= 2000 || frameMs >= 500) {
       return LagEpisodeSeverity.severe;
     }
     if ((gapMs ?? 0) >= 1200 || frameMs >= 200) {

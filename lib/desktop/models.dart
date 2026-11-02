@@ -180,15 +180,18 @@ class InstalledIosApp {
         (json['bundleID'] as String?) ??
         (json['bundle_id'] as String?) ??
         '';
+    final String version = (json['version'] as String?) ??
+        (json['shortVersion'] as String?) ??
+        '?';
+    final String? build = json['bundleVersion'] as String?;
     return InstalledIosApp(
       name: (json['name'] as String?) ??
           (json['displayName'] as String?) ??
           (bundle.isNotEmpty ? bundle : '(이름 없음)'),
       bundleIdentifier: bundle,
-      version: (json['version'] as String?) ??
-          (json['bundleVersion'] as String?) ??
-          (json['shortVersion'] as String?) ??
-          '?',
+      version: build == null || build.isEmpty || version.contains('+')
+          ? version
+          : '$version+$build',
       builtByDeveloper: (json['builtByDeveloper'] as bool?) ?? false,
       removable: (json['removable'] as bool?) ?? true,
     );

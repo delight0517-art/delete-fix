@@ -117,3 +117,100 @@ List<DuplicateProjectGroup> groupDuplicateProjects(
   }
   return groups;
 }
+
+/// A **name collision** — two or more projects that show the same
+/// human-readable name to the user but live at unrelated paths, with
+/// different bundle ids, and (often) different frameworks entirely
+/// (Xcode vs Flutter). Unlike [DuplicateProjectGroup] these are *not*
+/// auto-hidden — they're usually two genuinely different projects (e.g. an
+/// abandoned old rewrite and its real replacement) that just happen to
+/// share a display name, so hiding one automatically would be a silent,
+/// possibly-wrong guess. Instead every member gets a permanent, always-on
+/// warning badge (no toggle, no click needed) so the user can never again
+/// pick the wrong one by mistake.
+///
+/// 2026-09-13 incident this exists for: `HarugirokApp` (abandoned
+/// Swift+WebView shell, `devtool/23AppdeveloperReleaser/HarugirokApp`) and
+/// `harugirok` (the real, working Flutter native app,
+/// `appDev/harugirok`) both resolved to the Korean display name "사계기록".
+/// [groupDuplicateProjects] correctly did **not** merge them (different
+/// path segments, different bundle ids, different [ProjectKind]) — but that
+/// also meant nothing flagged the collision, so Delete Fix silently built
+/// the wrong one from a remembered fast-path. This groups them by name so
+/// the UI can warn on both, and marks the least-recently-modified member as
+/// [NameCollisionGroup.likelyStale] so it's visually demoted (not hidden).
+class NameCollisionGroup {
+  const NameCollisionGroup({required this.members, required this.likelyStale});
+
+  /// All projects sharing this display name, most-recently-modified first.
+  final List<FlutterProject> members;
+
+  /// Subset of [members] Delete Fix believes are the older/abandoned ones
+  /// (everything except the most recently modified). Still shown, still
+  /// buildable — just labeled so the user notices before picking one.
+  final List<FlutterProject> likelyStale;
+}
+
+/// Normalizes a project name for collision comparison: lowercase, strip
+/// non-alphanumerics, and drop a trailing "app" (`HarugirokApp` →
+/// `harugirok`, matching the plain Flutter folder name `harugirok`). Uses
+/// only synchronous [FlutterProject] fields ([FlutterProject.productName],
+/// [FlutterProject.packageName]) so this can run on every scan without any
+/// extra disk I/O (the fuller, async, Info.plist-aware Korean display name
+/// in [ProjectDisplayName] is a UI-only concern — this just needs "close
+/// enough" to catch the collision).
+String _normalizeNameForCollision(String raw) {
+  final String stripped = raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9가-힣]'), '');
+  return stripped.endsWith('app') && stripped.length > 3
+      ? stripped.substring(0, stripped.length - 3)
+      : stripped;
+}
+
+Set<String> _collisionNameCandidates(FlutterProject p) => <String>{
+      _normalizeNameForCollision(p.productName),
+      _normalizeNameForCollision(p.packageName),
+    }..removeWhere((String s) => s.isEmpty);
+
+/// Finds every project whose name collides with at least one other project
+/// that [groupDuplicateProjects] did **not** already merge with it (i.e. a
+/// different path family and no shared bundle id) — computed automatically
+/// on every scan, no user action required.
+List<NameCollisionGroup> groupNameCollisions(List<FlutterProject> projects) {
+  // Projects already explained as stale-copy duplicates shouldn't also be
+  // flagged as a name collision — that would just be the same warning
+  // twice under a different label.
+  final Set<String> alreadyDuplicateRoots = <String>{
+    for (final DuplicateProjectGroup g in groupDuplicateProjects(projects))
+      for (final FlutterProject p in <FlutterProject>[g.primary, ...g.duplicates])
+        p.rootPath,
+  };
+
+  final Map<String, List<FlutterProject>> byName = <String, List<FlutterProject>>{};
+  for (final FlutterProject p in projects) {
+    if (alreadyDuplicateRoots.contains(p.rootPath)) continue;
+    for (final String key in _collisionNameCandidates(p)) {
+      byName.putIfAbsent(key, () => <FlutterProject>[]).add(p);
+    }
+  }
+
+  final List<NameCollisionGroup> groups = <NameCollisionGroup>[];
+  final Set<String> seenRootCombos = <String>{};
+  for (final List<FlutterProject> raw in byName.values) {
+    // Dedup within this bucket by rootPath (a project can match the bucket
+    // via both productName and packageName).
+    final Map<String, FlutterProject> byRoot = <String, FlutterProject>{
+      for (final FlutterProject p in raw) p.rootPath: p,
+    };
+    if (byRoot.length < 2) continue;
+    final String combo = (byRoot.keys.toList()..sort()).join('|');
+    if (!seenRootCombos.add(combo)) continue;
+    final List<FlutterProject> sorted = byRoot.values.toList()
+      ..sort((FlutterProject a, FlutterProject b) =>
+          b.lastModified.compareTo(a.lastModified));
+    groups.add(NameCollisionGroup(
+      members: sorted,
+      likelyStale: sorted.sublist(1),
+    ));
+  }
+  return groups;
+}

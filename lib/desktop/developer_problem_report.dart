@@ -3,6 +3,7 @@ import 'dart:async';
 /// What the developer must do vs what Delete Fix already handled.
 enum DeveloperProblemKind {
   xcodeNoAccount,
+  profileCertificateMismatch,
   entitlementAlarmKit,
   entitlementPla,
   entitlementPortal,
@@ -12,11 +13,7 @@ enum DeveloperProblemKind {
   unknown,
 }
 
-enum DeveloperProblemStepKind {
-  autoHealed,
-  mustDo,
-  optionalLater,
-}
+enum DeveloperProblemStepKind { autoHealed, mustDo, optionalLater }
 
 class DeveloperProblemManualStep {
   const DeveloperProblemManualStep({

@@ -22,6 +22,7 @@ class JobAutoRetry {
       '${spec.kind.name}|${spec.projectRoot}';
 
   static Future<void> scheduleIfEnabled(Job job) async {
+    if (!job.autoRetryAllowed) return;
     final JobRetrySpec? spec = job.retrySpec;
     if (spec == null || !JobRetryHub.hasHandler) return;
     if (_inFlight.contains(job.id)) return;
@@ -66,7 +67,7 @@ class JobAutoRetry {
     unawaited(() async {
       try {
         await Future<void>.delayed(Duration(seconds: delaySec));
-        if (!JobRetryHub.hasHandler) return;
+        if (!JobRetryHub.hasHandler || !job.autoRetryAllowed || job.wasCancelled) return;
         await JobRetryHub.run(effective);
       } catch (e, st) {
         debugPrint('JobAutoRetry: $e\n$st');
@@ -86,6 +87,10 @@ class JobAutoRetry {
       if (failureLogLooksLikeAndroidApkGradleNotProduced(logText)) {
         return true;
       }
+    }
+    if (logText.contains('invalid config file path') ||
+        logText.contains('Spec validations errors')) {
+      return true;
     }
     if (failureLogLooksLikeTerminalScriptSedBroken(logText)) return true;
     if (logText.contains('Swift Compiler Error')) return true;

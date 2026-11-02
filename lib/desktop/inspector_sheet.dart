@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:deletefix_ai_feature/deletefix_ai_feature.dart';
 
 import 'app_user_data_filters.dart';
 import 'backup_code_paste_dialog.dart';
@@ -43,14 +44,15 @@ class _AppInspectorSheetState extends State<AppInspectorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final crashes = widget.allCrashes
-        .where(_looksLikeCrashFor(widget.appName, widget.bundleId))
-        .toList()
-      ..sort((DeviceFile a, DeviceFile b) {
-        final aT = a.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final bT = b.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return bT.compareTo(aT);
-      });
+    final crashes =
+        widget.allCrashes
+            .where(_looksLikeCrashFor(widget.appName, widget.bundleId))
+            .toList()
+          ..sort((DeviceFile a, DeviceFile b) {
+            final aT = a.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
+            final bT = b.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
+            return bT.compareTo(aT);
+          });
 
     return DraggableScrollableSheet(
       initialChildSize: 0.85,
@@ -124,10 +126,9 @@ class _AppInspectorSheetState extends State<AppInspectorSheet> {
                       onInstallFile: _pickAndInstall,
                       onCopyTerminalRecipe:
                           widget.matchedProject != null &&
-                                  widget.matchedProject!.kind ==
-                                      ProjectKind.flutter
-                              ? _copyTerminalRecipe
-                              : null,
+                              widget.matchedProject!.kind == ProjectKind.flutter
+                          ? _copyTerminalRecipe
+                          : null,
                     ),
                     const SizedBox(height: 12),
                     _SourceCard(project: widget.matchedProject),
@@ -140,10 +141,7 @@ class _AppInspectorSheetState extends State<AppInspectorSheet> {
                           : null,
                     ),
                     const SizedBox(height: 12),
-                    _CrashesCard(
-                      crashes: crashes,
-                      onView: _viewCrash,
-                    ),
+                    _CrashesCard(crashes: crashes, onView: _viewCrash),
                   ],
                 ),
               ),
@@ -254,11 +252,11 @@ class _AppInspectorSheetState extends State<AppInspectorSheet> {
   }
 
   Future<void> _runFullSandboxBackup() => runIosSandboxBackupFlow(
-        context: context,
-        deviceId: widget.deviceId,
-        bundleId: widget.bundleId,
-        appName: widget.appName,
-      );
+    context: context,
+    deviceId: widget.deviceId,
+    bundleId: widget.bundleId,
+    appName: widget.appName,
+  );
 
   Future<void> _reinstall() async {
     final project = widget.matchedProject;
@@ -279,11 +277,11 @@ class _AppInspectorSheetState extends State<AppInspectorSheet> {
     try {
       final IosTerminalRecipeResult built =
           await IosTerminalRecipeService.build(
-        projectRoot: project.rootPath,
-        coreDeviceUuid: widget.deviceId,
-        bundleIdentifier: widget.bundleId,
-        deviceNameHint: widget.appName,
-      );
+            projectRoot: project.rootPath,
+            coreDeviceUuid: widget.deviceId,
+            bundleIdentifier: widget.bundleId,
+            deviceNameHint: widget.appName,
+          );
       await Clipboard.setData(ClipboardData(text: built.recipe));
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -429,8 +427,7 @@ class _SourceCard extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Text(
                     'Mac에서 일치하는 Flutter 프로젝트를 자동으로 못 찾았어요. 폴더를 직접 골라서 열어볼 수 있어요.',
-                    style:
-                        TextStyle(fontSize: 14, color: Colors.grey.shade700),
+                    style: TextStyle(fontSize: 14, color: Colors.grey.shade700),
                   ),
                 ),
                 ErrorActionRow(
@@ -442,7 +439,8 @@ class _SourceCard extends StatelessWidget {
                       icon: Icons.folder_open_rounded,
                       run: () async {
                         final path = await FixShortcuts.pickFolder(
-                            prompt: '이 앱의 프로젝트 폴더를 선택하세요');
+                          prompt: '이 앱의 프로젝트 폴더를 선택하세요',
+                        );
                         if (path != null) {
                           await FixShortcuts.openInPreferredEditor(path);
                         }
@@ -579,14 +577,13 @@ class _CrashesCard extends StatelessWidget {
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  leading: const Icon(Icons.warning_amber_rounded,
-                      color: Colors.deepOrange),
+                  leading: const Icon(
+                    Icons.warning_amber_rounded,
+                    color: Colors.deepOrange,
+                  ),
                   title: Text(
                     c.name,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontFamily: 'Menlo',
-                    ),
+                    style: const TextStyle(fontSize: 13, fontFamily: 'Menlo'),
                     overflow: TextOverflow.ellipsis,
                   ),
                   subtitle: Text(
@@ -667,7 +664,9 @@ class _ContainerBrowserSheetState extends State<_ContainerBrowserSheet> {
   @override
   void initState() {
     super.initState();
-    _search.addListener(() => setState(() => _query = _search.text.trim().toLowerCase()));
+    _search.addListener(
+      () => setState(() => _query = _search.text.trim().toLowerCase()),
+    );
   }
 
   @override
@@ -679,18 +678,16 @@ class _ContainerBrowserSheetState extends State<_ContainerBrowserSheet> {
   List<DeviceFile> _matchingFiles() {
     return widget.files.where((DeviceFile f) {
       if (f.isDirectory) return false;
-      if (_userDataOnly &&
-          !isLikelyUserDataOrBackupFile(widget.bundleId, f)) {
+      if (_userDataOnly && !isLikelyUserDataOrBackupFile(widget.bundleId, f)) {
         return false;
       }
       if (_query.isEmpty) return true;
       return f.relativePath.toLowerCase().contains(_query);
-    }).toList()
-      ..sort((DeviceFile a, DeviceFile b) {
-        final aT = a.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final bT = b.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return bT.compareTo(aT);
-      });
+    }).toList()..sort((DeviceFile a, DeviceFile b) {
+      final aT = a.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bT = b.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return bT.compareTo(aT);
+    });
   }
 
   @override
@@ -734,7 +731,10 @@ class _ContainerBrowserSheetState extends State<_ContainerBrowserSheet> {
                     ),
                     TextButton.icon(
                       onPressed: () => showBackupCodePasteDialog(context),
-                      icon: const Icon(Icons.content_paste_go_rounded, size: 20),
+                      icon: const Icon(
+                        Icons.content_paste_go_rounded,
+                        size: 20,
+                      ),
                       label: const Text('백업 코드'),
                     ),
                     TextButton.icon(
@@ -799,7 +799,9 @@ class _ContainerBrowserSheetState extends State<_ContainerBrowserSheet> {
                       ),
                     ),
                     OutlinedButton.icon(
-                      onPressed: visible.isEmpty ? null : _downloadVisibleSubset,
+                      onPressed: visible.isEmpty
+                          ? null
+                          : _downloadVisibleSubset,
                       icon: const Icon(Icons.folder_zip_outlined, size: 18),
                       label: const Text('표시된 파일만 받기…'),
                     ),
@@ -842,7 +844,8 @@ class _ContainerBrowserSheetState extends State<_ContainerBrowserSheet> {
                                 width: 20,
                                 height: 20,
                                 child: CircularProgressIndicator(
-                                    strokeWidth: 2.5),
+                                  strokeWidth: 2.5,
+                                ),
                               )
                             : IconButton(
                                 tooltip: 'Mac으로 다운로드',
@@ -866,7 +869,8 @@ class _ContainerBrowserSheetState extends State<_ContainerBrowserSheet> {
     try {
       final home = Platform.environment['HOME'] ?? '/tmp';
       final dir = Directory(
-          '$home/Library/Caches/dev.rogan.deletefix/containers/${widget.bundleId}');
+        '$home/Library/Caches/dev.rogan.deletefix/containers/${widget.bundleId}',
+      );
       await dir.create(recursive: true);
       final dest = _ctl.destinationPathForAppDataFile(dir.path, f);
       await Directory(File(dest).parent.path).create(recursive: true);
@@ -921,8 +925,9 @@ class _ContainerBrowserSheetState extends State<_ContainerBrowserSheet> {
         .replaceAll(':', '-')
         .split('.')
         .first;
-    final String short =
-        widget.bundleId.contains('.') ? widget.bundleId.split('.').last : widget.bundleId;
+    final String short = widget.bundleId.contains('.')
+        ? widget.bundleId.split('.').last
+        : widget.bundleId;
     final String destRoot = '$p/DeleteFix_partial_${short}_$stamp';
 
     showDialog<void>(
@@ -1009,8 +1014,10 @@ class _CrashViewerDialog extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
               child: Row(
                 children: <Widget>[
-                  const Icon(Icons.bug_report_rounded,
-                      color: Colors.deepOrange),
+                  const Icon(
+                    Icons.bug_report_rounded,
+                    color: Colors.deepOrange,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -1099,23 +1106,22 @@ class _Tag extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text.rich(
-        TextSpan(children: <InlineSpan>[
-          TextSpan(
-            text: '$label  ',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: Colors.lightBlue.shade800,
+        TextSpan(
+          children: <InlineSpan>[
+            TextSpan(
+              text: '$label  ',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Colors.lightBlue.shade800,
+              ),
             ),
-          ),
-          TextSpan(
-            text: value,
-            style: const TextStyle(
-              fontSize: 12,
-              fontFamily: 'Menlo',
+            TextSpan(
+              text: value,
+              style: const TextStyle(fontSize: 12, fontFamily: 'Menlo'),
             ),
-          ),
-        ]),
+          ],
+        ),
       ),
     );
   }
@@ -1125,7 +1131,8 @@ IconData _iconForFile(String name) {
   final n = name.toLowerCase();
   if (n.endsWith('.plist')) return Icons.settings_rounded;
   if (n.endsWith('.json')) return Icons.data_object_rounded;
-  if (n.endsWith('.sqlite') || n.endsWith('.db')) return Icons.table_rows_rounded;
+  if (n.endsWith('.sqlite') || n.endsWith('.db'))
+    return Icons.table_rows_rounded;
   if (n.endsWith('.txt') || n.endsWith('.log')) return Icons.article_rounded;
   if (n.endsWith('.png') || n.endsWith('.jpg') || n.endsWith('.jpeg')) {
     return Icons.image_rounded;
@@ -1182,7 +1189,8 @@ class _AllCrashesSheetState extends State<AllCrashesSheet> {
   void initState() {
     super.initState();
     _search.addListener(
-        () => setState(() => _query = _search.text.trim().toLowerCase()));
+      () => setState(() => _query = _search.text.trim().toLowerCase()),
+    );
   }
 
   @override
@@ -1193,18 +1201,18 @@ class _AllCrashesSheetState extends State<AllCrashesSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final visible = widget.crashes.where((DeviceFile f) {
-      if (f.isDirectory) return false;
-      if (!f.name.toLowerCase().endsWith('.ips')) return false;
-      if (f.name.toLowerCase().contains('analytics-')) return false;
-      if (_query.isEmpty) return true;
-      return f.relativePath.toLowerCase().contains(_query);
-    }).toList()
-      ..sort((DeviceFile a, DeviceFile b) {
-        final aT = a.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final bT = b.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return bT.compareTo(aT);
-      });
+    final visible =
+        widget.crashes.where((DeviceFile f) {
+          if (f.isDirectory) return false;
+          if (!f.name.toLowerCase().endsWith('.ips')) return false;
+          if (f.name.toLowerCase().contains('analytics-')) return false;
+          if (_query.isEmpty) return true;
+          return f.relativePath.toLowerCase().contains(_query);
+        }).toList()..sort((DeviceFile a, DeviceFile b) {
+          final aT = a.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
+          final bT = b.lastModified ?? DateTime.fromMillisecondsSinceEpoch(0);
+          return bT.compareTo(aT);
+        });
     return DraggableScrollableSheet(
       initialChildSize: 0.85,
       maxChildSize: 0.95,
@@ -1248,8 +1256,7 @@ class _AllCrashesSheetState extends State<AllCrashesSheet> {
                           ? const SizedBox(
                               width: 18,
                               height: 18,
-                              child:
-                                  CircularProgressIndicator(strokeWidth: 2),
+                              child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.refresh_rounded),
                     ),
@@ -1292,12 +1299,16 @@ class _AllCrashesSheetState extends State<AllCrashesSheet> {
                         border: Border.all(color: Colors.lightBlue.shade50),
                       ),
                       child: ListTile(
-                        leading: const Icon(Icons.warning_amber_rounded,
-                            color: Colors.deepOrange),
+                        leading: const Icon(
+                          Icons.warning_amber_rounded,
+                          color: Colors.deepOrange,
+                        ),
                         title: Text(
                           f.name,
                           style: const TextStyle(
-                              fontSize: 13, fontFamily: 'Menlo'),
+                            fontSize: 13,
+                            fontFamily: 'Menlo',
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
@@ -1309,7 +1320,8 @@ class _AllCrashesSheetState extends State<AllCrashesSheet> {
                                 width: 20,
                                 height: 20,
                                 child: CircularProgressIndicator(
-                                    strokeWidth: 2.5),
+                                  strokeWidth: 2.5,
+                                ),
                               )
                             : const Icon(Icons.chevron_right_rounded),
                         onTap: () => _viewCrash(f),
@@ -1355,8 +1367,10 @@ class _AllCrashesSheetState extends State<AllCrashesSheet> {
                   padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
                   child: Row(
                     children: <Widget>[
-                      const Icon(Icons.bug_report_rounded,
-                          color: Colors.deepOrange),
+                      const Icon(
+                        Icons.bug_report_rounded,
+                        color: Colors.deepOrange,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -1428,7 +1442,11 @@ class _AllCrashesSheetState extends State<AllCrashesSheet> {
   }
 }
 
-String _defaultIosBackupDirectory(String parent, String appName, String bundleId) {
+String _defaultIosBackupDirectory(
+  String parent,
+  String appName,
+  String bundleId,
+) {
   final DateTime t = DateTime.now();
   String two(int n) => n.toString().padLeft(2, '0');
   final String ts =
@@ -1453,15 +1471,15 @@ Future<void> runIosSandboxBackupFlow({
   final String dest = _defaultIosBackupDirectory(parent, appName, bundleId);
   final AppSandboxBackupResult? result =
       await showDialog<AppSandboxBackupResult?>(
-    context: context,
-    barrierDismissible: false,
-    builder: (BuildContext dialogCtx) => _AppSandboxBackupProgressDialog(
-      deviceId: deviceId,
-      bundleId: bundleId,
-      destinationRoot: dest,
-      snackContext: context,
-    ),
-  );
+        context: context,
+        barrierDismissible: false,
+        builder: (BuildContext dialogCtx) => _AppSandboxBackupProgressDialog(
+          deviceId: deviceId,
+          bundleId: bundleId,
+          destinationRoot: dest,
+          snackContext: context,
+        ),
+      );
   if (!context.mounted) return;
   if (result != null) {
     await revealInFinder(result.destinationPath);
@@ -1472,7 +1490,191 @@ Future<void> runIosSandboxBackupFlow({
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
     );
+    final uploaded = await showDialog<bool>(
+      context: context,
+      builder: (_) => _GoogleDriveBackupDialog(
+        directoryPath: result.destinationPath,
+        appName: appName,
+      ),
+    );
+    if (!context.mounted || uploaded != true) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Google Drive 백업을 완료했습니다.')));
   }
+}
+
+class _GoogleDriveBackupDialog extends StatefulWidget {
+  const _GoogleDriveBackupDialog({
+    required this.directoryPath,
+    required this.appName,
+  });
+
+  final String directoryPath;
+  final String appName;
+
+  @override
+  State<_GoogleDriveBackupDialog> createState() =>
+      _GoogleDriveBackupDialogState();
+}
+
+class _GoogleDriveBackupDialogState extends State<_GoogleDriveBackupDialog> {
+  final _service = GoogleDriveBackupService.instance;
+  final _clientId = TextEditingController();
+  String? _email;
+  String? _error;
+  String _progress = '';
+  bool _busy = false;
+  bool _configured = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final values = await Future.wait([
+      _service.email,
+      _service.clientId,
+      _service.isConfigured,
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _email = values[0] as String?;
+      _clientId.text = values[1] as String? ?? '';
+      _configured = values[2] as bool;
+    });
+  }
+
+  Future<void> _upload() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _progress = 'Google Drive에 연결하는 중…';
+    });
+    try {
+      if (_email == null) {
+        await _service.connect(clientId: _clientId.text);
+        _email = await _service.email;
+        if (mounted) setState(() => _progress = '백업 파일을 업로드하는 중…');
+      }
+      final safeAppName = widget.appName.replaceAll(
+        RegExp(r'[/\\:?*"<>|]'),
+        '_',
+      );
+      final folderId = await _service.uploadBackupDirectory(
+        directoryPath: widget.directoryPath,
+        backupName:
+            'Delete Fix · $safeAppName · ${DateTime.now().toIso8601String().replaceAll(':', '-')}',
+        onProgress: (done, total, path) {
+          if (mounted) setState(() => _progress = '$done / $total 파일 · $path');
+        },
+      );
+      if (mounted) Navigator.of(context).pop(true);
+      // The folder ID is kept in Drive's response only; avoid logging its private URL or ID.
+      assert(folderId.isNotEmpty);
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _busy = false;
+          _progress = '';
+        });
+      }
+    }
+  }
+
+  Future<void> _switchAccount() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _progress = 'Google 계정 선택 화면을 여는 중…';
+    });
+    try {
+      await _service.connect();
+      final email = await _service.email;
+      if (mounted) {
+        setState(() {
+          _email = email;
+          _busy = false;
+          _progress = '';
+        });
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _busy = false;
+          _progress = '';
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _clientId.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Google Drive에 백업'),
+    content: SizedBox(
+      width: 460,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '“${widget.appName}”의 iPhone 앱 데이터 전체를 Google Drive로 전송합니다. 백업에는 앱의 문서·설정·데이터베이스가 포함될 수 있습니다.',
+          ),
+          const SizedBox(height: 12),
+          if (_email != null)
+            Text('연결 계정: $_email')
+          else ...[
+            Text(
+              _configured
+                  ? '저장된 OAuth Desktop Client ID를 사용합니다. 필요하면 수정할 수 있습니다.'
+                  : '처음 한 번 Google Cloud에서 Google Drive API와 OAuth Desktop 앱을 설정한 뒤 Client ID를 입력하세요. Desktop 앱 Client ID는 공개 식별자입니다.',
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _clientId,
+              decoration: const InputDecoration(labelText: 'OAuth Client ID'),
+            ),
+          ],
+          if (_progress.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(_progress),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            SelectableText(
+              '실패: $_error',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+    ),
+    actions: [
+      if (_email != null)
+        TextButton(
+          onPressed: _busy ? null : _switchAccount,
+          child: const Text('계정 변경'),
+        ),
+      TextButton(
+        onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+        child: const Text('로컬 백업만 유지'),
+      ),
+      FilledButton(
+        onPressed: _busy ? null : _upload,
+        child: Text(_email == null ? '연결하고 업로드' : '이 계정으로 업로드'),
+      ),
+    ],
+  );
 }
 
 class _AppSandboxBackupProgressDialog extends StatefulWidget {
@@ -1507,19 +1709,19 @@ class _AppSandboxBackupProgressDialogState
 
   Future<void> _run() async {
     try {
-      final AppSandboxBackupResult result =
-          await _ctl.backupAppSandboxToDirectory(
-        deviceId: widget.deviceId,
-        bundleId: widget.bundleId,
-        destinationRoot: widget.destinationRoot,
-        onProgress: (int c, int t, String p) {
-          if (!mounted) return;
-          setState(() {
-            _fraction = t > 0 ? c / t : null;
-            _status = '$c / $t 파일\n$p';
-          });
-        },
-      );
+      final AppSandboxBackupResult result = await _ctl
+          .backupAppSandboxToDirectory(
+            deviceId: widget.deviceId,
+            bundleId: widget.bundleId,
+            destinationRoot: widget.destinationRoot,
+            onProgress: (int c, int t, String p) {
+              if (!mounted) return;
+              setState(() {
+                _fraction = t > 0 ? c / t : null;
+                _status = '$c / $t 파일\n$p';
+              });
+            },
+          );
       if (!mounted) return;
       Navigator.of(context).pop(result);
     } catch (e) {

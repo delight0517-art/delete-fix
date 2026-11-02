@@ -38,24 +38,27 @@ import 'l10n/locale_controller.dart';
 ThemeData _deleteFixTheme() => deleteFixLightTheme();
 
 Future<void> main(List<String> args) async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await runZonedGuarded(() async {
-    await _deleteFixMain(args);
-  }, (Object error, StackTrace stack) {
-    unawaited(CrashSessionTracker.instance.recordUncaught(error, stack));
-  });
+  await runZonedGuarded(
+    () async {
+      WidgetsFlutterBinding.ensureInitialized();
+      await _deleteFixMain(args);
+    },
+    (Object error, StackTrace stack) {
+      unawaited(CrashSessionTracker.instance.recordUncaught(error, stack));
+    },
+  );
 }
 
 Future<void> _deleteFixMain(List<String> args) async {
-  await LocaleController.instance.load();
-  await AppBuildIdentity.instance.ensureLoaded();
-  await FailureLogStore.instance.init();
   unawaited(
     DeleteFixDownloadRetention.prune(
       home: Platform.environment['HOME'] ?? '',
       tempDirectory: Directory.systemTemp.path,
     ),
   );
+  await LocaleController.instance.load();
+  await AppBuildIdentity.instance.ensureLoaded();
+  await FailureLogStore.instance.init();
   await FailurePatternMemory.bootstrap();
   await BuildSolutionMemory.bootstrap();
   await DeployTrackStore.instance.load();
@@ -157,6 +160,7 @@ Future<void> _deleteFixMain(List<String> args) async {
           runApp(
             _localizedMaterialApp(
               title: 'Delete Fix AI',
+              showBuildCornerBadge: false,
               home: AiChatScreen(
                 standaloneWindow: true,
                 seedPrompt: spec.seedPrompt,
@@ -192,6 +196,7 @@ class DeleteFixApp extends StatelessWidget {
 Widget _localizedMaterialApp({
   required String title,
   required Widget home,
+  bool showBuildCornerBadge = true,
 }) {
   return ListenableBuilder(
     listenable: LocaleController.instance,
@@ -214,7 +219,10 @@ Widget _localizedMaterialApp({
           if (child == null) return const SizedBox.shrink();
           return UiLagOverlayHost(
             child: CrashRecoveryHost(
-              child: AppBuildIdentityOverlay(child: child),
+              child: AppBuildIdentityOverlay(
+                showCornerBadge: showBuildCornerBadge,
+                child: child,
+              ),
             ),
           );
         },

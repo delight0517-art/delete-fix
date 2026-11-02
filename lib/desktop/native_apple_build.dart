@@ -270,6 +270,7 @@ Future<String?> readIosAppBundleIdentifier(String appPath) async {
 Future<List<String>> listXcodeSchemes({
   required String workingDirectory,
   required NativeXcodeLayout layout,
+  void Function(String message)? onFailure,
 }) async {
   final List<String> args = <String>['-list', '-json'];
   if (layout.hasWorkspace) {
@@ -285,8 +286,126 @@ Future<List<String>> listXcodeSchemes({
     workingDirectory: workingDirectory,
     runInShell: false,
   );
-  if (r.exitCode != 0) return const <String>[];
+  if (r.exitCode != 0) {
+    final String details = <String>[
+      r.stderr.toString().trim(),
+      r.stdout.toString().trim(),
+    ].where((String value) => value.isNotEmpty).join('\n');
+    final String excerpt = details.length <= 1200
+        ? details
+        : '${details.substring(0, 1200)}…';
+    onFailure?.call(
+      'xcodebuild -list 실패 (exit ${r.exitCode})'
+      '${excerpt.isEmpty ? '' : ':\n$excerpt'}',
+    );
+    return const <String>[];
+  }
   return parseXcodebuildListSchemes(r.stdout.toString());
+}
+
+/// Repairs missing Capacitor local packages and generated iOS resources before
+/// Xcode enumerates schemes. Capacitor's local Swift packages live in
+/// node_modules, so Xcode otherwise reports dependency failure as no schemes.
+Future<void> prepareCapacitorIosProject({
+  required String projectRoot,
+  required void Function(String line) logLine,
+}) async {
+  final File packageSwift = File('$projectRoot/CapApp-SPM/Package.swift');
+  if (!await packageSwift.exists()) return;
+
+  final String packageText = await packageSwift.readAsString();
+  final List<String> localNodePackages = RegExp(
+    r'\.package\([^)]*path:\s*"([^"]*node_modules[^"]*)"[^)]*\)',
+    dotAll: true,
+  ).allMatches(packageText).map((RegExpMatch match) => match.group(1)!).toList();
+  final List<String> missing = localNodePackages
+      .map((String path) => '${packageSwift.parent.path}/$path')
+      .where((String path) => !Directory(path).existsSync())
+      .toList();
+  Directory? packageRoot = _findCapacitorPackageRoot(projectRoot);
+
+  if (missing.isNotEmpty) {
+    if (packageRoot == null) {
+      logLine('✗ Capacitor 의존성이 없고 package-lock.json도 찾지 못했어요.');
+      throw StateError('native_ios_terminal: capacitor_dependencies_missing');
+    }
+    logLine('▌ Capacitor 의존성 누락 감지 · 잠금 파일 기준 npm ci 복구');
+    final ProcessResult result = await _runCapacitorCommand(
+      'npm',
+      <String>['ci', '--no-audit', '--no-fund'],
+      packageRoot.path,
+    );
+    if (result.exitCode != 0) {
+      _logCapacitorCommandFailure(logLine, 'npm ci', result);
+      throw StateError('native_ios_terminal: capacitor_npm_ci_failed');
+    }
+  }
+
+  if (packageRoot == null) return;
+  final bool hasWebAssets =
+      await File('$projectRoot/App/public/index.html').exists();
+  final bool hasNativeConfig =
+      await File('$projectRoot/App/capacitor.config.json').exists();
+  if (hasWebAssets && hasNativeConfig) return;
+
+  logLine('▌ Capacitor iOS 리소스 누락 감지 · 현재 www로 cap sync ios');
+  final ProcessResult sync = await _runCapacitorCommand(
+    'npx',
+    <String>['cap', 'sync', 'ios'],
+    packageRoot.path,
+  );
+  if (sync.exitCode != 0) {
+    _logCapacitorCommandFailure(logLine, 'npx cap sync ios', sync);
+    throw StateError('native_ios_terminal: capacitor_sync_failed');
+  }
+}
+
+Directory? _findCapacitorPackageRoot(String projectRoot) {
+  Directory current = Directory(projectRoot).absolute;
+  while (true) {
+    final String path = current.path;
+    if (File('$path/package.json').existsSync() &&
+        File('$path/package-lock.json').existsSync() &&
+        File('$path/capacitor.config.json').existsSync()) {
+      return current;
+    }
+    final Directory parent = current.parent;
+    if (parent.path == path) return null;
+    current = parent;
+  }
+}
+
+Future<ProcessResult> _runCapacitorCommand(
+  String executable,
+  List<String> arguments,
+  String workingDirectory,
+) {
+  final Map<String, String> environment =
+      Map<String, String>.from(Platform.environment);
+  environment['PATH'] =
+      '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${environment['PATH'] ?? ''}';
+  return Process.run(
+    executable,
+    arguments,
+    workingDirectory: workingDirectory,
+    environment: environment,
+    runInShell: false,
+  );
+}
+
+void _logCapacitorCommandFailure(
+  void Function(String line) logLine,
+  String command,
+  ProcessResult result,
+) {
+  final String details = <String>[
+    result.stderr.toString().trim(),
+    result.stdout.toString().trim(),
+  ].where((String value) => value.isNotEmpty).join('\n');
+  final String excerpt = details.length <= 1200
+      ? details
+      : '${details.substring(0, 1200)}…';
+  logLine('✗ $command 실패 (exit ${result.exitCode})${excerpt.isEmpty ? '' : ':\n$excerpt'}');
 }
 
 /// Where we put Xcode derived data so Delete Fix can find `.app` outputs.

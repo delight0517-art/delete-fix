@@ -35,9 +35,10 @@ class AppBuildIdentity {
 
   String get failureBanner => '[$appName] build=$versionPlusBuild';
 
-  String get chatTurnFooter => '\n\n──\n'
+  String get chatTurnFooter =>
+      '\n\n──\n'
       '[Delete Fix AI 응답 종료 · 앱 빌드: $versionPlusBuild]\n'
-      '메인 화면 **오른쪽 아래 배지** 또는 AppBar 푸터와 같으면 이 답을 받은 앱이 최신입니다.';
+      '현재 창 상단의 버전 표시와 같으면 이 답을 받은 앱이 최신입니다.';
 
   String get chatErrorStamp => '[앱 빌드: $versionPlusBuild]';
 
@@ -108,7 +109,8 @@ class AppBuildIdentityFooter extends StatelessWidget {
     if (!i.isLoaded) {
       return const SizedBox.shrink();
     }
-    final Color fc = Theme.of(context).appBarTheme.foregroundColor ??
+    final Color fc =
+        Theme.of(context).appBarTheme.foregroundColor ??
         Theme.of(context).colorScheme.onPrimary;
 
     final Widget text = Text(
@@ -143,11 +145,7 @@ class AppBuildIdentityFooter extends StatelessWidget {
 
     return Material(
       color: Colors.transparent,
-      child: InkWell(
-        onTap: onFooterTap,
-        onLongPress: onLongPress,
-        child: bar,
-      ),
+      child: InkWell(onTap: onFooterTap, onLongPress: onLongPress, child: bar),
     );
   }
 }
@@ -199,9 +197,14 @@ class AppBuildIdentityCornerBadge extends StatelessWidget {
 
 /// Wraps the whole app so the corner badge stays above every route.
 class AppBuildIdentityOverlay extends StatelessWidget {
-  const AppBuildIdentityOverlay({super.key, required this.child});
+  const AppBuildIdentityOverlay({
+    super.key,
+    required this.child,
+    this.showCornerBadge = true,
+  });
 
   final Widget child;
+  final bool showCornerBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -209,14 +212,15 @@ class AppBuildIdentityOverlay extends StatelessWidget {
       fit: StackFit.expand,
       children: <Widget>[
         child,
-        const Positioned(
-          right: 10,
-          bottom: 10,
-          child: SafeArea(
-            minimum: EdgeInsets.only(right: 4, bottom: 4),
-            child: AppBuildIdentityCornerBadge(),
+        if (showCornerBadge)
+          const Positioned(
+            right: 10,
+            bottom: 10,
+            child: SafeArea(
+              minimum: EdgeInsets.only(right: 4, bottom: 4),
+              child: AppBuildIdentityCornerBadge(),
+            ),
           ),
-        ),
       ],
     );
   }

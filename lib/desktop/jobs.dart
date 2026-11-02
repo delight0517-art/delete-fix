@@ -12,6 +12,7 @@ import 'failure_hints.dart';
 import 'failure_log_store.dart';
 import 'failure_patterns.dart';
 import 'ios_build_live_probe.dart';
+import 'ios_build_install_history.dart';
 import 'ios_build_speed_optimizer.dart';
 import 'ios_build_autopilot.dart';
 import 'build_pressure_gate.dart';
@@ -72,11 +73,7 @@ enum JobStatus { running, success, failed, cancelled }
 /// independent of the UI layer so [InstallerPipeline] can attach hints
 /// without importing widgets.
 class JobAction {
-  const JobAction({
-    required this.label,
-    required this.tag,
-    required this.run,
-  });
+  const JobAction({required this.label, required this.tag, required this.run});
   final String label;
   final String tag;
   final Future<void> Function() run;
@@ -120,6 +117,7 @@ class FailureGuide {
   final String headline;
   final String subheadline;
   final List<FailureGuideStep> steps;
+
   /// Optional note rendered below all steps (e.g. "Delete Fix가 자동으로 …").
   final String? noteAfter;
 }
@@ -162,6 +160,7 @@ class Job extends ChangeNotifier {
   bool _installAutopilotRetryPending = false;
   JobRetrySpec? _retrySpec;
   int autoRetryCount = 0;
+  bool autoRetryAllowed = true;
   String? _lagOperationId;
 
   /// [IosInstallWatchdog] sent SIGTERM to the active install/deploy child.
@@ -391,10 +390,7 @@ class Job extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setExternalTerminalMonitor({
-    required bool active,
-    String? phase,
-  }) {
+  void setExternalTerminalMonitor({required bool active, String? phase}) {
     var changed = false;
     if (_externalTerminalActive != active) {
       _externalTerminalActive = active;
@@ -578,8 +574,8 @@ class Job extends ChangeNotifier {
               logLines: List<String>.from(log),
             )
             .catchError((Object e) {
-          debugPrint('FailureLogStore.recordJobFailure: $e');
-        }),
+              debugPrint('FailureLogStore.recordJobFailure: $e');
+            }),
       );
       if (_retrySpec != null) {
         appendLine(
@@ -654,8 +650,7 @@ class Job extends ChangeNotifier {
     _silenceProbeInFlight = true;
     try {
       final Duration elapsed = DateTime.now().difference(startedAt);
-      final String clock =
-          '${elapsed.inMinutes}분 ${elapsed.inSeconds % 60}초';
+      final String clock = '${elapsed.inMinutes}분 ${elapsed.inSeconds % 60}초';
 
       // Launch must come **before** the install branch: otherwise phoneLaunch
       // is absorbed by the combined condition and users see "설치 중" during
@@ -691,9 +686,7 @@ class Job extends ChangeNotifier {
                   lastSuccessWallSeconds: await _lastSuccessWallSeconds(),
                 )) {
           _installStallWarned = true;
-          appendLine(
-            '▌ ⚠ 설치가 직전 성공보다 오래 걸립니다 — USB·잠금·동시 재설치 확인.',
-          );
+          appendLine('▌ ⚠ 설치가 직전 성공보다 오래 걸립니다 — USB·잠금·동시 재설치 확인.');
         }
         return;
       }
@@ -747,7 +740,8 @@ class Job extends ChangeNotifier {
           }
         }
       }
-      if (_iosXcodeBuildFinished && _silencePhase == JobSilencePhase.iosCompile) {
+      if (_iosXcodeBuildFinished &&
+          _silencePhase == JobSilencePhase.iosCompile) {
         appendLine(
           '▌ ⏳ $clock — Xcode 빌드 로그는 끝났고 **패키징·서명** 중일 수 있어요. '
           '$detail$etaBit',
@@ -755,12 +749,13 @@ class Job extends ChangeNotifier {
       } else if (snap.looksAlive) {
         final IosNativeDepTier tier =
             _iosNativeDepTier ?? IosNativeDepTier.medium;
-        final String incBand =
-            IosNativeDepTierUtil.incrementalXcodeEtaBandKo(tier);
-        final String cleanBand =
-            IosNativeDepTierUtil.cleanBuildEtaBandKo(tier);
+        final String incBand = IosNativeDepTierUtil.incrementalXcodeEtaBandKo(
+          tier,
+        );
+        final String cleanBand = IosNativeDepTierUtil.cleanBuildEtaBandKo(tier);
         final bool heavyTier = tier == IosNativeDepTier.heavy;
-        final String podHint = snap.totalCpuPercent >= 150 &&
+        final String podHint =
+            snap.totalCpuPercent >= 150 &&
                 (snap.compileWorkerCount >= 8 || heavyTier)
             ? ' · Firebase/gRPC Pod **C++ 컴파일 중**(CPU ${snap.totalCpuPercent.round()}%)'
             : '';
@@ -814,8 +809,10 @@ class Job extends ChangeNotifier {
     JobSilencePhase silencePhase = JobSilencePhase.general,
     Duration? hardTimeout,
   }) async {
-    appendLine('▶︎ $executable ${arguments.join(' ')}'
-        '${workingDirectory != null ? '\n   (cwd: $workingDirectory)' : ''}');
+    appendLine(
+      '▶︎ $executable ${arguments.join(' ')}'
+      '${workingDirectory != null ? '\n   (cwd: $workingDirectory)' : ''}',
+    );
     if (_cancelled) return -1;
     final Stopwatch sw = Stopwatch()..start();
     int exitCode = -999;
@@ -827,10 +824,14 @@ class Job extends ChangeNotifier {
     // them by name regardless of whether they're on an absolute path.
     final String exeName = executable.split('/').last;
     final bool isHeavyBuildTool = const <String>{
-      'flutter', 'xcodebuild', 'dart', 'pod',
+      'flutter',
+      'xcodebuild',
+      'dart',
+      'pod',
     }.contains(exeName);
-    final String actualExe =
-        isHeavyBuildTool ? '/usr/bin/taskpolicy' : executable;
+    final String actualExe = isHeavyBuildTool
+        ? '/usr/bin/taskpolicy'
+        : executable;
     final List<String> actualArgs = isHeavyBuildTool
         ? <String>['-c', 'utility', executable, ...arguments]
         : arguments;
@@ -878,13 +879,16 @@ class Job extends ChangeNotifier {
       await errSub.cancel();
       sw.stop();
       if (!_cancelled && exitCode != -999) {
-        final bool phonePhase = silencePhase == JobSilencePhase.phoneInstall ||
+        final bool phonePhase =
+            silencePhase == JobSilencePhase.phoneInstall ||
             silencePhase == JobSilencePhase.phoneLaunch;
-        final bool devicectlInstall = executable == 'xcrun' &&
+        final bool devicectlInstall =
+            executable == 'xcrun' &&
             arguments.length >= 2 &&
             arguments[0] == 'devicectl' &&
             arguments.contains('install');
-        final bool flutterInstall = executable.endsWith('flutter') &&
+        final bool flutterInstall =
+            executable.endsWith('flutter') &&
             arguments.isNotEmpty &&
             arguments.first == 'install';
         if (phonePhase || devicectlInstall || flutterInstall || exitCode != 0) {
@@ -953,10 +957,7 @@ class JobController extends ChangeNotifier {
   /// Other running `재설치` jobs (parallel pipelines overload Mac + devicectl).
   int runningIosRebuildCount({String? excludingJobId}) => _jobs
       .where(
-        (Job j) =>
-            j.isRunning &&
-            j.title == '재설치' &&
-            j.id != excludingJobId,
+        (Job j) => j.isRunning && j.title == '재설치' && j.id != excludingJobId,
       )
       .length;
 
@@ -1014,11 +1015,9 @@ class JobController extends ChangeNotifier {
       ),
     );
     if (_phaseShouldBeTraced(phase)) {
-      unawaited(JobTracer.start(
-        jobKind: phase,
-        token: job.id,
-        project: subtitle,
-      ));
+      unawaited(
+        JobTracer.start(jobKind: phase, token: job.id, project: subtitle),
+      );
     }
     return job;
   }
@@ -1065,9 +1064,9 @@ class JobController extends ChangeNotifier {
         case 'ios_terminal':
         case 'android_apk':
         case 'android_terminal':
-        return true;
-      default:
-        break;
+          return true;
+        default:
+          break;
       }
     }
     return false;
@@ -1081,10 +1080,7 @@ class JobController extends ChangeNotifier {
 
 /// High-level pipelines that compose multiple [Process.start] calls.
 class InstallerPipeline {
-  InstallerPipeline({
-    required this.deviceId,
-    this.deviceDisplayName,
-  });
+  InstallerPipeline({required this.deviceId, this.deviceDisplayName});
   final String deviceId;
 
   /// Matches Finder / devicectl row name — used to map Flutter `flutter devices` IDs.
@@ -1093,7 +1089,9 @@ class InstallerPipeline {
   /// Installs an existing `.app` bundle (or unzips an `.ipa`) onto the
   /// device. Returns true on success.
   Future<bool> installFromPath(String path, {Job? attachJob}) async {
-    final job = attachJob ??
+    String? ipaExtractionRoot;
+    final job =
+        attachJob ??
         JobController.instance.add(
           title: '설치 중',
           subtitle: path.split('/').last,
@@ -1119,6 +1117,9 @@ class InstallerPipeline {
       if (path.toLowerCase().endsWith('.ipa')) {
         job.appendLine('▌ .ipa 풀어서 .app 추출 중…');
         appPath = await _unzipIpa(path, job);
+        ipaExtractionRoot = Directory(
+          Directory(appPath).parent.path,
+        ).parent.path;
       }
       if (!appPath.toLowerCase().endsWith('.app')) {
         job.appendLine('✗ 설치할 .app 번들을 찾지 못했어요: $appPath');
@@ -1152,6 +1153,18 @@ class InstallerPipeline {
       job.appendLine('✗ 예외: $e');
       job._setStatus(JobStatus.failed);
       return false;
+    } finally {
+      final String? tempPath = ipaExtractionRoot;
+      if (tempPath != null &&
+          tempPath.startsWith(
+            '${Directory.systemTemp.path}${Platform.pathSeparator}deletefix_ipa_',
+          )) {
+        try {
+          await Directory(tempPath).delete(recursive: true);
+        } on FileSystemException {
+          // The next startup's 14-day cleanup is the fallback.
+        }
+      }
     }
   }
 
@@ -1216,7 +1229,8 @@ class InstallerPipeline {
   }) async {
     final String gateRoot = projectRoot.trim();
 
-    final Job job = attachJob ??
+    final Job job =
+        attachJob ??
         JobController.instance.add(
           title: '재설치',
           subtitle: projectRoot.split('/').last,
@@ -1226,19 +1240,21 @@ class InstallerPipeline {
     // fall back to this device id if the connectivity probe says "no phone"
     // when there really is one.
     if (deviceId.isNotEmpty) {
-      unawaited(LastKnownIphonePerProject.remember(
-        projectRoot: gateRoot,
-        deviceId: deviceId,
-        bundleId: bundleId,
-      ));
+      unawaited(
+        LastKnownIphonePerProject.remember(
+          projectRoot: gateRoot,
+          deviceId: deviceId,
+          bundleId: bundleId,
+        ),
+      );
     }
 
     String rootDir = gateRoot;
-    final String? resolved = await resolveFlutterIosProjectRootForBuild(rootDir);
+    final String? resolved = await resolveFlutterIosProjectRootForBuild(
+      rootDir,
+    );
     if (resolved == null) {
-      job.appendLine(
-        '✗ Flutter iOS 빌드에 쓸 **소스 프로젝트 폴더**를 확정하지 못했어요.',
-      );
+      job.appendLine('✗ Flutter iOS 빌드에 쓸 **소스 프로젝트 폴더**를 확정하지 못했어요.');
       job.appendLine(
         '▌ 경로가 `.app` 번들(복사본·앱 껍데기)을 가리키면 `pubspec.yaml` 만 있어도 '
         '`.dart_tool/package_config.json` 이 없어서 빌드가 깨집니다.',
@@ -1269,8 +1285,9 @@ class InstallerPipeline {
       ),
     );
 
-    final BuildPressureVerdict ramVerdict =
-        await BuildPressureGate.assess(projectRoot: rootDir);
+    final BuildPressureVerdict ramVerdict = await BuildPressureGate.assess(
+      projectRoot: rootDir,
+    );
     if (ramVerdict.blocksProceed) {
       job.appendLine(
         '✗ RAM 부족 — 빌드가 차단 (여유 '
@@ -1288,15 +1305,15 @@ class InstallerPipeline {
 
     final IosBuildRouteDecision routeDecision =
         await IosBuildRouteCoordinator.requestBeforeInAppBuild(
-      projectRoot: rootDir,
-      bundleId: bundleId,
-      deviceId: deviceId,
-      deviceNameHint: deviceDisplayName,
-      siblingBundleSuffix: siblingBundleSuffix,
-      wirelessDeploy: wirelessDeploy,
-      batchDeployQueue: batchDeployQueue,
-      attachJob: job,
-    );
+          projectRoot: rootDir,
+          bundleId: bundleId,
+          deviceId: deviceId,
+          deviceNameHint: deviceDisplayName,
+          siblingBundleSuffix: siblingBundleSuffix,
+          wirelessDeploy: wirelessDeploy,
+          batchDeployQueue: batchDeployQueue,
+          attachJob: job,
+        );
     if (routeDecision == IosBuildRouteDecision.cancelled) {
       job.appendLine('✗ 빌드 방식 선택에서 취소되었습니다.');
       job._setStatus(JobStatus.cancelled);
@@ -1312,11 +1329,11 @@ class InstallerPipeline {
 
     final IosXcodeSigningEnsureResult signingEnsure =
         await IosXcodeSigningAutofix.ensure(
-      projectRoot: rootDir,
-      bundleIdentifierHint: bundleId,
-      productNameHint: rootDir.split('/').last,
-      log: job.appendLine,
-    );
+          projectRoot: rootDir,
+          bundleIdentifierHint: bundleId,
+          productNameHint: rootDir.split('/').last,
+          log: job.appendLine,
+        );
     if (!signingEnsure.ready) {
       job.appendLine(
         '✗ Xcode **서명·번들 ID** 자동 점검이 완료되지 않았어요. '
@@ -1338,17 +1355,16 @@ class InstallerPipeline {
 
     final IosHeavyJobBlock? heavyBlock =
         await IosHeavyJobGuard.blockCommaPathRebuildIfContended(
-      projectRoot: rootDir,
-      exceptJobId: job.id,
-    );
+          projectRoot: rootDir,
+          exceptJobId: job.id,
+        );
     if (heavyBlock != null) {
       job.appendLine('✗ ${heavyBlock.reasonKo}');
       job._setStatus(JobStatus.failed);
       return false;
     }
 
-    final bool quietCoreDevice =
-        immunity.quietCoreDevice || immunity.commaPath;
+    final bool quietCoreDevice = immunity.quietCoreDevice || immunity.commaPath;
     if (quietCoreDevice) {
       JobController.instance.pushSuspendBackgroundDevicectl();
     }
@@ -1372,8 +1388,9 @@ class InstallerPipeline {
       }
     }
 
-    final int parallelRebuilds =
-        JobController.instance.runningIosRebuildCount(excludingJobId: job.id);
+    final int parallelRebuilds = JobController.instance.runningIosRebuildCount(
+      excludingJobId: job.id,
+    );
     if (parallelRebuilds > 0) {
       job.appendLine(
         '▌ ⚠ 다른 재설치 **$parallelRebuilds개**가 동시에 돌고 있어요. '
@@ -1384,609 +1401,646 @@ class InstallerPipeline {
 
     try {
       return await IosRebuildPipelineGate.run(() async {
-    unawaited(
-      JobLogPersistence.beginJob(
-        jobId: job.id,
-        title: job.title,
-        subtitle: job.subtitle,
-        phase: 'ios_rebuild',
-        projectPath: rootDir,
-        deviceId: deviceId,
-        bundleId: bundleId,
-      ),
-    );
-    unawaited(
-      CrashSessionTracker.instance.heartbeat(
-        phase: 'ios_rebuild',
-        jobTitle: job.title,
-        jobSubtitle: job.subtitle,
-        projectPath: rootDir,
-        deviceId: deviceId,
-        bundleId: bundleId,
-      ),
-    );
-
-    await ensureFlutterIosRunnerBundleIdClean(
-      projectRoot: rootDir,
-      expectedBaseBundleId: bundleId,
-      log: job.appendLine,
-    );
-    String effectiveBundleId = bundleId;
-    final String? bundleFromPbx = await readFlutterIosRunnerBundleId(rootDir);
-    if (bundleFromPbx != null && bundleFromPbx.isNotEmpty) {
-      if (bundleFromPbx != effectiveBundleId) {
-        job.appendLine(
-          '▌ 번들 ID 동기화 (project.pbxproj): '
-          '`$effectiveBundleId` → `$bundleFromPbx`',
-        );
-      }
-      effectiveBundleId = bundleFromPbx;
-    }
-
-    job.setFailureActions(<JobAction>[
-      JobAction(
-        label: '전체 iOS 클린 빌드 (20분+)',
-        tag: 'job_ios_full_clean_rebuild',
-        run: () async {
-          IosFullCleanDeviceRebuild.start(
+        unawaited(
+          JobLogPersistence.beginJob(
+            jobId: job.id,
+            title: job.title,
+            subtitle: job.subtitle,
+            phase: 'ios_rebuild',
+            projectPath: rootDir,
             deviceId: deviceId,
-            projectRoot: rootDir,
             bundleId: bundleId,
-            launchAfter: launchAfter,
-          );
-        },
-      ),
-      JobAction(
-        label: '에디터에서 프로젝트 열기',
-        tag: 'job_open_editor',
-        run: () => _openInEditor(rootDir),
-      ),
-      JobAction(
-        label: 'Xcode에서 Signing 열기',
-        tag: 'job_open_xcode',
-        run: () => _openRunnerInXcode(rootDir),
-      ),
-    ]);
+          ),
+        );
+        unawaited(
+          CrashSessionTracker.instance.heartbeat(
+            phase: 'ios_rebuild',
+            jobTitle: job.title,
+            jobSubtitle: job.subtitle,
+            projectPath: rootDir,
+            deviceId: deviceId,
+            bundleId: bundleId,
+          ),
+        );
 
-    String? activeSiblingSuffix = siblingBundleSuffix?.trim();
-
-    Future<bool> runOnce(String launchBundleId) async {
-      try {
-        final String flutterPath = await _resolveFlutter(job);
-        FlutterIosSpaceSafeBuildSession? spaceSession = preMirror;
-        if (spaceSession == null) {
-          final bool mirrorMayBeFresh =
-              await FlutterIosSpaceSafeBuildLink.mirrorLooksFresh(rootDir);
-          spaceSession = await FlutterIosSpaceSafeBuildLink.prepareSession(
-            projectRoot: rootDir,
-            log: job.appendLine,
-            skipRsyncIfFresh: mirrorMayBeFresh,
-          );
-        }
-        String flutterBuildRoot = spaceSession?.safeBuildRoot ?? rootDir;
-        final IosNativeDepTier depTier =
-            await IosNativeDepTierUtil.classify(flutterBuildRoot);
-        job.setIosNativeDepTier(depTier);
-        final IosBuildSpeedPlan speedPlan =
-            await IosBuildSpeedOptimizer.plan(
-          canonicalProjectRoot: rootDir,
-          flutterBuildRoot: flutterBuildRoot,
-          nativeDepTier: depTier,
-          log: job.appendLine,
-        );
-        Map<String, String> iosJobEnv = await _flutterJobEnvironment(
-          job,
-          spaceSession: spaceSession,
-          logPathAugmentation: spaceSession == null,
-        );
-        if (spaceSession != null) {
-          await _syncSpaceSafeIosFlutterConfigs(
-            job,
-            flutterPath,
-            spaceSession,
-          );
-          iosJobEnv = await _flutterJobEnvironment(
-            job,
-            spaceSession: spaceSession,
-          );
-        }
-        final FlutterIosCocoaPodsPrepareResult podsForFlutter =
-            await FlutterIosCocoaPodsEnv.ensureFlutterWillSeeCocoaPods(
-          baseEnv: iosJobEnv,
-          log: job.appendLine,
-          iosProjectRootForRepair: flutterBuildRoot,
-        );
-        iosJobEnv = podsForFlutter.environment;
-        var useBashWrapperForFlutterBuild =
-            podsForFlutter.needsBashWrapperForFlutter;
-        if (!await IosCocoaPodsPrepare.ensurePodsInstalled(
-          log: job.appendLine,
-          run: job.run,
-          projectRoot: flutterBuildRoot,
-          env: iosJobEnv,
-        )) {
-          final bool podRecovered =
-              await IosCocoaPodsPrepare.retryAfterDiskCleanupIfNeeded(
-            log: job.appendLine,
-            run: job.run,
-            projectRoot: flutterBuildRoot,
-            env: iosJobEnv,
-            recentLogText: job.log.join('\n'),
-          );
-          if (!podRecovered) {
-            if (failureLogLikelyShowsDiskPressureFailure(
-              job.log.join('\n'),
-            )) {
-              await MacDiskSpaceRecovery.appendStorageContextReport(
-                job.appendLine,
-                deviceId: deviceId,
-              );
-            }
-            job.appendLine('✗ CocoaPods 준비 실패');
-            job._setStatus(JobStatus.failed);
-            return false;
-          }
-        }
-        await IosCocoaPodsAutoRepair.patchFlutterIosPodsXcconfig(
-          flutterBuildRoot,
-          log: job.appendLine,
-        );
-        if (spaceSession != null) {
-          await FlutterIosSpaceSafeBuildLink.patchUnsafePathsUnderIosTree(
-            spaceSession,
-            log: job.appendLine,
-          );
-        }
-        if (!speedPlan.skipArtifactPurge) {
-          await purgeIosBuildArtifactsForFreshDeviceInstall(
-            job,
-            flutterBuildRoot,
-          );
-        } else {
-          job.appendLine(
-            '▌ 속도 최적화: `build/ios` 정리 **건너뜀** — 직전 성공 캐시를 그대로 씁니다.',
-          );
-        }
-        await logIosDeviceBuildExpectations(
-          job.appendLine,
+        await ensureFlutterIosRunnerBundleIdClean(
           projectRoot: rootDir,
-          nativeTier: depTier,
-        );
-        final FlutterVersionAlignResult versionAlign =
-            await ensureFlutterReleaseVersionsAligned(
-          projectRoot: flutterBuildRoot,
-          platform: FlutterVersionPlatform.ios,
+          expectedBaseBundleId: bundleId,
           log: job.appendLine,
         );
-        if (versionAlign.buildNumberRegressed) {
-          job._setStatus(JobStatus.failed);
-          return false;
-        }
-        bool installedOk = false;
-        bool buildDbLockRetried = false;
-        Future<int> runIosReleaseBuild() async {
-          if (spaceSession != null) {
-            await FlutterIosSpaceSafeBuildLink.forceFlutterIosGeneratedPaths(
-              spaceSession,
-              log: job.appendLine,
+        String effectiveBundleId = bundleId;
+        final String? bundleFromPbx = await readFlutterIosRunnerBundleId(
+          rootDir,
+        );
+        if (bundleFromPbx != null && bundleFromPbx.isNotEmpty) {
+          if (bundleFromPbx != effectiveBundleId) {
+            job.appendLine(
+              '▌ 번들 ID 동기화 (project.pbxproj): '
+              '`$effectiveBundleId` → `$bundleFromPbx`',
             );
           }
-          return _runFlutterIosReleaseBuild(
-            job: job,
-            flutterBin: flutterPath,
-            buildArgs: flutterIosReleaseBuildArgs(
-              versionAlign.flags,
-              skipPubDuringBuild: spaceSession != null,
-            ),
-            workingDirectory: flutterBuildRoot,
-            environment: iosJobEnv,
-            forceBashWrapper: useBashWrapperForFlutterBuild,
-          );
+          effectiveBundleId = bundleFromPbx;
         }
 
-        for (int installAttempt = 0; installAttempt < 2; installAttempt++) {
-          if (installAttempt > 0) {
-            if (!await isSafeFlutterProjectRootForDestructiveIosCommands(
-                flutterBuildRoot)) {
-              job.appendLine(
-                '▌ 자동 복구(`flutter clean`·`build/ios` 삭제)를 **건너뜁니다**: '
-                '프로젝트 루트가 안전하게 확인되지 않아 소스 폴더를 보호합니다.',
+        job.setFailureActions(<JobAction>[
+          JobAction(
+            label: '전체 iOS 클린 빌드 (20분+)',
+            tag: 'job_ios_full_clean_rebuild',
+            run: () async {
+              IosFullCleanDeviceRebuild.start(
+                deviceId: deviceId,
+                projectRoot: rootDir,
+                bundleId: bundleId,
+                launchAfter: launchAfter,
               );
-              job.appendLine('✗ 설치 실패 (서명 오류 자동 재시도 없음)');
-              job._setStatus(JobStatus.failed);
-              return false;
-            }
-            job.appendLine(
-              '▌ ─── 자동 복구: 설치 서명 오류 → flutter clean + '
-              '**전체** build/ios 삭제 후 재빌드·재설치 (10~20분 가능) ───',
-            );
-            final Map<String, String> cleanEnv = await _flutterJobEnvironment(
-              job,
-              spaceSession: spaceSession,
-            );
-            await job.run(
-              flutterPath,
-              <String>['clean'],
-              workingDirectory: flutterBuildRoot,
-              environment: cleanEnv,
-            );
-            await purgeIosBuildArtifactsForFreshDeviceInstall(
-              job,
-              flutterBuildRoot,
-              mode: IosBuildArtifactPurgeMode.full,
-            );
-          }
-          job.appendLine(
-            spaceSession != null
-                ? '▌ flutter build ios --release --no-pub (경로 고정 — pub get은 이미 실행됨)'
-                : '▌ flutter build ios --release',
-          );
-          if (installAttempt == 0) {
-            job.appendLine(
-              '▌ Xcode 동시 빌드 방지: Delete Fix는 이 Mac에서 iOS 릴리스 빌드를 '
-              '한 번에 하나만 실행합니다. 다른 재설치가 돌고 있으면 순서대로 대기합니다.',
-            );
-          }
-          final int buildCode = await runIosReleaseBuild();
-          if (buildCode != 0) {
-            final String logJoined = job.log.join('\n');
-            bool recovered = false;
-            if (failureLogLooksLikeImproperlyFormattedDefineFlag(logJoined)) {
-              job.appendLine(
-                '▌ ─── 자동 복구: define flag → pub get + '
-                'Generated.xcconfig 경로 패치 후 재빌드 ───',
-              );
-              spaceSession ??= await FlutterIosSpaceSafeBuildLink.prepareSession(
+            },
+          ),
+          JobAction(
+            label: '에디터에서 프로젝트 열기',
+            tag: 'job_open_editor',
+            run: () => _openInEditor(rootDir),
+          ),
+          JobAction(
+            label: 'Xcode에서 Signing 열기',
+            tag: 'job_open_xcode',
+            run: () => _openRunnerInXcode(rootDir),
+          ),
+        ]);
+
+        String? activeSiblingSuffix = siblingBundleSuffix?.trim();
+
+        Future<bool> runOnce(String launchBundleId) async {
+          try {
+            final String flutterPath = await _resolveFlutter(job);
+            FlutterIosSpaceSafeBuildSession? spaceSession = preMirror;
+            if (spaceSession == null) {
+              final bool mirrorMayBeFresh =
+                  await FlutterIosSpaceSafeBuildLink.mirrorLooksFresh(rootDir);
+              spaceSession = await FlutterIosSpaceSafeBuildLink.prepareSession(
                 projectRoot: rootDir,
                 log: job.appendLine,
-                force: true,
+                skipRsyncIfFresh: mirrorMayBeFresh,
               );
-              if (spaceSession != null) {
-                flutterBuildRoot = spaceSession.safeBuildRoot;
-                await _syncSpaceSafeIosFlutterConfigs(
-                  job,
-                  flutterPath,
-                  spaceSession,
-                );
-                await FlutterIosSpaceSafeBuildLink.forceFlutterIosGeneratedPaths(
-                  spaceSession,
+            }
+            String flutterBuildRoot = spaceSession?.safeBuildRoot ?? rootDir;
+            final IosNativeDepTier depTier =
+                await IosNativeDepTierUtil.classify(flutterBuildRoot);
+            job.setIosNativeDepTier(depTier);
+            final IosBuildSpeedPlan speedPlan =
+                await IosBuildSpeedOptimizer.plan(
+                  canonicalProjectRoot: rootDir,
+                  flutterBuildRoot: flutterBuildRoot,
+                  nativeDepTier: depTier,
                   log: job.appendLine,
                 );
-                useBashWrapperForFlutterBuild = true;
-                await purgeIosBuildArtifactsForFreshDeviceInstall(
-                  job,
-                  flutterBuildRoot,
-                );
-                recovered = true;
-              }
-            } else if (!buildDbLockRetried &&
-                failureLogLooksLikeXcodeBuildDatabaseLocked(logJoined)) {
-              job.appendLine('▌ ─── 자동 복구: Xcode build.db locked ───');
-              buildDbLockRetried = true;
-              await waitForXcodeBuildDatabaseUnlock(log: job.appendLine);
-              await purgeIosBuildArtifactsForFreshDeviceInstall(
+            Map<String, String> iosJobEnv = await _flutterJobEnvironment(
+              job,
+              spaceSession: spaceSession,
+              logPathAugmentation: spaceSession == null,
+            );
+            if (spaceSession != null) {
+              await _syncSpaceSafeIosFlutterConfigs(
                 job,
-                flutterBuildRoot,
-              );
-              recovered = true;
-            } else if (failureLogLooksLikeCocoaPodsMissingOnHost(logJoined)) {
-              job.appendLine(
-                '▌ ─── 자동 복구: Flutter CocoaPods PATH + pod install + '
-                'bash 래퍼 빌드 ───',
+                flutterPath,
+                spaceSession,
               );
               iosJobEnv = await _flutterJobEnvironment(
                 job,
                 spaceSession: spaceSession,
               );
-              final FlutterIosCocoaPodsPrepareResult podsRetry =
-                  await FlutterIosCocoaPodsEnv.ensureFlutterWillSeeCocoaPods(
-                baseEnv: iosJobEnv,
-                log: job.appendLine,
-                iosProjectRootForRepair: flutterBuildRoot,
-              );
-              iosJobEnv = podsRetry.environment;
-              useBashWrapperForFlutterBuild = true;
-              if (await IosCocoaPodsPrepare.ensurePodsInstalled(
-                log: job.appendLine,
-                run: job.run,
-                projectRoot: flutterBuildRoot,
-                env: iosJobEnv,
-                repoUpdate: true,
-              )) {
-                recovered = true;
-              }
-            } else if (failureLogLooksLikeShellEnvBashMissing(logJoined)) {
-              job.appendLine(
-                '▌ ─── 자동 복구: `env: bash` 오류 → bash 래퍼 빌드 ───',
-              );
-              useBashWrapperForFlutterBuild = true;
-              recovered = true;
-            } else if (await IosBuildAutopilot.tryRecoverBuildFailure(
-              job: job,
-              projectRoot: rootDir,
-              logJoined: logJoined,
-              siblingSuffix: activeSiblingSuffix,
-            )) {
-              recovered = true;
-            } else if (await MacDiskSpaceRecovery.shouldAttemptIosDiskRecovery(
-              logJoined,
-            )) {
-              if (failureLogLooksLikeSwiftModuleDependencyCascade(logJoined) &&
-                  !failureLogLooksLikeDiskFull(logJoined)) {
-                job.appendLine(
-                  '▌ ─── 자동 분석: UIKit·Foundation 모듈 연쇄 오류 → '
-                  'Mac 디스크 여유 부족 가능성 (ModuleCache) ───',
+            }
+            final FlutterIosCocoaPodsPrepareResult podsForFlutter =
+                await FlutterIosCocoaPodsEnv.ensureFlutterWillSeeCocoaPods(
+                  baseEnv: iosJobEnv,
+                  log: job.appendLine,
+                  iosProjectRootForRepair: flutterBuildRoot,
                 );
-              }
-              job.appendLine(
-                '▌ ─── 자동 복구: 디스크 부족 → Xcode·Flutter 개발 캐시 정리 후 재빌드 ───',
-              );
-              final MacDiskCleanupResult cleaned =
-                  await MacDiskSpaceRecovery.runDeveloperCacheCleanup(
-                log: job.appendLine,
-                projectBuildRoot: flutterBuildRoot,
-                preserveSpaceSafeMirrorRoot: spaceSession?.safeBuildRoot,
-              );
-              if (cleaned.availableBytesAfter <
-                  MacDiskSpaceRecovery.minimumBytesForIosBuild) {
-                job.appendLine(
-                  '▌ ✗ 정리 후에도 여유가 ${MacDiskSpaceRecovery.formatBytesKo(cleaned.availableBytesAfter)} '
-                  '뿐입니다. Mac **저장 공간**을 비운 뒤 「디스크 공간 확보」 또는 재설치하세요.',
-                );
-              } else {
-                if (spaceSession != null &&
-                    FlutterIosSpaceSafeBuildLink.projectPathNeedsSpaceSafeIosBuild(
-                      rootDir,
-                    )) {
-                  final FlutterIosSpaceSafeBuildSession? refreshed =
-                      await FlutterIosSpaceSafeBuildLink.prepareSession(
-                    projectRoot: rootDir,
+            iosJobEnv = podsForFlutter.environment;
+            var useBashWrapperForFlutterBuild =
+                podsForFlutter.needsBashWrapperForFlutter;
+            if (!await IosCocoaPodsPrepare.ensurePodsInstalled(
+              log: job.appendLine,
+              run: job.run,
+              projectRoot: flutterBuildRoot,
+              env: iosJobEnv,
+            )) {
+              final bool podRecovered =
+                  await IosCocoaPodsPrepare.retryAfterDiskCleanupIfNeeded(
                     log: job.appendLine,
-                    force: true,
+                    run: job.run,
+                    projectRoot: flutterBuildRoot,
+                    env: iosJobEnv,
+                    recentLogText: job.log.join('\n'),
                   );
-                  if (refreshed != null) {
-                    spaceSession = refreshed;
+              if (!podRecovered) {
+                if (failureLogLikelyShowsDiskPressureFailure(
+                  job.log.join('\n'),
+                )) {
+                  await MacDiskSpaceRecovery.appendStorageContextReport(
+                    job.appendLine,
+                    deviceId: deviceId,
+                  );
+                }
+                job.appendLine('✗ CocoaPods 준비 실패');
+                job._setStatus(JobStatus.failed);
+                return false;
+              }
+            }
+            await IosCocoaPodsAutoRepair.patchFlutterIosPodsXcconfig(
+              flutterBuildRoot,
+              log: job.appendLine,
+            );
+            if (spaceSession != null) {
+              await FlutterIosSpaceSafeBuildLink.patchUnsafePathsUnderIosTree(
+                spaceSession,
+                log: job.appendLine,
+              );
+            }
+            if (!speedPlan.skipArtifactPurge) {
+              await purgeIosBuildArtifactsForFreshDeviceInstall(
+                job,
+                flutterBuildRoot,
+              );
+            } else {
+              job.appendLine(
+                '▌ 속도 최적화: `build/ios` 정리 **건너뜀** — 직전 성공 캐시를 그대로 씁니다.',
+              );
+            }
+            await logIosDeviceBuildExpectations(
+              job.appendLine,
+              projectRoot: rootDir,
+              nativeTier: depTier,
+            );
+            final FlutterVersionAlignResult versionAlign =
+                await ensureFlutterReleaseVersionsAligned(
+                  projectRoot: flutterBuildRoot,
+                  platform: FlutterVersionPlatform.ios,
+                  log: job.appendLine,
+                );
+            if (versionAlign.buildNumberRegressed) {
+              job._setStatus(JobStatus.failed);
+              return false;
+            }
+            bool installedOk = false;
+            bool buildDbLockRetried = false;
+            Future<int> runIosReleaseBuild() async {
+              if (spaceSession != null) {
+                await FlutterIosSpaceSafeBuildLink.forceFlutterIosGeneratedPaths(
+                  spaceSession,
+                  log: job.appendLine,
+                );
+              }
+              return _runFlutterIosReleaseBuild(
+                job: job,
+                flutterBin: flutterPath,
+                buildArgs: flutterIosReleaseBuildArgs(
+                  versionAlign.flags,
+                  skipPubDuringBuild: spaceSession != null,
+                ),
+                workingDirectory: flutterBuildRoot,
+                environment: iosJobEnv,
+                forceBashWrapper: useBashWrapperForFlutterBuild,
+              );
+            }
+
+            for (int installAttempt = 0; installAttempt < 2; installAttempt++) {
+              if (installAttempt > 0) {
+                if (!await isSafeFlutterProjectRootForDestructiveIosCommands(
+                  flutterBuildRoot,
+                )) {
+                  job.appendLine(
+                    '▌ 자동 복구(`flutter clean`·`build/ios` 삭제)를 **건너뜁니다**: '
+                    '프로젝트 루트가 안전하게 확인되지 않아 소스 폴더를 보호합니다.',
+                  );
+                  job.appendLine('✗ 설치 실패 (서명 오류 자동 재시도 없음)');
+                  job._setStatus(JobStatus.failed);
+                  return false;
+                }
+                job.appendLine(
+                  '▌ ─── 자동 복구: 설치 서명 오류 → flutter clean + '
+                  '**전체** build/ios 삭제 후 재빌드·재설치 (10~20분 가능) ───',
+                );
+                final Map<String, String> cleanEnv =
+                    await _flutterJobEnvironment(
+                      job,
+                      spaceSession: spaceSession,
+                    );
+                await job.run(
+                  flutterPath,
+                  <String>['clean'],
+                  workingDirectory: flutterBuildRoot,
+                  environment: cleanEnv,
+                );
+                await purgeIosBuildArtifactsForFreshDeviceInstall(
+                  job,
+                  flutterBuildRoot,
+                  mode: IosBuildArtifactPurgeMode.full,
+                );
+              }
+              job.appendLine(
+                spaceSession != null
+                    ? '▌ flutter build ios --release --no-pub (경로 고정 — pub get은 이미 실행됨)'
+                    : '▌ flutter build ios --release',
+              );
+              if (installAttempt == 0) {
+                job.appendLine(
+                  '▌ Xcode 동시 빌드 방지: Delete Fix는 이 Mac에서 iOS 릴리스 빌드를 '
+                  '한 번에 하나만 실행합니다. 다른 재설치가 돌고 있으면 순서대로 대기합니다.',
+                );
+              }
+              final int buildCode = await runIosReleaseBuild();
+              if (buildCode != 0) {
+                final String logJoined = job.log.join('\n');
+                bool recovered = false;
+                if (failureLogLooksLikeImproperlyFormattedDefineFlag(
+                  logJoined,
+                )) {
+                  job.appendLine(
+                    '▌ ─── 자동 복구: define flag → pub get + '
+                    'Generated.xcconfig 경로 패치 후 재빌드 ───',
+                  );
+                  spaceSession ??=
+                      await FlutterIosSpaceSafeBuildLink.prepareSession(
+                        projectRoot: rootDir,
+                        log: job.appendLine,
+                        force: true,
+                      );
+                  if (spaceSession != null) {
                     flutterBuildRoot = spaceSession.safeBuildRoot;
                     await _syncSpaceSafeIosFlutterConfigs(
                       job,
                       flutterPath,
                       spaceSession,
                     );
+                    await FlutterIosSpaceSafeBuildLink.forceFlutterIosGeneratedPaths(
+                      spaceSession,
+                      log: job.appendLine,
+                    );
+                    useBashWrapperForFlutterBuild = true;
+                    await purgeIosBuildArtifactsForFreshDeviceInstall(
+                      job,
+                      flutterBuildRoot,
+                    );
+                    recovered = true;
+                  }
+                } else if (!buildDbLockRetried &&
+                    failureLogLooksLikeXcodeBuildDatabaseLocked(logJoined)) {
+                  job.appendLine('▌ ─── 자동 복구: Xcode build.db locked ───');
+                  buildDbLockRetried = true;
+                  await waitForXcodeBuildDatabaseUnlock(log: job.appendLine);
+                  await purgeIosBuildArtifactsForFreshDeviceInstall(
+                    job,
+                    flutterBuildRoot,
+                  );
+                  recovered = true;
+                } else if (failureLogLooksLikeCocoaPodsMissingOnHost(
+                  logJoined,
+                )) {
+                  job.appendLine(
+                    '▌ ─── 자동 복구: Flutter CocoaPods PATH + pod install + '
+                    'bash 래퍼 빌드 ───',
+                  );
+                  iosJobEnv = await _flutterJobEnvironment(
+                    job,
+                    spaceSession: spaceSession,
+                  );
+                  final FlutterIosCocoaPodsPrepareResult podsRetry =
+                      await FlutterIosCocoaPodsEnv.ensureFlutterWillSeeCocoaPods(
+                        baseEnv: iosJobEnv,
+                        log: job.appendLine,
+                        iosProjectRootForRepair: flutterBuildRoot,
+                      );
+                  iosJobEnv = podsRetry.environment;
+                  useBashWrapperForFlutterBuild = true;
+                  if (await IosCocoaPodsPrepare.ensurePodsInstalled(
+                    log: job.appendLine,
+                    run: job.run,
+                    projectRoot: flutterBuildRoot,
+                    env: iosJobEnv,
+                    repoUpdate: true,
+                  )) {
+                    recovered = true;
+                  }
+                } else if (failureLogLooksLikeShellEnvBashMissing(logJoined)) {
+                  job.appendLine(
+                    '▌ ─── 자동 복구: `env: bash` 오류 → bash 래퍼 빌드 ───',
+                  );
+                  useBashWrapperForFlutterBuild = true;
+                  recovered = true;
+                } else if (await IosBuildAutopilot.tryRecoverBuildFailure(
+                  job: job,
+                  projectRoot: rootDir,
+                  logJoined: logJoined,
+                  siblingSuffix: activeSiblingSuffix,
+                )) {
+                  recovered = true;
+                } else if (await MacDiskSpaceRecovery.shouldAttemptIosDiskRecovery(
+                  logJoined,
+                )) {
+                  if (failureLogLooksLikeSwiftModuleDependencyCascade(
+                        logJoined,
+                      ) &&
+                      !failureLogLooksLikeDiskFull(logJoined)) {
+                    job.appendLine(
+                      '▌ ─── 자동 분석: UIKit·Foundation 모듈 연쇄 오류 → '
+                      'Mac 디스크 여유 부족 가능성 (ModuleCache) ───',
+                    );
+                  }
+                  job.appendLine(
+                    '▌ ─── 자동 복구: 디스크 부족 → Xcode·Flutter 개발 캐시 정리 후 재빌드 ───',
+                  );
+                  final MacDiskCleanupResult cleaned =
+                      await MacDiskSpaceRecovery.runDeveloperCacheCleanup(
+                        log: job.appendLine,
+                        projectBuildRoot: flutterBuildRoot,
+                        preserveSpaceSafeMirrorRoot:
+                            spaceSession?.safeBuildRoot,
+                      );
+                  if (cleaned.availableBytesAfter <
+                      MacDiskSpaceRecovery.minimumBytesForIosBuild) {
+                    job.appendLine(
+                      '▌ ✗ 정리 후에도 여유가 ${MacDiskSpaceRecovery.formatBytesKo(cleaned.availableBytesAfter)} '
+                      '뿐입니다. Mac **저장 공간**을 비운 뒤 「디스크 공간 확보」 또는 재설치하세요.',
+                    );
+                  } else {
+                    if (spaceSession != null &&
+                        FlutterIosSpaceSafeBuildLink.projectPathNeedsSpaceSafeIosBuild(
+                          rootDir,
+                        )) {
+                      final FlutterIosSpaceSafeBuildSession? refreshed =
+                          await FlutterIosSpaceSafeBuildLink.prepareSession(
+                            projectRoot: rootDir,
+                            log: job.appendLine,
+                            force: true,
+                          );
+                      if (refreshed != null) {
+                        spaceSession = refreshed;
+                        flutterBuildRoot = spaceSession.safeBuildRoot;
+                        await _syncSpaceSafeIosFlutterConfigs(
+                          job,
+                          flutterPath,
+                          spaceSession,
+                        );
+                      }
+                    }
+                    await purgeIosBuildArtifactsForFreshDeviceInstall(
+                      job,
+                      flutterBuildRoot,
+                      mode: IosBuildArtifactPurgeMode.full,
+                    );
+                    recovered = true;
                   }
                 }
-                await purgeIosBuildArtifactsForFreshDeviceInstall(
-                  job,
-                  flutterBuildRoot,
-                  mode: IosBuildArtifactPurgeMode.full,
-                );
-                recovered = true;
+                if (recovered) {
+                  final int retryCode = await runIosReleaseBuild();
+                  if (retryCode != 0) {
+                    job.appendLine('✗ 빌드 실패 (exit $retryCode)');
+                    job._setStatus(JobStatus.failed);
+                    return false;
+                  }
+                } else {
+                  if (failureLogLikelyShowsDiskPressureFailure(logJoined)) {
+                    await MacDiskSpaceRecovery.appendStorageContextReport(
+                      job.appendLine,
+                      deviceId: deviceId,
+                    );
+                  }
+                  job.appendLine('✗ 빌드 실패 (exit $buildCode)');
+                  job._setStatus(JobStatus.failed);
+                  return false;
+                }
               }
-            }
-            if (recovered) {
-              final int retryCode = await runIosReleaseBuild();
-              if (retryCode != 0) {
-                job.appendLine('✗ 빌드 실패 (exit $retryCode)');
+              final String appPath =
+                  '$flutterBuildRoot/build/ios/iphoneos/Runner.app';
+              if (!await Directory(appPath).exists()) {
+                job.appendLine('✗ 빌드 결과를 못 찾음: $appPath');
                 job._setStatus(JobStatus.failed);
                 return false;
               }
-            } else {
-              if (failureLogLikelyShowsDiskPressureFailure(logJoined)) {
-                await MacDiskSpaceRecovery.appendStorageContextReport(
-                  job.appendLine,
-                  deviceId: deviceId,
-                );
+              job.appendLine(
+                '▌ ✓ Mac 빌드 완료 — 이제 iPhone에 **복사·설치**합니다 '
+                '(보통 30초~2분 · 10~20분 아님)',
+              );
+              job._iosXcodeBuildFinished = true;
+              job._xcodeBuildFinishedAt = DateTime.now();
+              final int? lastWall =
+                  await IosDeviceRebuildHistory.lastSuccessDurationSeconds(
+                    rootDir,
+                  );
+              final Duration installBudget = Duration(
+                seconds: IosInstallStallGuard.recommendedInstallTimeoutSeconds(
+                  lastSuccessTotalSeconds: lastWall,
+                  tier: job._iosNativeDepTier ?? IosNativeDepTier.medium,
+                ),
+              );
+              job.appendLine(
+                '▌ **문제 해결 AI** 켜짐: 로그를 읽고 **서로 다른** 설치 방법을 '
+                '최대 ${IosInstallAutopilot.maxInstallAttempts}가지까지 자동 시도합니다.',
+              );
+              final String installAttemptId = DateTime.now()
+                  .toUtc()
+                  .microsecondsSinceEpoch
+                  .toString();
+              final String installSourceVersion = await deployLocalVersionLabel(
+                rootDir,
+              );
+              final ({String? bundleId, String? version}) buildIdentity =
+                  await IosFlutterDebugBundleProbe.readIdentity(appPath);
+              await IosBuildInstallHistory.recordStarted(
+                attemptId: installAttemptId,
+                projectRoot: rootDir,
+                bundleId: launchBundleId,
+                deviceId: deviceId,
+                sourceVersion: installSourceVersion,
+                route: 'in_app_flutter_install_autopilot',
+                logPath: 'job:${job.id}',
+              );
+              final int installCode =
+                  await IosInstallAutopilot.runInstallUntilDone(
+                    job: job,
+                    deviceId: deviceId,
+                    deviceDisplayName: deviceDisplayName,
+                    appPath: appPath,
+                    sourceProjectRoot: rootDir,
+                    hardTimeout: installBudget,
+                    bundleId: launchBundleId,
+                    flutterPath: flutterPath,
+                    flutterProjectRoot: flutterBuildRoot,
+                  );
+              await IosBuildInstallHistory.recordInAppInstallFinished(
+                attemptId: installAttemptId,
+                projectRoot: rootDir,
+                bundleId: launchBundleId,
+                deviceId: deviceId,
+                sourceVersion: installSourceVersion,
+                route: 'in_app_flutter_install_autopilot',
+                builtBuild: buildIdentity.version ?? '',
+                exitCode: installCode,
+                cancelled: job.wasCancelled,
+              );
+              if (installCode == 0) {
+                installedOk = true;
+                job.appendLine('✓ 폰에 설치 성공');
+                break;
               }
-              job.appendLine('✗ 빌드 실패 (exit $buildCode)');
+              if (job.wasCancelled) return false;
+              final String logJoined = job.log.join('\n');
+              if (installAttempt == 0 &&
+                  failureLogLooksLikeIosDeviceInstallCodeSignature(logJoined)) {
+                job.appendLine(
+                  '▌ 폰 설치가 코드 서명·무결성 검증으로 거절된 것으로 보입니다. '
+                  '`flutter clean` 과 이전 빌드 산출물을 지운 뒤 한 번 더 시도합니다.',
+                );
+                continue;
+              }
+              job.appendLine('✗ 설치 실패 (exit $installCode)');
+              job._setStatus(JobStatus.failed);
+              return false;
+            }
+            if (!installedOk) {
+              job.appendLine('✗ 설치 실패');
+              job._setStatus(JobStatus.failed);
+              return false;
+            }
+            if (!launchAfter) {
+              job.appendLine('✓ 재설치 완료 (자동 실행 안 함)');
+              job._setStatus(JobStatus.success);
+              return true;
+            }
+            job.appendLine(
+              '▌ 자동 실행 시도 (폰이 잠겨 있으면 실패할 수 있어요). '
+              '`devicectl … launch` 는 출력 없이 **수십 초** 걸릴 수 있어요 — '
+              '방금 단계는 **설치가 아니라 실행**입니다.',
+            );
+            final int launchCode = await job.run('xcrun', <String>[
+              'devicectl',
+              'device',
+              'process',
+              'launch',
+              '--device',
+              deviceId,
+              launchBundleId,
+            ], silencePhase: JobSilencePhase.phoneLaunch);
+            if (job.wasCancelled) return false;
+            if (launchCode == 0) {
+              job.appendLine('✓ 재설치 + 자동 실행 완료');
+              job._setStatus(JobStatus.success);
+              return true;
+            }
+            final bool phoneLocked = failureLogLooksLikePhoneLockedAtLaunch(
+              job.log.join('\n'),
+            );
+            job.appendLine(
+              phoneLocked
+                  ? '⚠ 설치는 성공했지만 자동 실행 실패 — 폰이 잠겨 있어요. 폰 화면을 켜고 잠금 해제 후 「실행」 버튼을 누르세요.'
+                  : '⚠ 설치는 성공했지만 자동 실행 실패 (exit $launchCode).',
+            );
+            job.setFailureActions(<JobAction>[
+              JobAction(
+                label: '다시 실행 시도',
+                tag: 'job_retry_launch',
+                run: () async {
+                  await Process.run('xcrun', <String>[
+                    'devicectl',
+                    'device',
+                    'process',
+                    'launch',
+                    '--device',
+                    deviceId,
+                    launchBundleId,
+                  ]);
+                },
+              ),
+              ...job.failureActions,
+            ]);
+            job._setStatus(JobStatus.failed);
+            return false;
+          } catch (e) {
+            job.appendLine('✗ 예외: $e');
+            job._setStatus(JobStatus.failed);
+            return false;
+          }
+        }
+
+        bool ok;
+        final String? rawSuffix = siblingBundleSuffix?.trim();
+        if (rawSuffix != null && rawSuffix.isNotEmpty) {
+          if (!isValidSiblingBundleSuffix(rawSuffix)) {
+            job.appendLine('✗ 별도 앱 접미사는 영문으로 시작하고 영문·숫자만(총 1~24자) 써 주세요.');
+            job._setStatus(JobStatus.failed);
+            return false;
+          }
+          final String? pbxNow = await readFlutterIosRunnerBundleId(rootDir);
+          final SiblingBundleIdPatchPlan preview = planSiblingBundleIdPatch(
+            currentInPbx: pbxNow ?? effectiveBundleId,
+            suffixSegment: rawSuffix,
+            hintBundleId: effectiveBundleId,
+          );
+          job.appendLine(
+            '▌ 별도 앱 설치: Runner 번들 ID를 잠시 `${preview.buildBundleId}` 로 '
+            '바꿉니다. 끝나면 `project.pbxproj` 는 자동으로 원래대로 돌아갑니다.',
+          );
+          if (bundleIdLooksLikeDoubledSiblingSuffix(pbxNow ?? '', rawSuffix)) {
+            job.appendLine(
+              '▌ 자동: project.pbxproj 에 접미사가 **중복**되어 있어 '
+              '한 번만 쓰도록 정리한 뒤 빌드합니다.',
+            );
+          }
+          job.appendLine(
+            '▌ Apple 개발자 포털/프로비저닝에 새 번들이 없으면 서명 단계에서 '
+            '실패할 수 있어요.',
+          );
+          try {
+            ok = await withFlutterIosSiblingBundleId<bool>(
+              projectRoot: rootDir,
+              baseBundleId: effectiveBundleId,
+              suffixSegment: rawSuffix,
+              log: job.appendLine,
+              work: runOnce,
+            );
+          } catch (e) {
+            if (failureMessageLooksLikeBundleIdPatchNoMatch(e)) {
+              job.appendLine(
+                '▌ ─── 자동 복구: 번들 ID 패치 불일치 → 덮어쓰기(접미사 없음) 재시도 ───',
+              );
+              job.appendLine(
+                '▌ 원인: 백업 복구·별도 앱 접미사가 겹치면 `.접미사.접미사` 패치가 '
+                '실패할 수 있어요. 같은 ID로 다시 빌드합니다.',
+              );
+              ok = await runOnce(effectiveBundleId);
+            } else {
+              job.appendLine('✗ Runner 번들 ID 패치 실패: $e');
               job._setStatus(JobStatus.failed);
               return false;
             }
           }
-          final String appPath =
-              '$flutterBuildRoot/build/ios/iphoneos/Runner.app';
-          if (!await Directory(appPath).exists()) {
-            job.appendLine('✗ 빌드 결과를 못 찾음: $appPath');
-            job._setStatus(JobStatus.failed);
-            return false;
-          }
-          job.appendLine(
-            '▌ ✓ Mac 빌드 완료 — 이제 iPhone에 **복사·설치**합니다 '
-            '(보통 30초~2분 · 10~20분 아님)',
-          );
-          job._iosXcodeBuildFinished = true;
-          job._xcodeBuildFinishedAt = DateTime.now();
-          final int? lastWall =
-              await IosDeviceRebuildHistory.lastSuccessDurationSeconds(rootDir);
-          final Duration installBudget = Duration(
-            seconds: IosInstallStallGuard.recommendedInstallTimeoutSeconds(
-              lastSuccessTotalSeconds: lastWall,
-              tier: job._iosNativeDepTier ?? IosNativeDepTier.medium,
-            ),
-          );
-          job.appendLine(
-            '▌ **문제 해결 AI** 켜짐: 로그를 읽고 **서로 다른** 설치 방법을 '
-            '최대 ${IosInstallAutopilot.maxInstallAttempts}가지까지 자동 시도합니다.',
-          );
-          final int installCode = await IosInstallAutopilot.runInstallUntilDone(
-            job: job,
-            deviceId: deviceId,
-            deviceDisplayName: deviceDisplayName,
-            appPath: appPath,
-            sourceProjectRoot: rootDir,
-            hardTimeout: installBudget,
-            bundleId: launchBundleId,
-            flutterPath: flutterPath,
-            flutterProjectRoot: flutterBuildRoot,
-          );
-          if (installCode == 0) {
-            installedOk = true;
-            job.appendLine('✓ 폰에 설치 성공');
-            break;
-          }
-          if (job.wasCancelled) return false;
-          final String logJoined = job.log.join('\n');
-          if (installAttempt == 0 &&
-              failureLogLooksLikeIosDeviceInstallCodeSignature(logJoined)) {
-            job.appendLine(
-              '▌ 폰 설치가 코드 서명·무결성 검증으로 거절된 것으로 보입니다. '
-              '`flutter clean` 과 이전 빌드 산출물을 지운 뒤 한 번 더 시도합니다.',
-            );
-            continue;
-          }
-          job.appendLine('✗ 설치 실패 (exit $installCode)');
-          job._setStatus(JobStatus.failed);
-          return false;
-        }
-        if (!installedOk) {
-          job.appendLine('✗ 설치 실패');
-          job._setStatus(JobStatus.failed);
-          return false;
-        }
-        if (!launchAfter) {
-          job.appendLine('✓ 재설치 완료 (자동 실행 안 함)');
-          job._setStatus(JobStatus.success);
-          return true;
-        }
-        job.appendLine(
-          '▌ 자동 실행 시도 (폰이 잠겨 있으면 실패할 수 있어요). '
-          '`devicectl … launch` 는 출력 없이 **수십 초** 걸릴 수 있어요 — '
-          '방금 단계는 **설치가 아니라 실행**입니다.',
-        );
-        final int launchCode = await job.run(
-          'xcrun',
-          <String>[
-            'devicectl',
-            'device',
-            'process',
-            'launch',
-            '--device',
-            deviceId,
-            launchBundleId,
-          ],
-          silencePhase: JobSilencePhase.phoneLaunch,
-        );
-        if (job.wasCancelled) return false;
-        if (launchCode == 0) {
-          job.appendLine('✓ 재설치 + 자동 실행 완료');
-          job._setStatus(JobStatus.success);
-          return true;
-        }
-        final bool phoneLocked = failureLogLooksLikePhoneLockedAtLaunch(
-          job.log.join('\n'),
-        );
-        job.appendLine(phoneLocked
-            ? '⚠ 설치는 성공했지만 자동 실행 실패 — 폰이 잠겨 있어요. 폰 화면을 켜고 잠금 해제 후 「실행」 버튼을 누르세요.'
-            : '⚠ 설치는 성공했지만 자동 실행 실패 (exit $launchCode).');
-        job.setFailureActions(<JobAction>[
-          JobAction(
-            label: '다시 실행 시도',
-            tag: 'job_retry_launch',
-            run: () async {
-              await Process.run('xcrun', <String>[
-                'devicectl',
-                'device',
-                'process',
-                'launch',
-                '--device',
-                deviceId,
-                launchBundleId,
-              ]);
-            },
-          ),
-          ...job.failureActions,
-        ]);
-        job._setStatus(JobStatus.failed);
-        return false;
-      } catch (e) {
-        job.appendLine('✗ 예외: $e');
-        job._setStatus(JobStatus.failed);
-        return false;
-      }
-    }
-
-    bool ok;
-    final String? rawSuffix = siblingBundleSuffix?.trim();
-    if (rawSuffix != null && rawSuffix.isNotEmpty) {
-      if (!isValidSiblingBundleSuffix(rawSuffix)) {
-        job.appendLine(
-          '✗ 별도 앱 접미사는 영문으로 시작하고 영문·숫자만(총 1~24자) 써 주세요.',
-        );
-        job._setStatus(JobStatus.failed);
-        return false;
-      }
-      final String? pbxNow = await readFlutterIosRunnerBundleId(rootDir);
-      final SiblingBundleIdPatchPlan preview = planSiblingBundleIdPatch(
-        currentInPbx: pbxNow ?? effectiveBundleId,
-        suffixSegment: rawSuffix,
-        hintBundleId: effectiveBundleId,
-      );
-      job.appendLine(
-        '▌ 별도 앱 설치: Runner 번들 ID를 잠시 `${preview.buildBundleId}` 로 '
-        '바꿉니다. 끝나면 `project.pbxproj` 는 자동으로 원래대로 돌아갑니다.',
-      );
-      if (bundleIdLooksLikeDoubledSiblingSuffix(
-        pbxNow ?? '',
-        rawSuffix,
-      )) {
-        job.appendLine(
-          '▌ 자동: project.pbxproj 에 접미사가 **중복**되어 있어 '
-          '한 번만 쓰도록 정리한 뒤 빌드합니다.',
-        );
-      }
-      job.appendLine(
-        '▌ Apple 개발자 포털/프로비저닝에 새 번들이 없으면 서명 단계에서 '
-        '실패할 수 있어요.',
-      );
-      try {
-        ok = await withFlutterIosSiblingBundleId<bool>(
-          projectRoot: rootDir,
-          baseBundleId: effectiveBundleId,
-          suffixSegment: rawSuffix,
-          log: job.appendLine,
-          work: runOnce,
-        );
-      } catch (e) {
-        if (failureMessageLooksLikeBundleIdPatchNoMatch(e)) {
-          job.appendLine(
-            '▌ ─── 자동 복구: 번들 ID 패치 불일치 → 덮어쓰기(접미사 없음) 재시도 ───',
-          );
-          job.appendLine(
-            '▌ 원인: 백업 복구·별도 앱 접미사가 겹치면 `.접미사.접미사` 패치가 '
-            '실패할 수 있어요. 같은 ID로 다시 빌드합니다.',
-          );
-          ok = await runOnce(effectiveBundleId);
         } else {
-          job.appendLine('✗ Runner 번들 ID 패치 실패: $e');
-          job._setStatus(JobStatus.failed);
-          return false;
+          ok = await runOnce(effectiveBundleId);
         }
-      }
-    } else {
-      ok = await runOnce(effectiveBundleId);
-    }
-    if (ok && job.finishedAt != null) {
-      await IosDeviceRebuildHistory.recordSuccessWallClock(
-        projectRoot: rootDir,
-        wall: job.finishedAt!.difference(job.startedAt),
-        append: job.appendLine,
-      );
-      await IosBuildAutopilot.onRebuildSuccess(
-        logJoined: job.log.join('\n'),
-        siblingSuffix: activeSiblingSuffix,
-      );
-      final String deployedVer = await deployLocalVersionLabel(rootDir);
-      await DeployTrackStore.instance.recordDeploy(
-        projectRoot: rootDir,
-        platform: DeployPlatform.iphone,
-        localVersionLabel: deployedVer,
-        bundleId: effectiveBundleId,
-        sourceModifiedAt: await deploySourceModifiedAt(rootDir),
-        success: true,
-        routeLabel: job.log.join('\n').contains('Terminal')
-            ? 'terminal'
-            : 'in_app',
-      );
-    }
-    return ok;
+        if (ok && job.finishedAt != null) {
+          await IosDeviceRebuildHistory.recordSuccessWallClock(
+            projectRoot: rootDir,
+            wall: job.finishedAt!.difference(job.startedAt),
+            append: job.appendLine,
+          );
+          await IosBuildAutopilot.onRebuildSuccess(
+            logJoined: job.log.join('\n'),
+            siblingSuffix: activeSiblingSuffix,
+          );
+          final String deployedVer = await deployLocalVersionLabel(rootDir);
+          await DeployTrackStore.instance.recordDeploy(
+            projectRoot: rootDir,
+            platform: DeployPlatform.iphone,
+            localVersionLabel: deployedVer,
+            bundleId: effectiveBundleId,
+            sourceModifiedAt: await deploySourceModifiedAt(rootDir),
+            success: true,
+            routeLabel: job.log.join('\n').contains('Terminal')
+                ? 'terminal'
+                : 'in_app',
+          );
+        }
+        return ok;
       });
     } finally {
       if (quietCoreDevice) {
@@ -2025,7 +2079,8 @@ class InstallerPipeline {
       return false;
     }
 
-    final Job job = attachJob ??
+    final Job job =
+        attachJob ??
         JobController.instance.add(
           title: '네이티브 iOS 빌드',
           subtitle: projectRoot.split('/').last,
@@ -2046,9 +2101,9 @@ class InstallerPipeline {
     );
     final IosHeavyJobBlock? commaBlock =
         IosHeavyJobGuard.blockNewJobIfCommaRebuildRunning(
-      projectRoot: gateRoot,
-      exceptJobId: job.id,
-    );
+          projectRoot: gateRoot,
+          exceptJobId: job.id,
+        );
     if (commaBlock != null) {
       job.appendLine('✗ ${commaBlock.reasonKo}');
       job._setStatus(JobStatus.failed);
@@ -2059,23 +2114,21 @@ class InstallerPipeline {
     if (routeBundle.isNotEmpty) {
       final IosBuildRouteDecision routeDecision =
           await IosBuildRouteCoordinator.requestBeforeInAppBuild(
-        projectRoot: gateRoot,
-        bundleId: routeBundle,
-        deviceId: deviceId,
-        deviceNameHint: deviceDisplayName,
-        siblingBundleSuffix: siblingBundleSuffix,
-        wirelessDeploy: wirelessDeploy,
-        attachJob: job,
-      );
+            projectRoot: gateRoot,
+            bundleId: routeBundle,
+            deviceId: deviceId,
+            deviceNameHint: deviceDisplayName,
+            siblingBundleSuffix: siblingBundleSuffix,
+            wirelessDeploy: wirelessDeploy,
+            attachJob: job,
+          );
       if (routeDecision == IosBuildRouteDecision.cancelled) {
         job.appendLine('✗ 빌드 방식 선택에서 취소되었습니다.');
         job._setStatus(JobStatus.cancelled);
         return false;
       }
       if (routeDecision == IosBuildRouteDecision.routedToTerminal) {
-        job.appendLine(
-          '▌ **Terminal** 대기열로 네이티브 iOS 빌드·설치합니다.',
-        );
+        job.appendLine('▌ **Terminal** 대기열로 네이티브 iOS 빌드·설치합니다.');
         return await waitForJobFinished(job);
       }
     }
@@ -2094,12 +2147,9 @@ class InstallerPipeline {
     ]);
     try {
       job.appendLine('▌ 소스 루트: $projectRoot');
-      final NativeXcodeLayout? layout =
-          discoverNativeXcodeLayout(projectRoot);
+      final NativeXcodeLayout? layout = discoverNativeXcodeLayout(projectRoot);
       if (layout == null) {
-        job.appendLine(
-          '✗ 이 폴더 바로 아래에서 .xcodeproj 또는 .xcworkspace 를 찾지 못했어요.',
-        );
+        job.appendLine('✗ 이 폴더 바로 아래에서 .xcodeproj 또는 .xcworkspace 를 찾지 못했어요.');
         job._setStatus(JobStatus.failed);
         return false;
       }
@@ -2108,8 +2158,10 @@ class InstallerPipeline {
         workingDirectory: projectRoot,
         layout: xl,
       );
-      final String? scheme =
-          pickSchemeName(schemes, productHint: productNameGuess);
+      final String? scheme = pickSchemeName(
+        schemes,
+        productHint: productNameGuess,
+      );
       if (scheme == null || scheme.isEmpty) {
         job.appendLine('✗ xcodebuild 가 scheme 목록을 주지 않았어요.');
         job._setStatus(JobStatus.failed);
@@ -2118,11 +2170,11 @@ class InstallerPipeline {
 
       final IosXcodeSigningEnsureResult signingEnsure =
           await IosXcodeSigningAutofix.ensure(
-        projectRoot: projectRoot,
-        bundleIdentifierHint: bundleIdGuess,
-        productNameHint: productNameGuess,
-        log: job.appendLine,
-      );
+            projectRoot: projectRoot,
+            bundleIdentifierHint: bundleIdGuess,
+            productNameHint: productNameGuess,
+            log: job.appendLine,
+          );
       if (!signingEnsure.ready) {
         job.appendLine(
           '✗ 네이티브 Xcode **서명·번들 ID** 자동 점검 실패. '
@@ -2148,8 +2200,9 @@ class InstallerPipeline {
           job._setStatus(JobStatus.failed);
           return false;
         }
-        final Directory dd =
-            Directory(derivedDataPathForDeleteFix(projectRoot));
+        final Directory dd = Directory(
+          derivedDataPathForDeleteFix(projectRoot),
+        );
         final String? appPath = await findNewestAppUnder(dd);
         if (appPath == null) {
           job.appendLine('✗ 빌드된 .app 을 찾지 못했어요.');
@@ -2158,13 +2211,30 @@ class InstallerPipeline {
         }
         job.appendLine('▌ 빌드 결과: $appPath');
         final String? plistBid = await readIosAppBundleIdentifier(appPath);
-        final String launchBid =
-            (plistBid ?? effectiveBundleGuess).trim();
+        final String launchBid = (plistBid ?? effectiveBundleGuess).trim();
         if (launchBid.isEmpty) {
           job.appendLine('✗ Info.plist 에서 CFBundleIdentifier 를 읽지 못했어요.');
           job._setStatus(JobStatus.failed);
           return false;
         }
+        final String installAttemptId = DateTime.now()
+            .toUtc()
+            .microsecondsSinceEpoch
+            .toString();
+        final String installSourceVersion = await deployLocalVersionLabel(
+          projectRoot,
+        );
+        final ({String? bundleId, String? version}) buildIdentity =
+            await IosFlutterDebugBundleProbe.readIdentity(appPath);
+        await IosBuildInstallHistory.recordStarted(
+          attemptId: installAttemptId,
+          projectRoot: projectRoot,
+          bundleId: launchBid,
+          deviceId: deviceId,
+          sourceVersion: installSourceVersion,
+          route: 'in_app_native_xcode_devicectl',
+          logPath: 'job:${job.id}',
+        );
         final int installCode = await job.run('xcrun', <String>[
           'devicectl',
           'device',
@@ -2174,6 +2244,17 @@ class InstallerPipeline {
           deviceId,
           appPath,
         ]);
+        await IosBuildInstallHistory.recordInAppInstallFinished(
+          attemptId: installAttemptId,
+          projectRoot: projectRoot,
+          bundleId: launchBid,
+          deviceId: deviceId,
+          sourceVersion: installSourceVersion,
+          route: 'in_app_native_xcode_devicectl',
+          builtBuild: buildIdentity.version ?? '',
+          exitCode: installCode,
+          cancelled: job.wasCancelled,
+        );
         if (installCode != 0) {
           if (job.wasCancelled) return false;
           job.appendLine('✗ 설치 실패 (exit $installCode)');
@@ -2217,9 +2298,7 @@ class InstallerPipeline {
           return false;
         }
         if (!isValidSiblingBundleSuffix(rawSuffix)) {
-          job.appendLine(
-            '✗ 별도 앱 접미사는 영문으로 시작하고 영문·숫자만(총 1~24자) 써 주세요.',
-          );
+          job.appendLine('✗ 별도 앱 접미사는 영문으로 시작하고 영문·숫자만(총 1~24자) 써 주세요.');
           job._setStatus(JobStatus.failed);
           return false;
         }
@@ -2253,9 +2332,7 @@ class InstallerPipeline {
           );
         } catch (e) {
           if (failureMessageLooksLikeBundleIdPatchNoMatch(e)) {
-            job.appendLine(
-              '▌ ─── 자동 복구: 번들 ID 패치 불일치 → 덮어쓰기(접미사 없음) ───',
-            );
+            job.appendLine('▌ ─── 자동 복구: 번들 ID 패치 불일치 → 덮어쓰기(접미사 없음) ───');
             return buildInstallLaunch();
           }
           job.appendLine('✗ 번들 id 패치 실패: $e');
@@ -2319,7 +2396,12 @@ class InstallerPipeline {
 
   Future<String> _unzipIpa(String ipaPath, Job job) async {
     final tmp = await Directory.systemTemp.createTemp('deletefix_ipa_');
-    final code = await job.run('unzip', <String>['-q', ipaPath, '-d', tmp.path]);
+    final code = await job.run('unzip', <String>[
+      '-q',
+      ipaPath,
+      '-d',
+      tmp.path,
+    ]);
     if (code != 0) {
       throw Exception('unzip failed (exit $code)');
     }
@@ -2353,38 +2435,37 @@ Future<int> _runFlutterIosReleaseBuild({
 }) async {
   final FlutterIosCocoaPodsPrepareResult prep =
       await FlutterIosCocoaPodsEnv.ensureFlutterWillSeeCocoaPods(
-    baseEnv: environment,
-    log: job.appendLine,
-    allowWrapperHint: !forceBashWrapper,
-    iosProjectRootForRepair: workingDirectory,
-  );
+        baseEnv: environment,
+        log: job.appendLine,
+        allowWrapperHint: !forceBashWrapper,
+        iosProjectRootForRepair: workingDirectory,
+      );
   final Map<String, String> env = prep.environment;
   // GUI apps: always prefer bash wrapper so `flutter` inherits a Terminal-like PATH.
-  var useWrapper = forceBashWrapper ||
+  var useWrapper =
+      forceBashWrapper ||
       prep.needsBashWrapperForFlutter ||
       !prep.probe.flutterWillAccept;
 
-  Future<int> runOnce() => IosBuildSerialGate.run<int>(
-        () async {
-          if (useWrapper) {
-            return FlutterIosCocoaPodsEnv.runViaBashWrapper(
-              run: job.run,
-              executable: flutterBin,
-              arguments: buildArgs,
-              workingDirectory: workingDirectory,
-              environment: env,
-              log: job.appendLine,
-            );
-          }
-          return job.run(
-            flutterBin,
-            buildArgs,
-            workingDirectory: workingDirectory,
-            environment: env,
-            silencePhase: JobSilencePhase.iosCompile,
-          );
-        },
+  Future<int> runOnce() => IosBuildSerialGate.run<int>(() async {
+    if (useWrapper) {
+      return FlutterIosCocoaPodsEnv.runViaBashWrapper(
+        run: job.run,
+        executable: flutterBin,
+        arguments: buildArgs,
+        workingDirectory: workingDirectory,
+        environment: env,
+        log: job.appendLine,
       );
+    }
+    return job.run(
+      flutterBin,
+      buildArgs,
+      workingDirectory: workingDirectory,
+      environment: env,
+      silencePhase: JobSilencePhase.iosCompile,
+    );
+  });
 
   int code = await runOnce();
   if (code != 0) {
@@ -2396,9 +2477,7 @@ Future<int> _runFlutterIosReleaseBuild({
       useWrapper = true;
       code = await runOnce();
     } else if (failureLogLooksLikeCocoaPodsMissingOnHost(logJoined)) {
-      job.appendLine(
-        '▌ ─── 자동 복구: CocoaPods detect→repair + bash 래퍼 재시도 ───',
-      );
+      job.appendLine('▌ ─── 자동 복구: CocoaPods detect→repair + bash 래퍼 재시도 ───');
       final String? podBin = env['DELETE_FIX_POD_EXECUTABLE'];
       if (podBin != null) {
         await IosCocoaPodsAutoRepair.runAggressiveRepair(
@@ -2469,7 +2548,8 @@ Future<String> _resolveFlutterBin(Job job) async {
     if (await File(p).exists()) return p;
   }
   job.appendLine(
-      '✗ `flutter` 실행파일을 PATH에서 찾지 못했어요. /opt/homebrew/bin 또는 /usr/local/bin에 심볼릭 링크가 있는지 확인해주세요.');
+    '✗ `flutter` 실행파일을 PATH에서 찾지 못했어요. /opt/homebrew/bin 또는 /usr/local/bin에 심볼릭 링크가 있는지 확인해주세요.',
+  );
   throw Exception('flutter not found');
 }
 
@@ -2623,11 +2703,7 @@ Future<String?> readPubspecPackageName(String projectRoot) async {
     for (final String line in await f.readAsLines()) {
       final String t = line.trimLeft();
       if (t.startsWith('name:')) {
-        return t
-            .substring(5)
-            .trim()
-            .replaceAll('"', '')
-            .replaceAll("'", '');
+        return t.substring(5).trim().replaceAll('"', '').replaceAll("'", '');
       }
     }
   } catch (_) {}
@@ -2635,14 +2711,14 @@ Future<String?> readPubspecPackageName(String projectRoot) async {
 }
 
 Future<String?> tryResolveFlutterRootSiblingOfAppBundle(
-    String appBundlePath) async {
+  String appBundlePath,
+) async {
   final Directory parent = Directory(File(appBundlePath).parent.path);
   if (!await parent.exists()) return null;
   final String? wantName = await readPubspecPackageName(appBundlePath);
   final List<String> genericHits = <String>[];
   try {
-    await for (final FileSystemEntity e
-        in parent.list(followLinks: false)) {
+    await for (final FileSystemEntity e in parent.list(followLinks: false)) {
       if (e is! Directory) continue;
       if (e.path.toLowerCase().endsWith('.app')) continue;
       if (!await File('${e.path}/pubspec.yaml').exists()) continue;
@@ -2659,7 +2735,8 @@ Future<String?> tryResolveFlutterRootSiblingOfAppBundle(
 }
 
 Future<String?> tryResolveFlutterRootWalkParentsMatchingPackage(
-    String appBundlePath) async {
+  String appBundlePath,
+) async {
   final String? want = await readPubspecPackageName(appBundlePath);
   if (want == null) return null;
   Directory d = Directory(File(appBundlePath).parent.path);
@@ -2695,7 +2772,9 @@ Future<String?> resolveFlutterIosProjectRootForBuild(String raw) async {
   if (fromMac != null) return fromMac;
   final String? fromIos = inferFlutterProjectRootFromIosDeviceBundle(appHost);
   if (fromIos != null) return fromIos;
-  final String? sibling = await tryResolveFlutterRootSiblingOfAppBundle(appHost);
+  final String? sibling = await tryResolveFlutterRootSiblingOfAppBundle(
+    appHost,
+  );
   if (sibling != null) return sibling;
   return tryResolveFlutterRootWalkParentsMatchingPackage(appHost);
 }
@@ -2704,16 +2783,15 @@ Future<void> purgeIosBuildArtifactsForFreshDeviceInstall(
   Job job,
   String rootDir, {
   IosBuildArtifactPurgeMode mode = IosBuildArtifactPurgeMode.incremental,
-}) =>
-    purgeIosBuildArtifacts(job.appendLine, rootDir, mode: mode);
+}) => purgeIosBuildArtifacts(job.appendLine, rootDir, mode: mode);
 
 Future<int> _flutterBuildMacosReleaseJob(Job job, String projectRoot) async {
   final FlutterVersionAlignResult versionAlign =
       await ensureFlutterReleaseVersionsAligned(
-    projectRoot: projectRoot,
-    platform: FlutterVersionPlatform.macos,
-    log: job.appendLine,
-  );
+        projectRoot: projectRoot,
+        platform: FlutterVersionPlatform.macos,
+        log: job.appendLine,
+      );
   if (versionAlign.buildNumberRegressed) {
     job._setStatus(JobStatus.failed);
     return -1;
@@ -2739,10 +2817,7 @@ Future<String?> rebuildMacReleaseOnly({
     subtitle: projectRoot.split('/').last,
   );
   job.setRetrySpec(
-    JobRetrySpec(
-      kind: JobRetryKind.macRebuild,
-      projectRoot: projectRoot,
-    ),
+    JobRetrySpec(kind: JobRetryKind.macRebuild, projectRoot: projectRoot),
   );
   job.setFailureActions(<JobAction>[
     JobAction(
@@ -2761,9 +2836,9 @@ Future<String?> rebuildMacReleaseOnly({
   try {
     final TerminalOnlyMacBuildRoute terminalRoute =
         await TerminalOnlyMacBuildRouter.routeMacBuild(
-      projectRoot: projectRoot,
-      log: job.appendLine,
-    );
+          projectRoot: projectRoot,
+          log: job.appendLine,
+        );
     if (terminalRoute == TerminalOnlyMacBuildRoute.routedToTerminal) {
       job._setStatus(JobStatus.success);
       return TerminalOnlyBuildPolicy.launchedInTerminalSentinel;
@@ -2791,9 +2866,7 @@ Future<String?> rebuildMacReleaseOnly({
       return null;
     }
     job.appendLine('✓ 새 빌드: $rebuilt');
-    job.appendLine(
-      '▌ Mac 탭에서 초록 카드의 「실행」을 누르거나, 아래 버튼으로 바로 띄우세요.',
-    );
+    job.appendLine('▌ Mac 탭에서 초록 카드의 「실행」을 누르거나, 아래 버튼으로 바로 띄우세요.');
     job.setFailureActions(<JobAction>[
       JobAction(
         label: '방금 빌드 실행 (로그)',
@@ -2866,10 +2939,10 @@ Future<String?> rebuildNativeAppleMacReleaseOnly({
   try {
     final TerminalOnlyMacBuildRoute terminalRoute =
         await TerminalOnlyMacBuildRouter.routeMacBuild(
-      projectRoot: project.rootPath,
-      project: project,
-      log: job.appendLine,
-    );
+          projectRoot: project.rootPath,
+          project: project,
+          log: job.appendLine,
+        );
     if (terminalRoute == TerminalOnlyMacBuildRoute.routedToTerminal) {
       job._setStatus(JobStatus.success);
       return TerminalOnlyBuildPolicy.launchedInTerminalSentinel;
@@ -2878,9 +2951,7 @@ Future<String?> rebuildNativeAppleMacReleaseOnly({
       job._setStatus(JobStatus.failed);
       return null;
     }
-    job.appendLine(
-      '▌ xcodebuild · macOS Release (워크스페이스/프로젝트 자동 탐지)',
-    );
+    job.appendLine('▌ xcodebuild · macOS Release (워크스페이스/프로젝트 자동 탐지)');
     if (project.recentMacAppPath != null) {
       job.appendLine('   (Mac 탭 캐시 경로 참고: ${project.recentMacAppPath})');
     }
@@ -2888,8 +2959,10 @@ Future<String?> rebuildNativeAppleMacReleaseOnly({
       workingDirectory: project.rootPath,
       layout: layout,
     );
-    final String? scheme =
-        pickSchemeName(schemes, productHint: project.productName);
+    final String? scheme = pickSchemeName(
+      schemes,
+      productHint: project.productName,
+    );
     if (scheme == null || scheme.isEmpty) {
       job.appendLine('✗ scheme 목록을 가져오지 못했어요.');
       job._setStatus(JobStatus.failed);
@@ -2907,8 +2980,9 @@ Future<String?> rebuildNativeAppleMacReleaseOnly({
       job._setStatus(JobStatus.failed);
       return null;
     }
-    final Directory dd =
-        Directory(derivedDataPathForDeleteFix(project.rootPath));
+    final Directory dd = Directory(
+      derivedDataPathForDeleteFix(project.rootPath),
+    );
     String? rebuilt = await findNewestMacAppUnder(dd);
     if (rebuilt == null) {
       job.appendLine('✗ 빌드된 macOS .app 을 DerivedData 출력에서 찾지 못했어요.');
@@ -2923,9 +2997,7 @@ Future<String?> rebuildNativeAppleMacReleaseOnly({
         'iPhone 탭 → **재설치** 또는 아래 「Finder에서 .app」 후 Xcode ▶ Run.',
       );
     } else {
-      job.appendLine(
-        '▌ Mac에서 앱을 실행합니다…',
-      );
+      job.appendLine('▌ Mac에서 앱을 실행합니다…');
       unawaited(launchMacApp(rebuilt));
     }
     job.setFailureActions(<JobAction>[
@@ -2942,9 +3014,7 @@ Future<String?> rebuildNativeAppleMacReleaseOnly({
           label: 'iPhone 탭에서 재설치 안내',
           tag: 'mac_native_rebuild_ios_hint',
           run: () async {
-            job.appendLine(
-              '▌ 같은 프로젝트를 iPhone 탭에서 고르고 「재설치」를 누르세요.',
-            );
+            job.appendLine('▌ 같은 프로젝트를 iPhone 탭에서 고르고 「재설치」를 누르세요.');
           },
         ),
       JobAction(
@@ -2986,7 +3056,8 @@ Future<String?> rebuildMacAndLaunch({
   required String expectedBundlePath,
   Job? attachJob,
 }) async {
-  final job = attachJob ??
+  final job =
+      attachJob ??
       JobController.instance.add(
         title: 'Mac 재빌드 + 실행',
         subtitle: projectRoot.split('/').last,
@@ -3006,9 +3077,9 @@ Future<String?> rebuildMacAndLaunch({
   try {
     final TerminalOnlyMacBuildRoute terminalRoute =
         await TerminalOnlyMacBuildRouter.routeMacBuild(
-      projectRoot: projectRoot,
-      log: job.appendLine,
-    );
+          projectRoot: projectRoot,
+          log: job.appendLine,
+        );
     if (terminalRoute == TerminalOnlyMacBuildRoute.routedToTerminal) {
       job._setStatus(JobStatus.success);
       return TerminalOnlyBuildPolicy.launchedInTerminalSentinel;
@@ -3060,8 +3131,7 @@ Future<String?> rebuildMacAndLaunch({
 /// Release/`. We don't assume the bundle name matches the project folder —
 /// it doesn't, e.g. `mobile/` → `6 VPN Blocker.app`.
 Future<String?> _findFreshMacApp(String projectRoot, Job job) async {
-  final dir = Directory(
-      '$projectRoot/build/macos/Build/Products/Release');
+  final dir = Directory('$projectRoot/build/macos/Build/Products/Release');
   if (!await dir.exists()) {
     job.appendLine('✗ 빌드 결과 폴더 없음: ${dir.path}');
     return null;
@@ -3164,8 +3234,9 @@ Future<void> runDroppedCommandScript(String path) async {
     }
     final cwd = file.parent.path;
     job.appendLine('▌ bash 실행 — 출력은 여기로만 (Terminal 창 안 띄움)');
-    final code =
-        await job.run('/bin/bash', <String>[path], workingDirectory: cwd);
+    final code = await job.run('/bin/bash', <String>[
+      path,
+    ], workingDirectory: cwd);
     if (code == 0) {
       job.appendLine('✓ 스크립트 완료');
       job._setStatus(JobStatus.success);
@@ -3218,17 +3289,11 @@ Future<void> _openNativeOrFlutterXcode(String projectRoot) async {
   }
   final NativeXcodeLayout? layout = discoverNativeXcodeLayout(projectRoot);
   if (layout?.workspacePath != null) {
-    await Process.run(
-      'open',
-      <String>['-a', 'Xcode', layout!.workspacePath!],
-    );
+    await Process.run('open', <String>['-a', 'Xcode', layout!.workspacePath!]);
     return;
   }
   if (layout?.projectPath != null) {
-    await Process.run(
-      'open',
-      <String>['-a', 'Xcode', layout!.projectPath!],
-    );
+    await Process.run('open', <String>['-a', 'Xcode', layout!.projectPath!]);
     return;
   }
   await Process.run('open', <String>[projectRoot]);
@@ -3280,8 +3345,7 @@ class IosPodMinRecovery {
     }
 
     final String joined = failedJob.log.join('\n');
-    final String minIos =
-        extractRequiredIosDeploymentVersion(joined) ?? '15.0';
+    final String minIos = extractRequiredIosDeploymentVersion(joined) ?? '15.0';
     final Job job = JobController.instance.add(
       title: 'iOS Pod 자동 복구',
       subtitle: resolved.split(Platform.pathSeparator).last,
@@ -3304,22 +3368,20 @@ class IosPodMinRecovery {
       await _patchPodfilePlatform(podfile, minIos, job);
       final String flutterBin = await _resolveFlutterBin(job);
       job.appendLine('▌ flutter pub get');
-      final int g = await job.run(
-        flutterBin,
-        <String>['pub', 'get'],
-        workingDirectory: projectRoot,
-      );
+      final int g = await job.run(flutterBin, <String>[
+        'pub',
+        'get',
+      ], workingDirectory: projectRoot);
       if (g != 0) {
         job.appendLine('✗ flutter pub get 실패 (exit $g)');
         job.finishFailed();
         return;
       }
       job.appendLine('▌ pod install --repo-update (ios/)');
-      final int p = await job.run(
-        'pod',
-        <String>['install', '--repo-update'],
-        workingDirectory: '$projectRoot/ios',
-      );
+      final int p = await job.run('pod', <String>[
+        'install',
+        '--repo-update',
+      ], workingDirectory: '$projectRoot/ios');
       if (p != 0) {
         job.appendLine('✗ pod install 실패 (exit $p)');
         job.finishFailed();
@@ -3359,8 +3421,9 @@ class IosPodMinRecovery {
   }
 
   static Future<String> _resolveFlutterBin(Job job) async {
-    final ProcessResult which =
-        await Process.run('which', <String>['flutter'], runInShell: false);
+    final ProcessResult which = await Process.run('which', <String>[
+      'flutter',
+    ], runInShell: false);
     if (which.exitCode == 0) {
       final String p = which.stdout.toString().trim();
       if (p.isNotEmpty) return p;
@@ -3417,9 +3480,7 @@ class IosInstallSignatureRecovery {
       if (resolved != trimmed) {
         j.appendLine('▌ 보정 시도 경로: `$resolved`');
       }
-      j.appendLine(
-        '▌ 올바른 소스 폴더에서 다시 「재설치」하거나 Xcode에서 직접 정리하세요.',
-      );
+      j.appendLine('▌ 올바른 소스 폴더에서 다시 「재설치」하거나 Xcode에서 직접 정리하세요.');
       j.finishFailed();
       return;
     }
@@ -3439,11 +3500,9 @@ class IosInstallSignatureRecovery {
       );
       final String flutterBin = await _resolveFlutterBin(job);
       job.appendLine('▌ flutter clean');
-      final int c = await job.run(
-        flutterBin,
-        <String>['clean'],
-        workingDirectory: projectRoot,
-      );
+      final int c = await job.run(flutterBin, <String>[
+        'clean',
+      ], workingDirectory: projectRoot);
       if (c != 0) {
         job.appendLine('⚠ flutter clean exit $c (계속 진행)');
       }
@@ -3477,11 +3536,10 @@ class IosInstallSignatureRecovery {
         }
       }
       job.appendLine('▌ flutter pub get');
-      final int g = await job.run(
-        flutterBin,
-        <String>['pub', 'get'],
-        workingDirectory: projectRoot,
-      );
+      final int g = await job.run(flutterBin, <String>[
+        'pub',
+        'get',
+      ], workingDirectory: projectRoot);
       if (g != 0) {
         job.appendLine('✗ flutter pub get 실패 (exit $g)');
         job.finishFailed();
@@ -3494,11 +3552,10 @@ class IosInstallSignatureRecovery {
         return;
       }
       job.appendLine('▌ pod install --repo-update (ios/)');
-      final int p = await job.run(
-        'pod',
-        <String>['install', '--repo-update'],
-        workingDirectory: iosDir.path,
-      );
+      final int p = await job.run('pod', <String>[
+        'install',
+        '--repo-update',
+      ], workingDirectory: iosDir.path);
       if (p != 0) {
         job.appendLine('✗ pod install 실패 (exit $p)');
         job.finishFailed();
@@ -3530,12 +3587,14 @@ class IosFullCleanDeviceRebuild {
     required String bundleId,
     bool launchAfter = true,
   }) {
-    unawaited(_runAsync(
-      deviceId: deviceId,
-      projectRoot: projectRoot,
-      bundleId: bundleId,
-      launchAfter: launchAfter,
-    ));
+    unawaited(
+      _runAsync(
+        deviceId: deviceId,
+        projectRoot: projectRoot,
+        bundleId: bundleId,
+        launchAfter: launchAfter,
+      ),
+    );
   }
 
   static Future<void> _runAsync({
@@ -3555,18 +3614,14 @@ class IosFullCleanDeviceRebuild {
     final InstallerPipeline pipe = InstallerPipeline(deviceId: deviceId);
     final String resolved =
         (await resolveFlutterIosProjectRootForBuild(projectRoot)) ??
-            projectRoot;
+        projectRoot;
     await ensureFlutterIosRunnerBundleIdClean(
       projectRoot: resolved,
       expectedBaseBundleId: bundleId,
       log: job.appendLine,
     );
     final String flutterPath = await _resolveFlutterBin(job);
-    await job.run(
-      flutterPath,
-      <String>['clean'],
-      workingDirectory: resolved,
-    );
+    await job.run(flutterPath, <String>['clean'], workingDirectory: resolved);
     await purgeIosBuildArtifactsForFreshDeviceInstall(
       job,
       resolved,
@@ -3594,7 +3649,7 @@ class IosCocoaPodsMissingRecovery {
     if (rawRoot == null || rawRoot.trim().isEmpty) return;
     final String resolved =
         (await resolveFlutterIosProjectRootForBuild(rawRoot.trim())) ??
-            rawRoot.trim();
+        rawRoot.trim();
     if (!await isSafeFlutterProjectRootForDestructiveIosCommands(resolved)) {
       return;
     }
@@ -3608,19 +3663,19 @@ class IosCocoaPodsMissingRecovery {
     );
     FlutterIosSpaceSafeBuildSession? session =
         await FlutterIosSpaceSafeBuildLink.prepareSession(
-      projectRoot: resolved,
-      log: job.appendLine,
-    );
+          projectRoot: resolved,
+          log: job.appendLine,
+        );
     final String root = session?.safeBuildRoot ?? resolved;
     if (session != null) {
       env.addAll(FlutterIosSpaceSafeBuildLink.environmentOverlay(session));
     }
     final FlutterIosCocoaPodsPrepareResult prep =
         await FlutterIosCocoaPodsEnv.ensureFlutterWillSeeCocoaPods(
-      baseEnv: env,
-      log: job.appendLine,
-      iosProjectRootForRepair: root,
-    );
+          baseEnv: env,
+          log: job.appendLine,
+          iosProjectRootForRepair: root,
+        );
     env = prep.environment;
     final bool ok = await IosCocoaPodsPrepare.ensurePodsInstalled(
       log: job.appendLine,
@@ -3648,10 +3703,10 @@ class IosCocoaPodsMissingRecovery {
     final String flutterBin = await _resolveFlutterBin(job);
     final FlutterVersionAlignResult versionAlign =
         await ensureFlutterReleaseVersionsAligned(
-      projectRoot: root,
-      platform: FlutterVersionPlatform.ios,
-      log: job.appendLine,
-    );
+          projectRoot: root,
+          platform: FlutterVersionPlatform.ios,
+          log: job.appendLine,
+        );
     if (versionAlign.buildNumberRegressed) {
       job.finishFailed();
       return;
@@ -3666,9 +3721,7 @@ class IosCocoaPodsMissingRecovery {
       forceBashWrapper: true,
     );
     if (code == 0) {
-      job.appendLine(
-        '✓ pod install + 빌드 완료. iPhone 탭에서 「재설치」로 폰에 올리세요.',
-      );
+      job.appendLine('✓ pod install + 빌드 완료. iPhone 탭에서 「재설치」로 폰에 올리세요.');
       job.finishSuccess();
     } else {
       job.appendLine('✗ flutter build 실패 (exit $code)');
@@ -3698,7 +3751,7 @@ class IosBuildDbLockRecovery {
     }
     final String resolved =
         (await resolveFlutterIosProjectRootForBuild(rawRoot.trim())) ??
-            rawRoot.trim();
+        rawRoot.trim();
     if (!await isSafeFlutterProjectRootForDestructiveIosCommands(resolved)) {
       final Job j = JobController.instance.add(
         title: 'build.db 잠금 복구',
@@ -3715,10 +3768,10 @@ class IosBuildDbLockRecovery {
     await purgeIosBuildArtifactsForFreshDeviceInstall(job, resolved);
     final FlutterVersionAlignResult versionAlign =
         await ensureFlutterReleaseVersionsAligned(
-      projectRoot: resolved,
-      platform: FlutterVersionPlatform.ios,
-      log: job.appendLine,
-    );
+          projectRoot: resolved,
+          platform: FlutterVersionPlatform.ios,
+          log: job.appendLine,
+        );
     if (versionAlign.buildNumberRegressed) {
       job.finishFailed();
       return;
@@ -3783,8 +3836,7 @@ class IosDiskFullRecovery {
     final MacDiskSpaceSnapshot? snap =
         await MacDiskSpaceRecovery.queryHomeVolume();
     if (snap != null &&
-        snap.availableBytes <
-            MacDiskSpaceRecovery.minimumBytesForIosBuild) {
+        snap.availableBytes < MacDiskSpaceRecovery.minimumBytesForIosBuild) {
       job.appendLine(
         '▌ ✗ 여전히 부족 (${MacDiskSpaceRecovery.formatBytesKo(snap.availableBytes)}). '
         '  → 시스템 설정 → 일반 → 저장 공간',
@@ -3842,17 +3894,19 @@ class IosDiskFullRecovery {
     );
     final FlutterVersionAlignResult versionAlign =
         await ensureFlutterReleaseVersionsAligned(
-      projectRoot: buildRoot,
-      platform: FlutterVersionPlatform.ios,
-      log: job.appendLine,
-    );
+          projectRoot: buildRoot,
+          platform: FlutterVersionPlatform.ios,
+          log: job.appendLine,
+        );
     if (versionAlign.buildNumberRegressed) {
       job.finishFailed();
       return;
     }
     job.appendLine('▌ flutter build ios --release (디스크 정리 후)');
-    final Map<String, String> env =
-        await _flutterJobEnvironment(job, spaceSession: session);
+    final Map<String, String> env = await _flutterJobEnvironment(
+      job,
+      spaceSession: session,
+    );
     if (!await IosCocoaPodsPrepare.ensurePodsInstalled(
       log: job.appendLine,
       run: job.run,
@@ -3935,13 +3989,12 @@ class IosDefineFlagPathRecovery {
     try {
       final FlutterIosSpaceSafeBuildSession? session =
           await FlutterIosSpaceSafeBuildLink.prepareSession(
-        projectRoot: projectRoot,
-        log: job.appendLine,
-        force: true,
-      );
+            projectRoot: projectRoot,
+            log: job.appendLine,
+            force: true,
+          );
       final String buildRoot = session?.safeBuildRoot ?? projectRoot;
-      if (!await isSafeFlutterProjectRootForDestructiveIosCommands(
-          buildRoot)) {
+      if (!await isSafeFlutterProjectRootForDestructiveIosCommands(buildRoot)) {
         job.appendLine('✗ 공백 없는 빌드 경로를 만들지 못했습니다.');
         job.finishFailed();
         return;
@@ -3953,10 +4006,10 @@ class IosDefineFlagPathRecovery {
       await purgeIosBuildArtifactsForFreshDeviceInstall(job, buildRoot);
       final FlutterVersionAlignResult versionAlign =
           await ensureFlutterReleaseVersionsAligned(
-        projectRoot: buildRoot,
-        platform: FlutterVersionPlatform.ios,
-        log: job.appendLine,
-      );
+            projectRoot: buildRoot,
+            platform: FlutterVersionPlatform.ios,
+            log: job.appendLine,
+          );
       if (versionAlign.buildNumberRegressed) {
         job.finishFailed();
         return;
@@ -3964,8 +4017,10 @@ class IosDefineFlagPathRecovery {
       job.appendLine(
         '▌ flutter build ios --release --no-pub (경로 고정 + FLUTTER_APPLICATION_PATH)',
       );
-      final Map<String, String> buildEnv =
-          await _flutterJobEnvironment(job, spaceSession: session);
+      final Map<String, String> buildEnv = await _flutterJobEnvironment(
+        job,
+        spaceSession: session,
+      );
       if (!await IosCocoaPodsPrepare.ensurePodsInstalled(
         log: job.appendLine,
         run: job.run,
@@ -4036,7 +4091,7 @@ class IosDefineFlagPathRecovery {
     }
     final String resolved =
         (await resolveFlutterIosProjectRootForBuild(rawRoot.trim())) ??
-            rawRoot.trim();
+        rawRoot.trim();
     String? did = deviceId?.trim();
     did ??= inferDeviceIdFromJobLogLines(failedJob.log);
     if (did == null || did.isEmpty) {
@@ -4061,17 +4116,19 @@ class IosDefineFlagPathRecovery {
     try {
       final FlutterIosSpaceSafeBuildSession? session =
           await FlutterIosSpaceSafeBuildLink.prepareSession(
-        projectRoot: resolved,
-        log: job.appendLine,
-        force: true,
-      );
+            projectRoot: resolved,
+            log: job.appendLine,
+            force: true,
+          );
       final String buildRoot = session?.safeBuildRoot ?? resolved;
       final String flutterBin = await _resolveFlutterBin(job);
       if (session != null) {
         await _syncSpaceSafeIosFlutterConfigs(job, flutterBin, session);
       }
-      final Map<String, String> buildEnv =
-          await _flutterJobEnvironment(job, spaceSession: session);
+      final Map<String, String> buildEnv = await _flutterJobEnvironment(
+        job,
+        spaceSession: session,
+      );
 
       job.appendLine('▌ flutter pub get');
       final int pub = await job.run(
@@ -4135,19 +4192,15 @@ class IosDefineFlagPathRecovery {
       job.appendLine('▌ artifact: $appPath');
 
       job.appendLine('▌ devicectl install…');
-      final int inst = await job.run(
-        'xcrun',
-        <String>[
-          'devicectl',
-          'device',
-          'install',
-          'app',
-          '--device',
-          did,
-          appPath,
-        ],
-        workingDirectory: buildRoot,
-      );
+      final int inst = await job.run('xcrun', <String>[
+        'devicectl',
+        'device',
+        'install',
+        'app',
+        '--device',
+        did,
+        appPath,
+      ], workingDirectory: buildRoot);
       if (inst != 0) {
         job.appendLine('✗ 설치 실패 (exit $inst)');
         job.finishFailed();
@@ -4156,14 +4209,11 @@ class IosDefineFlagPathRecovery {
 
       final ProcessResult bid = await Process.run(
         '/usr/libexec/PlistBuddy',
-        <String>[
-          '-c',
-          'Print :CFBundleIdentifier',
-          '$appPath/Info.plist',
-        ],
+        <String>['-c', 'Print :CFBundleIdentifier', '$appPath/Info.plist'],
       );
-      final String bundle =
-          bid.exitCode == 0 ? bid.stdout.toString().trim() : '';
+      final String bundle = bid.exitCode == 0
+          ? bid.stdout.toString().trim()
+          : '';
 
       AgentLiveContext.noteInstalledApp(
         bundleId: bundle.isEmpty ? null : bundle,
@@ -4173,8 +4223,18 @@ class IosDefineFlagPathRecovery {
       job.appendLine(
         '▌ ⚠ 이건 **debug 빌드**예요 — devicectl로 지금 바로 실행하는 동안만 '
         '정상 동작합니다. 이 세션이 끝난 뒤 홈 화면에서 아이콘을 다시 누르면 '
-        'Xcode/Flutter 없이 단독 실행이라 즉시 죽어요. 정상적으로 두고 쓰려면 '
-        '경로 문제가 풀린 뒤 release로 재설치하세요.',
+        'Xcode/Flutter 없이 단독 실행이라 즉시 죽어요. '
+        // 2026-09-13 harugirok 실증: 이 즉시종료는 앱 코드 문제가 아니라
+        // Flutter 엔진 자체의 ProMotion(120Hz) VSyncClient 버그가 Debug
+        // 빌드에서만 터지는 것으로 확인됨(EXC_BAD_ACCESS,
+        // -[VSyncClient initWithTaskRunner:callback:]) — Release 빌드는
+        // 같은 프로젝트로 재현 없이 정상 동작했음. 이 debug 설치 경로는
+        // "쉼표·공백 경로" 문제 우회용 임시 수단이라 원래도 그렇지만, 이제
+        // "왜 죽는지"까지 구체적으로 알려줄 수 있어 아래 안내를 보강함.
+        '홈 화면에서 다시 실행했을 때 몇 초 안에 꺼진다면(크래시 로그 없이 '
+        '조용히) 이 debug 빌드 특유의 Flutter 엔진 버그(EXC_BAD_ACCESS, '
+        'VSyncClient)일 가능성이 높습니다 — 앱 코드 문제가 아닙니다. '
+        '정상적으로 두고 쓰려면 경로 문제가 풀린 뒤 release로 재설치하세요.',
       );
 
       if (bundle.isEmpty) {
@@ -4184,19 +4244,15 @@ class IosDefineFlagPathRecovery {
       }
 
       job.appendLine('▌ launch…');
-      final int launch = await job.run(
-        'xcrun',
-        <String>[
-          'devicectl',
-          'device',
-          'process',
-          'launch',
-          '--device',
-          did,
-          bundle,
-        ],
-        workingDirectory: buildRoot,
-      );
+      final int launch = await job.run('xcrun', <String>[
+        'devicectl',
+        'device',
+        'process',
+        'launch',
+        '--device',
+        did,
+        bundle,
+      ], workingDirectory: buildRoot);
       if (launch == 0) {
         job.appendLine('✓ Debug 설치·실행 완료');
         job.finishSuccess();
@@ -4217,7 +4273,9 @@ Future<Map<String, String>> _shellEnvWithFlutterOnPath(
   Job job, {
   bool logAugmentation = true,
 }) async {
-  final Map<String, String> env = Map<String, String>.from(Platform.environment);
+  final Map<String, String> env = Map<String, String>.from(
+    Platform.environment,
+  );
   final String sep = Platform.pathSeparator;
   final Set<String> prepended = <String>{};
 
@@ -4231,10 +4289,7 @@ Future<Map<String, String>> _shellEnvWithFlutterOnPath(
 
   /// Common locations for Homebrew + user gem installs (CocoaPods).
   Future<void> prependStandardToolBins() async {
-    for (final String d in <String>[
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-    ]) {
+    for (final String d in <String>['/opt/homebrew/bin', '/usr/local/bin']) {
       if (await Directory(d).exists()) {
         prependDir(d);
       }
@@ -4245,8 +4300,9 @@ Future<Map<String, String>> _shellEnvWithFlutterOnPath(
     final Directory gemRoot = Directory('$home/.gem/ruby');
     if (await gemRoot.exists()) {
       try {
-        await for (final FileSystemEntity v
-            in gemRoot.list(followLinks: false)) {
+        await for (final FileSystemEntity v in gemRoot.list(
+          followLinks: false,
+        )) {
           if (v is! Directory) continue;
           final String bin = '${v.path}${sep}bin';
           if (await File('$bin${sep}pod').exists()) {
@@ -4258,8 +4314,9 @@ Future<Map<String, String>> _shellEnvWithFlutterOnPath(
     final Directory localGem = Directory('$home/.local/share/gem/ruby');
     if (await localGem.exists()) {
       try {
-        await for (final FileSystemEntity v
-            in localGem.list(followLinks: false)) {
+        await for (final FileSystemEntity v in localGem.list(
+          followLinks: false,
+        )) {
           if (v is! Directory) continue;
           final String bin = '${v.path}${sep}bin';
           if (await File('$bin${sep}pod').exists()) {
@@ -4276,8 +4333,7 @@ Future<Map<String, String>> _shellEnvWithFlutterOnPath(
 
   Future<void> prependFlutterIfPresent(String dir) async {
     if (dir.isEmpty) return;
-    final String n =
-        dir.endsWith(sep) ? dir.substring(0, dir.length - 1) : dir;
+    final String n = dir.endsWith(sep) ? dir.substring(0, dir.length - 1) : dir;
     if (await File('$n${sep}flutter').exists()) {
       prependDir(n);
     }
@@ -4294,15 +4350,11 @@ Future<Map<String, String>> _shellEnvWithFlutterOnPath(
 
   try {
     final String shell = Platform.environment['SHELL'] ?? '/bin/zsh';
-    final ProcessResult r = await Process.run(
-      shell,
-      <String>[
-        '-l',
-        '-c',
-        r'printf "%s\n" "$(command -v flutter 2>/dev/null)" "$(command -v pod 2>/dev/null)"',
-      ],
-      runInShell: false,
-    );
+    final ProcessResult r = await Process.run(shell, <String>[
+      '-l',
+      '-c',
+      r'printf "%s\n" "$(command -v flutter 2>/dev/null)" "$(command -v pod 2>/dev/null)"',
+    ], runInShell: false);
     if (r.exitCode == 0) {
       for (final String line in const LineSplitter().convert(
         r.stdout.toString(),
@@ -4317,10 +4369,7 @@ Future<Map<String, String>> _shellEnvWithFlutterOnPath(
     }
   } catch (_) {}
 
-  const List<String> brewBins = <String>[
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
-  ];
+  const List<String> brewBins = <String>['/opt/homebrew/bin', '/usr/local/bin'];
   for (final String d in brewBins) {
     await prependFlutterIfPresent(d);
   }
@@ -4341,7 +4390,9 @@ Future<Map<String, String>> _shellEnvWithFlutterOnPath(
       final Directory cask = Directory(root);
       if (await cask.exists()) {
         try {
-          await for (final FileSystemEntity e in cask.list(followLinks: false)) {
+          await for (final FileSystemEntity e in cask.list(
+            followLinks: false,
+          )) {
             if (e is! Directory) continue;
             await prependFlutterIfPresent('${e.path}/flutter/bin');
           }
@@ -4378,11 +4429,10 @@ Future<void> runDeleteFixReleaseBuildJob({
     title: 'Delete Fix 최신 빌드',
     subtitle: repoRoot.split('/').last,
   );
-  unawaited(CrashSessionTracker.instance.markSelfBuildRunning(repoRoot: repoRoot));
-  AppActivityConsole.instance.log(
-    '자체 빌드 시작 · $repoRoot',
-    tag: 'self_build',
+  unawaited(
+    CrashSessionTracker.instance.markSelfBuildRunning(repoRoot: repoRoot),
   );
+  AppActivityConsole.instance.log('자체 빌드 시작 · $repoRoot', tag: 'self_build');
   job.setFailureActions(<JobAction>[
     JobAction(
       label: 'Terminal에서 자체 빌드',
@@ -4413,13 +4463,12 @@ Future<void> runDeleteFixReleaseBuildJob({
       '   (${fullClean ? "전체 클린" : "증분 — flutter clean 생략"} · macOS release → /Applications)',
     );
     if (!fullClean) {
-      job.appendLine(
-        '▌ Dart 컴파일 실패 시 자동으로 `--full-clean` 한 번 더 시도합니다.',
-      );
+      job.appendLine('▌ Dart 컴파일 실패 시 자동으로 `--full-clean` 한 번 더 시도합니다.');
     }
     Map<String, String> env = await DeleteFixSelfBuildEnv.augment(
       await _shellEnvWithFlutterOnPath(job, logAugmentation: true),
     );
+    env['DELETE_FIX_SELF_BUILD'] = '1';
     job.appendLine(
       '▌ 자체 빌드 PATH: `/usr/bin`·`git`·Homebrew·flutter 가 보이도록 '
       '스크립트 환경을 보강했습니다.',
@@ -4432,11 +4481,11 @@ Future<void> runDeleteFixReleaseBuildJob({
       return;
     }
     Future<int> runScript(List<String> args) => job.run(
-          '/bin/bash',
-          args,
-          workingDirectory: repoRoot,
-          environment: env,
-        );
+      '/bin/bash',
+      args,
+      workingDirectory: repoRoot,
+      environment: env,
+    );
     int code = await runScript(<String>[scriptPath, modeFlag]);
     if (code != 0 && code != -1) {
       String logJoined = job.log.join('\n');
@@ -4453,20 +4502,19 @@ Future<void> runDeleteFixReleaseBuildJob({
       if (code != 0 &&
           code != -1 &&
           await MacDiskSpaceRecovery.shouldAttemptIosDiskRecovery(logJoined)) {
-        job.appendLine(
-          '▌ ─── 자동 복구: Mac 디스크 부족 → 개발 캐시 정리 후 재빌드 ───',
-        );
+        job.appendLine('▌ ─── 자동 복구: Mac 디스크 부족 → 개발 캐시 정리 후 재빌드 ───');
         await MacDiskSpaceRecovery.runDeveloperCacheCleanup(
           log: job.appendLine,
           projectBuildRoot: repoRoot,
         );
         await MacStorageHogs.runAutoCleanIfEnabled(log: job.appendLine);
-        code = await runScript(<String>[scriptPath, fullClean ? '--full-clean' : '--fast']);
+        code = await runScript(<String>[
+          scriptPath,
+          fullClean ? '--full-clean' : '--fast',
+        ]);
         logJoined = job.log.join('\n');
       }
-      if (code != 0 &&
-          code != -1 &&
-          DartCompileAutofix.isEligible(logJoined)) {
+      if (code != 0 && code != -1 && DartCompileAutofix.isEligible(logJoined)) {
         job.appendLine('▌ ─── 자동 코딩 수리 (Dart 컴파일) ───');
         final bool patched = await DartCompileAutofix.attemptRecovery(
           projectRoot: repoRoot,
@@ -4492,7 +4540,8 @@ Future<void> runDeleteFixReleaseBuildJob({
             (logJoined.contains("isn't a type") ||
                 logJoined.contains('unawaited') ||
                 logJoined.contains(r"A '$' has special meaning"));
-        final bool needsRecovery = !dartSyntaxOnly &&
+        final bool needsRecovery =
+            !dartSyntaxOnly &&
             (failureLogLooksLikeFlutterDartCompileError(logJoined) ||
                 failureLogLooksLikeXcodeBuildDatabaseLocked(logJoined) ||
                 logJoined.contains('package_config.json does not exist') ||

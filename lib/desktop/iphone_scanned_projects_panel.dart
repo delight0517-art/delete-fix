@@ -121,6 +121,15 @@ class _IphoneScannedProjectsPanelState extends State<IphoneScannedProjectsPanel>
     }).toList();
   }
 
+  NameCollisionGroup? _nameCollisionFor(FlutterProject p) {
+    for (final NameCollisionGroup g in groupNameCollisions(widget.projects)) {
+      if (g.members.any((FlutterProject m) => m.rootPath == p.rootPath)) {
+        return g;
+      }
+    }
+    return null;
+  }
+
   DuplicateProjectGroup? _duplicateGroupFor(FlutterProject p) {
     for (final DuplicateProjectGroup g in groupDuplicateProjects(widget.projects)) {
       if (g.primary.rootPath == p.rootPath) return g;
@@ -401,6 +410,50 @@ class _IphoneScannedProjectsPanelState extends State<IphoneScannedProjectsPanel>
                                       ),
                                     ),
                                   ),
+                                Builder(
+                                  builder: (BuildContext _) {
+                                    final NameCollisionGroup? nc =
+                                        _nameCollisionFor(p);
+                                    if (nc == null) return const SizedBox.shrink();
+                                    final bool isStale = nc.likelyStale.any(
+                                      (FlutterProject m) =>
+                                          m.rootPath == p.rootPath,
+                                    );
+                                    // Always-on warning; these same-name projects may not share source.
+                                    return Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isStale
+                                              ? Colors.red.shade50
+                                              : Colors.orange.shade50,
+                                          border: Border.all(
+                                            color: isStale
+                                                ? Colors.red.shade200
+                                                : Colors.orange.shade200,
+                                          ),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          isStale
+                                              ? '⚠️ 같은 이름의 다른 프로젝트 있음 · 이 폴더가 구버전일 수 있음'
+                                              : '⚠️ 같은 이름의 다른 프로젝트 ${nc.members.length - 1}개 더 있음 · 이 폴더가 최신',
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: isStale
+                                                ? Colors.red.shade900
+                                                : Colors.orange.shade900,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
                                 Builder(
                                   builder: (BuildContext _) {
                                     final DuplicateProjectGroup? g =

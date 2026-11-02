@@ -13,7 +13,7 @@ void main() {
       );
       expect(
         Job.phaseLabelForLogLine(
-          'Automatically signing iOS for device deployment using specified development team in Xcode project: V3J8MR637G',
+          'Automatically signing iOS for device deployment using specified development team in Xcode project: A1B2C3D4E5',
         ),
         '코드 서명·프로비저닝 준비 중',
       );

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_icon_audit_service.dart';
-import 'deploy_backlog_project_icon.dart';
 import 'deploy_backlog_service.dart';
 import 'deploy_backlog_window_launcher.dart';
 import 'deploy_backlog_window_screen.dart';
@@ -13,6 +12,7 @@ import 'deploy_backlog_iphone_actions.dart';
 import 'deploy_queue_runner.dart';
 import 'deploy_track_store.dart';
 import 'ios_runner_bundle_patch.dart';
+import 'jobs.dart';
 import 'sibling_install_prefs.dart';
 
 /// Light surface for deploy backlog (sheet / separate window).
@@ -105,9 +105,10 @@ class DeployBacklogPanel extends StatefulWidget {
   State<DeployBacklogPanel> createState() => _DeployBacklogPanelState();
 }
 
-enum _BacklogListMode { needsDeploy, allTargets, hiddenOnly }
+enum _BacklogListMode { needsDeploy, installedUpdated, allTargets, hiddenOnly }
 
 class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
+  final TextEditingController _search = TextEditingController();
   bool _deploying = false;
   _BacklogListMode _listMode = _BacklogListMode.needsDeploy;
   DeployPlatform? _platformFilter;
@@ -137,6 +138,7 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
     DeployBacklogService.instance.removeListener(_onBacklog);
     DeployTrackStore.instance.removeListener(_onBacklog);
     AppIconAuditService.instance.removeListener(_onBacklog);
+    _search.dispose();
     if (widget.scrollController == null) {
       _listScroll.dispose();
     }
@@ -189,11 +191,51 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
   }
 
   List<DeployBacklogEntry> _visibleEntries(DeployBacklogService svc) {
-    return svc.filtered(
+    final List<DeployBacklogEntry> entries = svc.filtered(
       platform: _platformFilter,
-      needsOnly: _listMode == _BacklogListMode.needsDeploy,
+      needsOnly:
+          _listMode == _BacklogListMode.needsDeploy ||
+          _listMode == _BacklogListMode.installedUpdated,
       hiddenOnly: _listMode == _BacklogListMode.hiddenOnly,
     );
+    final String query = _search.text.trim().toLowerCase();
+    return entries
+        .where((DeployBacklogEntry entry) {
+          if (_listMode == _BacklogListMode.installedUpdated &&
+              !_isInstalledUpdate(entry)) {
+            return false;
+          }
+          return query.isEmpty ||
+              entry.displayTitle.toLowerCase().contains(query) ||
+              entry.folderName.toLowerCase().contains(query) ||
+              entry.productName.toLowerCase().contains(query) ||
+              (entry.bundleId?.toLowerCase().contains(query) ?? false) ||
+              entry.projectRoot.toLowerCase().contains(query);
+        })
+        .toList(growable: false);
+  }
+
+  bool _isInstalledUpdate(DeployBacklogEntry e) =>
+      e.platform == DeployPlatform.iphone &&
+      e.deviceVersion != null &&
+      e.hasConfirmedUpdate &&
+      !e.excluded;
+
+  List<DeployBacklogEntry> _installedIphoneUpdates(
+    DeployBacklogService svc,
+  ) => svc.needsDeployEntries
+      .where(_isInstalledUpdate)
+      .toList(growable: false);
+
+  int _platformCount(DeployBacklogService svc, DeployPlatform platform) {
+    if (_listMode == _BacklogListMode.installedUpdated) {
+      return platform == DeployPlatform.iphone
+          ? svc.needsDeployEntries.where(_isInstalledUpdate).length
+          : 0;
+    }
+    return _listMode == _BacklogListMode.needsDeploy
+        ? svc.countForPlatform(platform)
+        : svc.allCountForPlatform(platform);
   }
 
   static const List<DeployPlatform> _backlogPlatformOrder = <DeployPlatform>[
@@ -242,12 +284,58 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
     );
   }
 
-  Future<void> _runQueue() async {
+  Future<void> _updateAllInstalledIphoneApps() async {
     if (_deploying || DeployQueueRunner.isRunning) return;
-    final List<DeployBacklogEntry> selected =
-        _visibleEntries(DeployBacklogService.instance)
-            .where((DeployBacklogEntry e) => e.selected)
-            .toList();
+    final List<DeployBacklogEntry> updates = _installedIphoneUpdates(
+      DeployBacklogService.instance,
+    );
+    if (updates.isEmpty) return;
+    final bool confirmed =
+        await showDialog<bool>(
+          context: context,
+          builder: (BuildContext dialogContext) => AlertDialog(
+            title: const Text('설치된 iPhone 앱 업데이트'),
+            content: Text(
+              '이미 설치된 Delete Fix 소스 앱 중 업데이트가 확인된 '
+              '${updates.length}개를 순서대로 빌드·설치할까요?\n\n'
+              '${updates.map((DeployBacklogEntry e) => '${e.displayTitle} · ${e.deviceVersion} → ${e.localVersion}').join('\n')}',
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('취소'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('업데이트 시작'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (confirmed && mounted) await _runQueue(entries: updates);
+  }
+
+  Future<void> _runQueue({List<DeployBacklogEntry>? entries}) async {
+    if (_deploying || DeployQueueRunner.isRunning) return;
+    final DeployBacklogService svc = DeployBacklogService.instance;
+    final List<DeployBacklogEntry> selected = entries == null
+        ? _visibleEntries(svc)
+              .where((DeployBacklogEntry e) => e.selected)
+              .toList()
+        : svc.needsDeployEntries
+              .where(
+                (DeployBacklogEntry current) =>
+                    !current.excluded &&
+                    _isInstalledUpdate(current) &&
+                    entries.any(
+                      (DeployBacklogEntry requested) =>
+                          requested.projectRoot == current.projectRoot &&
+                          requested.localVersion == current.localVersion &&
+                          requested.deviceVersion == current.deviceVersion,
+                    ),
+              )
+              .toList(growable: false);
     if (selected.isEmpty) return;
 
     final List<DeployBacklogEntry> iphoneSelected = selected
@@ -259,10 +347,10 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
       for (final DeployBacklogEntry e in iphoneSelected) {
         final DeployBacklogIphoneTarget? t =
             await DeployBacklogIphoneActions.resolve(
-          projectRoot: e.projectRoot,
-          liveDeviceId: widget.iphoneDeviceId,
-          liveDeviceName: widget.iphoneDeviceName,
-        );
+              projectRoot: e.projectRoot,
+              liveDeviceId: widget.iphoneDeviceId,
+              liveDeviceName: widget.iphoneDeviceName,
+            );
         if (t != null && t.usingRemembered) {
           anyRemembered = true;
           break;
@@ -286,9 +374,7 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
           const SnackBar(
             behavior: SnackBarBehavior.floating,
             duration: Duration(seconds: 8),
-            content: Text(
-              '▌ USB 미선택 — **직전 연결 iPhone** UUID로 배포 대기열을 진행합니다.',
-            ),
+            content: Text('▌ USB 미선택 — **직전 연결 iPhone** UUID로 배포 대기열을 진행합니다.'),
           ),
         );
       }
@@ -313,19 +399,18 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
   }
 
   List<DeployBacklogEntry> _selectedEntries() {
-    return _visibleEntries(DeployBacklogService.instance)
-        .where((DeployBacklogEntry e) => e.selected)
-        .toList();
+    return _visibleEntries(
+      DeployBacklogService.instance,
+    ).where((DeployBacklogEntry e) => e.selected).toList();
   }
 
   Future<DeployBacklogIphoneTarget?> _resolveIphoneTarget(
     DeployBacklogEntry entry,
-  ) =>
-      DeployBacklogIphoneActions.resolve(
-        projectRoot: entry.projectRoot,
-        liveDeviceId: widget.iphoneDeviceId,
-        liveDeviceName: widget.iphoneDeviceName,
-      );
+  ) => DeployBacklogIphoneActions.resolve(
+    projectRoot: entry.projectRoot,
+    liveDeviceId: widget.iphoneDeviceId,
+    liveDeviceName: widget.iphoneDeviceName,
+  );
 
   Future<void> _entryCopyTerminal(DeployBacklogEntry entry) async {
     final DeployBacklogIphoneTarget? target = await _resolveIphoneTarget(entry);
@@ -356,9 +441,7 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text(
-            'iPhone UUID를 모릅니다. USB 선택 또는 「터미널 명령 복사」를 쓰세요.',
-          ),
+          content: Text('iPhone UUID를 모릅니다. USB 선택 또는 「터미널 명령 복사」를 쓰세요.'),
         ),
       );
       return;
@@ -378,30 +461,59 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
     if (iphone.isEmpty) return;
 
     setState(() => _deploying = true);
-    var launched = 0;
+    var succeeded = 0;
+    var failed = 0;
+    var skipped = 0;
     for (final DeployBacklogEntry e in iphone) {
       final DeployBacklogIphoneTarget? target = await _resolveIphoneTarget(e);
-      if (target == null) continue;
-      final bool ok = await DeployBacklogIphoneActions.launchTerminalReinstall(
-        entry: e,
-        target: target,
-        deployBatchQueue: false,
-        context: context,
+      if (target == null) {
+        skipped++;
+        continue;
+      }
+      final Job job = JobController.instance.add(
+        title: 'iPhone Terminal 설치',
+        subtitle: e.folderName,
       );
-      if (ok) launched++;
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+      job.bindProjectRoot(e.projectRoot);
+      final bool queued =
+          await DeployBacklogIphoneActions.launchTerminalReinstall(
+            entry: e,
+            target: target,
+            deployBatchQueue: true,
+            attachJob: job,
+            context: context,
+          );
+      if (!queued) {
+        if (job.isRunning) job.finishFailed();
+        failed++;
+        continue;
+      }
+      await waitForJobFinished(job);
+      if (job.status == JobStatus.success) {
+        succeeded++;
+        await DeployTrackStore.instance.recordDeploy(
+          projectRoot: e.projectRoot,
+          platform: DeployPlatform.iphone,
+          localVersionLabel: e.localVersion,
+          bundleId:
+              e.bundleId ?? await DeployBacklogIphoneActions.readBundleId(e),
+          success: true,
+          routeLabel: 'terminal',
+        );
+      } else if (job.status == JobStatus.cancelled) {
+        skipped++;
+      } else {
+        failed++;
+      }
     }
     if (!mounted) return;
     setState(() => _deploying = false);
+    await DeployBacklogService.instance.refresh();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 8),
-        content: Text(
-          launched > 0
-              ? '▌ Terminal $launched개를 **동시에** 시작했어요 — 작업 서랍에서 각 창 진행을 확인하세요.'
-              : '▌ Terminal을 시작하지 못했어요 — 항목마다 「터미널 명령 복사」를 쓰세요.',
-        ),
+        content: Text('설치 결과 · 성공 $succeeded · 실패 $failed · 건너뜀 $skipped'),
       ),
     );
   }
@@ -452,8 +564,9 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
   }
 
   Future<void> _selectAllVisible(bool value) async {
-    for (final DeployBacklogEntry e
-        in _visibleEntries(DeployBacklogService.instance)) {
+    for (final DeployBacklogEntry e in _visibleEntries(
+      DeployBacklogService.instance,
+    )) {
       if (e.excluded) continue;
       await _persistSelection(e, value);
     }
@@ -471,9 +584,9 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
         if (_showTitleBlock) ...<Widget>[
           Text(
             'Update all apps',
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
           ),
           Text(
             '앱 일괄 업데이트 · 리빌드',
@@ -520,6 +633,28 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
           ),
         ],
         const SizedBox(height: 10),
+        TextField(
+          controller: _search,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            hintText: '앱 이름·번들 ID·경로 검색…',
+            prefixIcon: const Icon(Icons.search_rounded),
+            suffixIcon: _search.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: '검색 지우기',
+                    onPressed: () {
+                      _search.clear();
+                      setState(() {});
+                    },
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+            isDense: true,
+            filled: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+        const SizedBox(height: 10),
         _PlatformCountsRow(svc: svc),
         const SizedBox(height: 8),
         SegmentedButton<_BacklogListMode>(
@@ -528,6 +663,11 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
               value: _BacklogListMode.needsDeploy,
               label: Text('배포 필요'),
               icon: Icon(Icons.priority_high_rounded, size: 18),
+            ),
+            const ButtonSegment<_BacklogListMode>(
+              value: _BacklogListMode.installedUpdated,
+              label: Text('설치 앱 업데이트'),
+              icon: Icon(Icons.system_update_alt_rounded, size: 18),
             ),
             const ButtonSegment<_BacklogListMode>(
               value: _BacklogListMode.allTargets,
@@ -575,7 +715,7 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
                     avatar: Icon(_platformIcon(p), size: 16),
                     label: Text(
                       '${p.labelKo} '
-                      '(${_listMode == _BacklogListMode.needsDeploy ? svc.countForPlatform(p) : svc.allCountForPlatform(p)}) · '
+                      '(${_platformCount(svc, p)}) · '
                       '${p.installTargetKo}',
                       style: const TextStyle(fontSize: 11),
                     ),
@@ -677,8 +817,9 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
     final DeployBacklogService svc = DeployBacklogService.instance;
     final List<DeployBacklogEntry> visible = _visibleEntries(svc);
     final List<Object> backlogListItems = _backlogListItems(visible);
-    final int selectedCount =
-        visible.where((DeployBacklogEntry e) => e.selected).length;
+    final int selectedCount = visible
+        .where((DeployBacklogEntry e) => e.selected)
+        .length;
     final int selectedIphoneCount = visible
         .where(
           (DeployBacklogEntry e) =>
@@ -711,9 +852,7 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
                   setState(() => _filtersExpanded = open);
                 },
                 title: Text(
-                  _filtersExpanded
-                      ? '필터 · 새로고침'
-                      : '필터 · 새로고침 (탭해서 펼치기)',
+                  _filtersExpanded ? '필터 · 새로고침' : '필터 · 새로고침 (탭해서 펼치기)',
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
@@ -737,17 +876,20 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
                         svc.scanning
                             ? '스캔 중…'
                             : _listMode == _BacklogListMode.hiddenOnly
-                                ? '숨긴 항목이 없어요.\n'
-                                    '목록에서 눈 아이콘으로 제외한 앱이 여기 표시됩니다.'
-                                : _listMode == _BacklogListMode.needsDeploy
-                                    ? '배포가 필요한 항목이 없어요.\n'
-                                        '「모든 대상」에서 iPhone·Mac·Android를 '
-                                        '직접 고르거나, F5로 프로젝트를 다시 스캔하세요.'
-                                    : '표시할 항목이 없어요.\n'
-                                        '상단 **내 프로젝트 폴더** 등록 후 F5 새로고침 — '
-                                        'ios/·macos/·android/ 폴더가 있으면 Mac·iPhone에도 나타납니다.',
+                            ? '숨긴 항목이 없어요.\n'
+                                  '목록에서 눈 아이콘으로 제외한 앱이 여기 표시됩니다.'
+                            : _listMode == _BacklogListMode.needsDeploy
+                            ? '배포가 필요한 항목이 없어요.\n'
+                                  '「모든 대상」에서 iPhone·Mac·Android를 '
+                                  '직접 고르거나, F5로 프로젝트를 다시 스캔하세요.'
+                            : '표시할 항목이 없어요.\n'
+                                  '상단 **내 프로젝트 폴더** 등록 후 F5 새로고침 — '
+                                  'ios/·macos/·android/ 폴더가 있으면 Mac·iPhone에도 나타납니다.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey.shade600, height: 1.4),
+                        style: TextStyle(
+                          color: Colors.grey.shade600,
+                          height: 1.4,
+                        ),
                       ),
                     ),
                   )
@@ -760,7 +902,8 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
                       if (item is _DeployBacklogSectionHeader) {
                         return item;
                       }
-                      final DeployBacklogEntry entry = item as DeployBacklogEntry;
+                      final DeployBacklogEntry entry =
+                          item as DeployBacklogEntry;
                       return _EntryTile(
                         entry: entry,
                         liveIphoneDeviceId: widget.iphoneDeviceId,
@@ -784,14 +927,17 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
+                const Text(
+                  '자동으로 빌드·설치하지 않아요. 작업을 마칠 때 최신 앱을 선택해 한 번에 배포하세요.',
+                  style: TextStyle(fontSize: 11, color: Colors.black54),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 6),
                 if (selectedCount > 0)
                   Text(
-                    '선택 $selectedCount개 · 「Terminal 재설치」= 동시에 여러 Terminal 창\n'
+                    '선택 $selectedCount개 · iPhone은 한 번에 하나씩 설치하고 결과를 확인합니다\n'
                     '「선택 항목 빌드·배포」= iPhone·Mac·Android 순서대로 작업 서랍',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.grey.shade700,
-                    ),
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
                     textAlign: TextAlign.center,
                   ),
                 if (selectedIphoneCount > 0) ...<Widget>[
@@ -812,8 +958,22 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
                   ),
                   const SizedBox(height: 8),
                 ],
+                if (_installedIphoneUpdates(svc).isNotEmpty) ...<Widget>[
+                  OutlinedButton.icon(
+                    onPressed: _deploying
+                        ? null
+                        : _updateAllInstalledIphoneApps,
+                    icon: const Icon(Icons.system_update_alt_rounded),
+                    label: Text(
+                      '설치된 iPhone 앱 모두 업데이트 (${_installedIphoneUpdates(svc).length})',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 FilledButton.icon(
-                  onPressed: (_deploying || selectedCount == 0) ? null : _runQueue,
+                  onPressed: (_deploying || selectedCount == 0)
+                      ? null
+                      : _runQueue,
                   icon: _deploying
                       ? const SizedBox(
                           width: 18,
@@ -825,9 +985,7 @@ class _DeployBacklogPanelState extends State<DeployBacklogPanel> {
                         )
                       : const Icon(Icons.play_arrow_rounded),
                   label: Text(
-                    _deploying
-                        ? '대기열 실행 중…'
-                        : '선택 항목 빌드·배포 ($selectedCount)',
+                    _deploying ? '대기열 실행 중…' : '선택 항목 빌드·배포 ($selectedCount)',
                   ),
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
@@ -980,7 +1138,7 @@ class _EntryTile extends StatelessWidget {
   final DeployBacklogEntry entry;
   final String? liveIphoneDeviceId;
   final Future<void> Function(DeployBacklogEntry e, bool selected)
-      onPersistSelection;
+  onPersistSelection;
   final VoidCallback onChanged;
   final VoidCallback onTerminalReinstall;
   final VoidCallback onCopyTerminal;
@@ -1009,18 +1167,10 @@ class _EntryTile extends StatelessWidget {
                   onChanged: entry.excluded
                       ? null
                       : (bool? v) {
-                          unawaited(
-                            onPersistSelection(entry, v ?? false),
-                          );
+                          unawaited(onPersistSelection(entry, v ?? false));
                           onChanged();
                         },
                 ),
-                DeployBacklogProjectIcon(
-                  projectRoot: entry.projectRoot,
-                  platform: entry.platform,
-                  macBuiltAppPath: entry.macBuiltAppPath,
-                ),
-                const SizedBox(width: 8),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1066,7 +1216,7 @@ class _EntryTile extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
-                                entry.isNew ? '🆕 신규' : '↑ 업데이트',
+                                entry.changeBadgeKo!,
                                 style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w700,
@@ -1094,9 +1244,7 @@ class _EntryTile extends StatelessWidget {
                   ),
                 ),
                 IconButton(
-                  tooltip: entry.excluded
-                      ? '자동 목록에 다시 포함'
-                      : '자동 목록에서 제외',
+                  tooltip: entry.excluded ? '자동 목록에 다시 포함' : '자동 목록에서 제외',
                   onPressed: () async {
                     final bool next = !entry.excluded;
                     if (next) {
@@ -1135,10 +1283,7 @@ class _EntryTile extends StatelessWidget {
                 children: <Widget>[
                   _PathRow(path: entry.projectRoot),
                   if (entry.bundleId != null && entry.bundleId!.isNotEmpty)
-                    _VersionRow(
-                      label: '번들 ID',
-                      value: entry.bundleId!,
-                    ),
+                    _VersionRow(label: '번들 ID', value: entry.bundleId!),
                   _VersionRow(
                     label: '소스(현재)',
                     value: entry.localVersion,
@@ -1154,8 +1299,8 @@ class _EntryTile extends StatelessWidget {
                       label: entry.platform == DeployPlatform.android
                           ? 'APK/기기'
                           : entry.platform == DeployPlatform.website
-                              ? 'dev 명령'
-                              : '기기에 설치됨',
+                          ? 'dev 명령'
+                          : '기기에 설치됨',
                       value: entry.deviceVersion!,
                     ),
                   Text(
@@ -1195,14 +1340,14 @@ class _EntryTile extends StatelessWidget {
                             if (!v) return;
                             final String? bundle =
                                 await readFlutterIosRunnerBundleId(
-                              entry.projectRoot,
-                            );
+                                  entry.projectRoot,
+                                );
                             if (bundle == null) return;
                             final String suffix =
                                 await SiblingInstallPrefs.suffixForProject(
-                              projectRoot: entry.projectRoot,
-                              baseBundleId: bundle,
-                            );
+                                  projectRoot: entry.projectRoot,
+                                  baseBundleId: bundle,
+                                );
                             entry.installAsSeparateApp = true;
                             entry.siblingBundleSuffix = suffix;
                             await DeployTrackStore.instance.setInstallMode(
@@ -1239,7 +1384,10 @@ class _EntryTile extends StatelessWidget {
                         ),
                         OutlinedButton.icon(
                           onPressed: onCopyTerminal,
-                          icon: const Icon(Icons.content_copy_rounded, size: 16),
+                          icon: const Icon(
+                            Icons.content_copy_rounded,
+                            size: 16,
+                          ),
                           label: const Text('명령 복사'),
                           style: OutlinedButton.styleFrom(
                             visualDensity: VisualDensity.compact,
@@ -1286,28 +1434,28 @@ class _IconAuditRowState extends State<_IconAuditRow> {
 
   Future<void> _generate() async {
     setState(() => _working = true);
-    final String? error = await AppIconAuditService.instance.generatePlaceholder(
-      projectRoot: widget.entry.projectRoot,
-      appName: widget.entry.productName.isNotEmpty
-          ? widget.entry.productName
-          : widget.entry.folderName,
-    );
+    final String? error = await AppIconAuditService.instance
+        .generatePlaceholder(
+          projectRoot: widget.entry.projectRoot,
+          appName: widget.entry.productName.isNotEmpty
+              ? widget.entry.productName
+              : widget.entry.folderName,
+        );
     if (!mounted) return;
     setState(() => _working = false);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        content: Text(
-          error ?? '자리표시자 아이콘 생성됨 — 실제 디자인 아이콘으로 교체 필요',
-        ),
+        content: Text(error ?? '자리표시자 아이콘 생성됨 — 실제 디자인 아이콘으로 교체 필요'),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final AppIconAuditResult? r =
-        AppIconAuditService.instance.resultFor(widget.entry.projectRoot);
+    final AppIconAuditResult? r = AppIconAuditService.instance.resultFor(
+      widget.entry.projectRoot,
+    );
     if (r == null) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 4),
@@ -1409,7 +1557,11 @@ class _PathRow extends StatelessWidget {
                 ),
               );
             },
-            icon: Icon(Icons.copy_rounded, size: 16, color: Colors.grey.shade700),
+            icon: Icon(
+              Icons.copy_rounded,
+              size: 16,
+              color: Colors.grey.shade700,
+            ),
           ),
         ],
       ),

@@ -609,7 +609,6 @@ class IosInstallProblemSolver {
           '--id',
           ctx.deviceId,
           '--justlaunch',
-          '--no-wifi',
         ],
         silencePhase: JobSilencePhase.phoneInstall,
         hardTimeout: ctx.hardTimeout,

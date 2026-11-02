@@ -3,6 +3,32 @@ import 'package:app_delete_assistant/desktop/mac_disk_space_recovery.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('MacDiskSpaceRecovery.canRemoveProjectBuildOutput', () {
+    test('allows only an unreferenced, closed build output', () {
+      expect(
+        MacDiskSpaceRecovery.canRemoveProjectBuildOutput(
+          hasOpenFiles: false,
+          queuedForInstall: false,
+        ),
+        isTrue,
+      );
+      expect(
+        MacDiskSpaceRecovery.canRemoveProjectBuildOutput(
+          hasOpenFiles: true,
+          queuedForInstall: false,
+        ),
+        isFalse,
+      );
+      expect(
+        MacDiskSpaceRecovery.canRemoveProjectBuildOutput(
+          hasOpenFiles: false,
+          queuedForInstall: true,
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('MacDiskSpaceRecovery.formatBytesKo', () {
     test('formats gigabytes', () {
       expect(

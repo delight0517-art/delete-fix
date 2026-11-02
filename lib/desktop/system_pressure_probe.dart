@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 /// One-shot sample of the Mac's resource state — used both by the boot-time
 /// root-cause classifier and the periodic [JobTracer]. All commands here are
 /// read-only and bounded (no `sudo`, short timeouts) so we can call this from
@@ -17,8 +19,9 @@ class SystemPressureProbe {
 
     final Future<_VmStat?> vmStatFuture = _readVmStat();
     final Future<_TopHogs?> topFuture = _readTopHogs();
-    final Future<_Diskspace?> diskFuture =
-        _readDiskFree(projectRootForDisk ?? '/');
+    final Future<_Diskspace?> diskFuture = _readDiskFree(
+      projectRootForDisk ?? '/',
+    );
     final Future<_MemPressure?> mpFuture = _readMemoryPressure();
     final Future<List<BuildProc>> procsFuture = _readBuildProcesses();
 
@@ -37,7 +40,10 @@ class SystemPressureProbe {
 
     return SystemPressureSnapshot(
       sampledAt: t0,
-      freeRamMb: vm?.freeMb,
+      // vm_stat's `Pages free` is only immediately empty pages. macOS usually
+      // reclaims inactive/speculative pages, so use memory_pressure -Q's
+      // system-wide available percentage when that supported value is present.
+      freeRamMb: mp?.availableMb ?? vm?.freeMb,
       activeRamMb: vm?.activeMb,
       wiredRamMb: vm?.wiredMb,
       compressorRamMb: vm?.compressorMb,
@@ -51,12 +57,22 @@ class SystemPressureProbe {
     );
   }
 
+  @visibleForTesting
+  static ({double? availableMb, MemoryPressureLevel level})?
+  parseMemoryPressureForTest(String output) {
+    final _MemPressure? parsed = _MemPressure.parse(output);
+    if (parsed == null) return null;
+    return (availableMb: parsed.availableMb, level: parsed.level);
+  }
+
   // ─── vm_stat ──────────────────────────────────────────────────────────────
 
   static Future<_VmStat?> _readVmStat() async {
     try {
-      final ProcessResult r = await Process.run('vm_stat', const <String>[])
-          .timeout(const Duration(seconds: 3));
+      final ProcessResult r = await Process.run(
+        'vm_stat',
+        const <String>[],
+      ).timeout(const Duration(seconds: 3));
       if (r.exitCode != 0) return null;
       return _VmStat.parse(r.stdout.toString());
     } catch (_) {
@@ -83,10 +99,14 @@ class SystemPressureProbe {
 
   static Future<_TopHogs?> _readTopHogs() async {
     try {
-      final ProcessResult r = await Process.run(
-        'top',
-        const <String>['-l', '1', '-n', '20', '-stats', 'pid,command,mem,cpu'],
-      ).timeout(const Duration(seconds: 5));
+      final ProcessResult r = await Process.run('top', const <String>[
+        '-l',
+        '1',
+        '-n',
+        '20',
+        '-stats',
+        'pid,command,mem,cpu',
+      ]).timeout(const Duration(seconds: 5));
       if (r.exitCode != 0) return null;
       return _TopHogs.parse(r.stdout.toString());
     } catch (_) {
@@ -98,10 +118,10 @@ class SystemPressureProbe {
 
   static Future<_Diskspace?> _readDiskFree(String path) async {
     try {
-      final ProcessResult r = await Process.run(
-        'df',
-        <String>['-k', path],
-      ).timeout(const Duration(seconds: 3));
+      final ProcessResult r = await Process.run('df', <String>[
+        '-k',
+        path,
+      ]).timeout(const Duration(seconds: 3));
       if (r.exitCode != 0) return null;
       return _Diskspace.parse(r.stdout.toString());
     } catch (_) {
@@ -124,9 +144,10 @@ class SystemPressureProbe {
     final List<BuildProc> out = <BuildProc>[];
     for (final String n in needles) {
       try {
-        final ProcessResult r =
-            await Process.run('pgrep', <String>['-lf', n])
-                .timeout(const Duration(seconds: 2));
+        final ProcessResult r = await Process.run('pgrep', <String>[
+          '-lf',
+          n,
+        ]).timeout(const Duration(seconds: 2));
         if (r.exitCode != 0) continue;
         final String s = r.stdout.toString().trim();
         if (s.isEmpty) continue;
@@ -180,6 +201,9 @@ class SystemPressureSnapshot {
   /// Crude estimate: is the Mac likely to kill a fresh iOS build right now?
   bool get likelyToKillIosBuild {
     if (memPressureLevel == MemoryPressureLevel.critical) return true;
+    if (memPressureLevel == MemoryPressureLevel.normal) {
+      return (freeDiskGb ?? double.infinity) < 4;
+    }
     if (memPressureLevel == MemoryPressureLevel.warn &&
         (freeRamMb ?? double.infinity) < 1500) {
       return true;
@@ -192,25 +216,28 @@ class SystemPressureSnapshot {
   /// vm_stat "Pages … compressor" mapped to MB — rises with memory pressure
   /// even when Activity Monitor still shows a **large** "Memory Used" bar.
   bool get _memoryTensionHigh =>
-      (swapUsedMb ?? 0) > 4000 &&
-      (freeRamMb ?? double.infinity) < 5000;
+      (swapUsedMb ?? 0) > 4000 && (freeRamMb ?? double.infinity) < 5000;
 
   /// Tighter than [likelyToKillIosBuild]: field logs showed Xcode eating RAM
   /// while "free" was still ~0.8–1.0 GB — turn on memory-safe mode early.
   bool get shouldAutoEnableMemorySafeMode =>
-      likelyToKillIosBuild ||
-      (freeRamMb ?? double.infinity) < 1600 ||
-      _memoryTensionHigh;
+      memPressureLevel == MemoryPressureLevel.normal
+      ? false
+      : likelyToKillIosBuild ||
+            (freeRamMb ?? double.infinity) < 1600 ||
+            _memoryTensionHigh;
 
   /// Show an in-app precaution sheet before `flutter build ios` / xcodebuild.
   /// (macOS can still force-quit without a Flutter callback — we only reduce
   /// risk + explain.)
   bool get shouldPromptUserBeforeHeavyIosBuild =>
-      likelyToKillIosBuild ||
-      (freeRamMb ?? double.infinity) < 2000 ||
-      memPressureLevel == MemoryPressureLevel.warn ||
-      memPressureLevel == MemoryPressureLevel.critical ||
-      _memoryTensionHigh;
+      memPressureLevel == MemoryPressureLevel.normal
+      ? false
+      : likelyToKillIosBuild ||
+            (freeRamMb ?? double.infinity) < 2000 ||
+            memPressureLevel == MemoryPressureLevel.warn ||
+            memPressureLevel == MemoryPressureLevel.critical ||
+            _memoryTensionHigh;
 
   String oneLine() {
     final StringBuffer b = StringBuffer();
@@ -225,11 +252,15 @@ class SystemPressureSnapshot {
 
   String humanSummaryKo() {
     final StringBuffer b = StringBuffer();
-    b.writeln('• 메모리: 여유 ${_fmtMb(freeRamMb)} · 스왑 ${_fmtMb(swapUsedMb)} '
-        '· 압력 ${memPressureLevel?.koLabel ?? '?'}');
+    b.writeln(
+      '• 메모리: 여유 ${_fmtMb(freeRamMb)} · 스왑 ${_fmtMb(swapUsedMb)} '
+      '· 압력 ${memPressureLevel?.koLabel ?? '?'}',
+    );
     if (freeDiskGb != null) {
-      b.writeln('• 디스크: 여유 ${freeDiskGb!.toStringAsFixed(1)} GB '
-          '/ ${totalDiskGb?.toStringAsFixed(0) ?? '?'} GB');
+      b.writeln(
+        '• 디스크: 여유 ${freeDiskGb!.toStringAsFixed(1)} GB '
+        '/ ${totalDiskGb?.toStringAsFixed(0) ?? '?'} GB',
+      );
     }
     if (topHogs.isNotEmpty) {
       b.writeln('• 상위 RAM 사용 (top 5):');
@@ -253,27 +284,33 @@ class SystemPressureSnapshot {
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'sampledAt': sampledAt.toIso8601String(),
-        'freeRamMb': freeRamMb,
-        'activeRamMb': activeRamMb,
-        'wiredRamMb': wiredRamMb,
-        'compressorRamMb': compressorRamMb,
-        'swapUsedMb': swapUsedMb,
-        'pageoutsPerSec': pageoutsPerSec,
-        'memPressureLevel': memPressureLevel?.label,
-        'freeDiskGb': freeDiskGb,
-        'topHogs': topHogs
-            .map((ProcessHog h) =>
-                <String, dynamic>{'cmd': h.command, 'memMb': h.memMb})
-            .toList(),
-        'buildProcesses': buildProcesses
-            .map((BuildProc p) => <String, dynamic>{
-                  'pid': p.pid,
-                  'matched': p.matched,
-                  'cmd': p.command,
-                })
-            .toList(),
-      };
+    'sampledAt': sampledAt.toIso8601String(),
+    'freeRamMb': freeRamMb,
+    'activeRamMb': activeRamMb,
+    'wiredRamMb': wiredRamMb,
+    'compressorRamMb': compressorRamMb,
+    'swapUsedMb': swapUsedMb,
+    'pageoutsPerSec': pageoutsPerSec,
+    'memPressureLevel': memPressureLevel?.label,
+    'freeDiskGb': freeDiskGb,
+    'topHogs': topHogs
+        .map(
+          (ProcessHog h) => <String, dynamic>{
+            'cmd': h.command,
+            'memMb': h.memMb,
+          },
+        )
+        .toList(),
+    'buildProcesses': buildProcesses
+        .map(
+          (BuildProc p) => <String, dynamic>{
+            'pid': p.pid,
+            'matched': p.matched,
+            'cmd': p.command,
+          },
+        )
+        .toList(),
+  };
 
   /// CSV header matched by [csvRow]. Stable across versions for log readability.
   static const String csvHeader =
@@ -285,13 +322,10 @@ class SystemPressureSnapshot {
   String csvRow() {
     String esc(String s) {
       final String stripped = s.replaceAll(',', ' ').replaceAll('"', "'");
-      return stripped.length > 40
-          ? '${stripped.substring(0, 40)}…'
-          : stripped;
+      return stripped.length > 40 ? '${stripped.substring(0, 40)}…' : stripped;
     }
 
-    String hogCmd(int i) =>
-        i < topHogs.length ? esc(topHogs[i].command) : '';
+    String hogCmd(int i) => i < topHogs.length ? esc(topHogs[i].command) : '';
     String hogMb(int i) =>
         i < topHogs.length ? topHogs[i].memMb.toStringAsFixed(0) : '';
     final String procs = buildProcesses
@@ -375,41 +409,68 @@ class _VmStat {
       return n * pageSize / (1024 * 1024); // MB
     }
 
-    final RegExpMatch? sizeMatch =
-        RegExp(r'page size of (\d+)\s+bytes').firstMatch(out);
+    final RegExpMatch? sizeMatch = RegExp(
+      r'page size of (\d+)\s+bytes',
+    ).firstMatch(out);
     if (sizeMatch != null) {
       pageSize = int.tryParse(sizeMatch.group(1)!) ?? 4096;
     }
-    final RegExpMatch? swapOuts =
-        RegExp(r'Pageouts:\s+(\d+)').firstMatch(out);
+    final RegExpMatch? swapOuts = RegExp(r'Pageouts:\s+(\d+)').firstMatch(out);
     return _VmStat(
       freeMb: pages('Pages free'),
       activeMb: pages('Pages active'),
       wiredMb: pages('Pages wired down'),
       compressorMb: pages('Pages occupied by compressor'),
       swapUsedMb: pages('Pages stored in compressor'),
-      pageoutsPerSec:
-          swapOuts == null ? null : int.tryParse(swapOuts.group(1)!),
+      pageoutsPerSec: swapOuts == null
+          ? null
+          : int.tryParse(swapOuts.group(1)!),
     );
   }
 }
 
 class _MemPressure {
-  const _MemPressure({required this.level});
+  const _MemPressure({required this.level, this.availableMb});
   final MemoryPressureLevel level;
+  final double? availableMb;
 
   static _MemPressure? parse(String out) {
     final String l = out.toLowerCase();
+    MemoryPressureLevel? level;
     if (l.contains('critical')) {
-      return const _MemPressure(level: MemoryPressureLevel.critical);
+      level = MemoryPressureLevel.critical;
+    } else if (l.contains('warn')) {
+      level = MemoryPressureLevel.warn;
+    } else if (l.contains('normal')) {
+      level = MemoryPressureLevel.normal;
     }
-    if (l.contains('warn')) {
-      return const _MemPressure(level: MemoryPressureLevel.warn);
+
+    final RegExpMatch? totalMatch = RegExp(
+      r'The system has\s+(\d+)',
+    ).firstMatch(out);
+    final RegExpMatch? percentMatch = RegExp(
+      r'System-wide memory free percentage:\s*([\d.]+)%',
+      caseSensitive: false,
+    ).firstMatch(out);
+    final double? totalBytes = totalMatch == null
+        ? null
+        : double.tryParse(totalMatch.group(1)!);
+    final double? freePercent = percentMatch == null
+        ? null
+        : double.tryParse(percentMatch.group(1)!);
+    final double? availableMb = totalBytes == null || freePercent == null
+        ? null
+        : totalBytes * freePercent / 100 / (1024 * 1024);
+
+    if (level == null && freePercent != null) {
+      level = freePercent <= 5
+          ? MemoryPressureLevel.critical
+          : freePercent <= 15
+          ? MemoryPressureLevel.warn
+          : MemoryPressureLevel.normal;
     }
-    if (l.contains('normal')) {
-      return const _MemPressure(level: MemoryPressureLevel.normal);
-    }
-    return null;
+    if (level == null) return null;
+    return _MemPressure(level: level, availableMb: availableMb);
   }
 }
 
@@ -422,7 +483,9 @@ class _TopHogs {
     int headerIndex = -1;
     for (int i = 0; i < lines.length; i++) {
       final String low = lines[i].toLowerCase();
-      if (low.contains('pid') && low.contains('command') && low.contains('mem')) {
+      if (low.contains('pid') &&
+          low.contains('command') &&
+          low.contains('mem')) {
         headerIndex = i;
         break;
       }

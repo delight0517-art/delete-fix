@@ -381,8 +381,9 @@ class _JobsList extends StatelessWidget {
       if (_jobListTitle(jobs[k]) == baseTitle) seq++;
     }
     // Only show suffix when there are duplicates in the list.
-    final int total =
-        jobs.where((Job j) => _jobListTitle(j) == baseTitle).length;
+    final int total = jobs
+        .where((Job j) => _jobListTitle(j) == baseTitle)
+        .length;
     if (total <= 1) return '';
     return ' #$seq';
   }
@@ -433,9 +434,7 @@ class _JobsList extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: j.installQueueWait
-                          ? Colors.amber.shade900
-                          : null,
+                      color: j.installQueueWait ? Colors.amber.shade900 : null,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

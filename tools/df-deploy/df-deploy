@@ -123,11 +123,21 @@ cmd_doctor() {
   echo ""
   _say "1) Memory"
   local ram; ram=$(_free_ram_mb)
-  echo "   여유 RAM: ${ram} MB"
-  if (( ram < 500 )); then
-    echo "   ⚠ RAM 부족 — 빌드 시작 전 다른 앱(Chrome/Cursor 등)을 닫으세요."
+  echo "   즉시 빈 메모리 페이지: ${ram} MB (vm_stat; 전체 메모리 여유량과 다름)"
+  local pressure_out free_pct
+  pressure_out=$(memory_pressure -Q 2>/dev/null || true)
+  free_pct=$(echo "$pressure_out" | awk -F: '/System-wide memory free percentage:/ {gsub(/[ %]/,"",$2); print $2; exit}')
+  if [[ "$free_pct" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    echo "   macOS 메모리 가용률: ${free_pct}%"
+    if awk -v p="$free_pct" 'BEGIN {exit !(p <= 5)}'; then
+      echo "   ⚠ macOS 메모리 압력이 심각함 — 무거운 빌드는 지연 권장"
+    elif awk -v p="$free_pct" 'BEGIN {exit !(p <= 15)}'; then
+      echo "   ⚠ macOS 메모리 가용률이 낮음 — 빌드는 가능하나 종료 위험을 고려"
+    else
+      echo "   ✓ macOS 메모리 상태 정상 — 디스크 예산이 충족되면 빌드 가능"
+    fi
   else
-    echo "   ✓ 여유 ${ram} MB — 빌드 시작 가능"
+    echo "   ? macOS 메모리 압력을 읽지 못함 — ${ram} MB는 진단값이며 빌드 차단 근거가 아님"
   fi
   echo ""
   _say "2) Disk"

@@ -10,6 +10,26 @@
 
 ## 🎯 1. NEXT ACTIONS (Immediate Focus)
 
+- [x] **시스템 코드·로그 우선 경로 실제 점검** (2026-09-23) — `dfstatus.sh`가 화면 없이
+  `50Errand_Radar`의 결과 파일·`agent_live_context.md`·빌드 로그를 읽고 종료 코드 0을 반환했고,
+  관련 Flutter 테스트 12개가 모두 통과함. 실제 `xcrun devicectl list devices --json-output -`는
+  현재 Mac의 `CoreDeviceService` 초기화 타임아웃으로 실패하여 실기기 설치·실행 증거는 아직 미검증.
+
+- [x] ~~**iPhone Terminal 설치 무한 오류 방지** (2026-09-15) — `50Errand_Radar`와
+  `40Evrytime_Reminder` Terminal 설치가 동시에 여러 개 떠서 CoreDevice가
+  `tunnelState: unavailable` / `ddiServices: False` 상태로 고착되는 문제 확인.
+  직접 누른 iOS Terminal 설치도 큐가 바쁘면 대기열에 넣고, 즉시 실행한 작업도
+  `_active`로 표시해 다른 앱 설치가 겹치지 않도록 수정. 테스트:
+  `external_terminal_install_queue_test.dart`. 대상 빌드: Delete Fix `1.2.0+2609131517`.~~
+
+- [x] ~~**iPhone Terminal 스크립트 내부 중복 설치 경로 제거** (2026-09-15) —
+  붙여준 `50Errand_Radar` 로그에서 `_df_install_route_execute` 이후 예전 raw
+  `devicectl install | tee "$DF_INSTALL_LOG"` 재시도가 남아, stall guard와
+  ios-deploy fallback을 우회하는 문제 확인. `_df_run_install`을
+  `_df_run_install_with_progress`로 연결해 모든 재시도에 300초 timeout,
+  55~60초 무진행 감지, ios-deploy fallback이 적용되도록 수정. 테스트:
+  `ios_terminal_build_orchestrator_test.dart`. 대상 앱 빌드: Errand Radar `1.0.0+15`.~~
+
 - [ ] **Delete Fix 앱 다시 빌드** — `./scripts/build_release.sh` 실행 후 우하단 배지가 최신인지 확인  
   - *왜?* Terminal 스크립트·자동 설치 코드는 **앱을 새로 깔아야** 반영돼요.
 
@@ -19,6 +39,28 @@
 - [ ] **터미널 로그 확인** — `▌ ✓ 폰에 설치됨` / `▌ 앱 실행 시도` 가 나오는지, 실패 시 Xcode **Signing & Capabilities → Team** (유료 Developer Program)
 
 - [x] ~~**Android flavor APK** (`app-editor-release.apk`) — Flutter “APK 없음” 오탐 시에도 adb 설치 계속 + `--flavor` 자동~~
+
+- [x] ~~**여러 프로젝트 폴더 스캔 + 드래그&드롭 추가** (2026-09-09) — 확인해보니 이미 구현돼 있었음
+  (`lib/desktop/source_roots.dart`의 `SourceRoots` + `desktop_home.dart`의 `DropTarget`/`SourceRootsPanel`,
+  기본 검색 경로에 `~/appDev`·`~/Desktop/appDev`도 이미 포함). 다만 실제 스캔을 돌려보니 진짜 버그를
+  하나 발견: `~/Desktop/appDev`가 `~/appDev`의 심볼릭 링크인데 `project_store.dart`의 `rescan()`이
+  두 후보를 심볼릭 링크 해석 없이 그대로(문자열 기준) dedup해서, 그 아래 모든 프로젝트(RiseSync 포함)가
+  두 번씩 중복으로 잡히고 있었음(실측: 132개→중복제거 후 66개, RiseSync 6매치→3매치). `resolveSymbolicLinksSync()`로
+  루트를 정규화한 뒤 dedup하도록 고침 — 새 폴더를 추가할 때도 물리적으로 같은 폴더를 다른 경로로
+  또 등록하면 같은 문제가 재발할 수 있으니, 폴더 추가 시엔 이미 `SourceRoots.normalizeDroppedPath`가
+  심볼릭 링크를 해석해주지만 `defaultSearchRoots()` 쪽 후보는 그렇지 않았다는 게 원인이었음.~~
+
+- [x] ~~**"발견된 프로젝트" 목록 혼란 방지** (2026-09-13) — `_backup_harugirok_lib_...` 같은 백업 폴더가
+  "알 수 없음" 프로젝트로 새는 버그(`ProjectStore.rescan`의 안전망 폴백이 `_shouldSkip` 필터를 안 탔음)를
+  `ProjectScanner.isSkippableFolderPath`로 공유 함수화해서 고침. `HarugirokApp`(폐기된 구버전)과
+  `harugirok`(진짜 Flutter 앱)이 둘 다 "사계기록"으로 표시돼 구분 안 되던 문제는 `groupNameCollisions`
+  (`duplicate_project_groups.dart`)로 항상 켜진(토글 없는) 경고 배지를 추가해 해결. 겸사겸사 오늘
+  HarugirokApp에서 확정된 "Debug 빌드가 stub-dylib로 링크돼 디버거 없인 ~4초 만에 자체종료" 문제도
+  `native_ios_terminal_orchestrator.dart`의 Debug xcodebuild에 `ENABLE_DEBUG_DYLIB=NO`를 기본
+  주입해서 모든 Xcode 프로젝트에 일반화. 테스트: `project_scanner_skip_test.dart`(신규),
+  `duplicate_project_groups_test.dart`/`native_ios_terminal_orchestrator_test.dart` 추가 케이스,
+  전부 통과 확인 + `--fast` 재빌드·재설치까지 완료. 남은 것: "프로젝트 숨기기" 기능 자체는 아직 없음
+  (지금은 이름충돌 경고로 대체) — 필요해지면 다음에 추가.~~
 
 - [ ] **Android 탭 UI 확인** — 프로젝트 카드에 **보내기(카톡)** · **내 기기(adb)** 만 보이고 **iPhone 줄이 없는지** 확인
 
@@ -80,10 +122,6 @@
 | 4vpnBlocker VPN 앱 테스트 | Mac 탭 Terminal **또는** Xcode ▶ (iPhone 연결) |
 
 *마지막 업데이트: 2026-07-02 · Codex agent (iPhone식 편성도를 Android/Mac 탭으로 확장하는 피드백 반영)*
-### 2026-11-02 — Per-workload scan timing diagnostics
-
-- [x] Integrated fixed-label aggregate scan/fingerprint timing into the bounded local runtime activity sample. Labels exclude paths, names, and account data.
-- [ ] Focused test execution and installed runtime JSONL readback remain pending; this source-only commit is not runtime proof.
 
 ### 2026-11-02 — scanner / launcher IPC 통합 상태
 
@@ -92,3 +130,24 @@
 - [ ] AI chat callers and iPhone installation journey remain in the mixed dirty tree; review and integrate as a separate owned slice.
 - [ ] Preserve all remaining dirty status entries until each feature is mapped and reconciled; no broad staging.
 - [ ] No integrated app build/install/restart or iPhone runtime proof has been performed.
+
+### 2026-11-02 — Per-workload scan timing diagnostics
+
+- [x] Integrated fixed-label aggregate scan/fingerprint timing into the bounded local runtime activity sample. Labels exclude paths, names, and account data.
+- [ ] Focused test execution and installed runtime JSONL readback remain pending; this source-only commit is not runtime proof.
+
+### 2026-09-25 — 무선 연결 상태 오표시 수정
+
+- [x] `devicectl` 텍스트의 `unavailable`을 `available`로 오인하던 파싱과, 페어링 UUID만으로 연결 처리하던 우회 판정을 제거. 구조화 JSON의 선택 기기 CoreDevice 터널 상태로 판정하도록 수정.
+- [x] 활성 터널 + USB 미감지일 때만 진단/상태바에 **무선 연결됨** 표시. 페어링만 된 기기는 연결 끊김으로 남김.
+- [x] Delete Fix `1.2.0+2609250930` 재빌드·설치·실행 확인. 화면은 현재 `Device disconnected`로 표시되어, 실제 연결이 회복됐다고 오인하지 않음.
+
+
+### 2026-10-27 — Bonjour 감시 프로세스 종료 정리 (진행 중)
+
+- [x] `DesktopHome.dispose()`에서 기존 `disposeMonitor()`를 호출하도록 연결했고, 대상 Dart 파일 분석과 diff 공백 검사를 통과했다.
+- [ ] macOS 앱 종료 뒤 자식 `dns-sd` 프로세스가 정리되는지 런타임 증거는 아직 없다. `Process.start` 진행 중 dispose되는 경합도 확인되지 않아 완료로 처리하지 않는다.
+
+### 2026-10-27 — Delete Fix AI 채팅 Google Drive 전송 (보류)
+
+- [ ] Delete Fix AI 채팅에서 실제 Google OAuth 연결과 파일 전송·Drive 부모 폴더 readback 검증. 전용 프로젝트 `ninth-moment-512909-u1`은 만들었고 Drive API는 Enabled로 확인했지만, Google API Services User Data Policy 동의 단계에서 중지해 OAuth Client ID·로그인·파일 이동은 미완료다. 사용자가 Drive 작업 재개를 요청할 때 이어서 진행한다.

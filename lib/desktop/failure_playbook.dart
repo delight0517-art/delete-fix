@@ -32,6 +32,23 @@ class FailurePlaybook {
   /// Call before Korean prose / buttons so the scroll-to-bottom shows recipes.
   static void appendMatchingRecipes(Job job) {
     final String text = job.log.join('\n');
+    if (failureLogLooksLikeMissingDevelopmentCertificatePrivateKey(text)) {
+      job.appendLine('');
+      job.appendLine('▌ ═══ Apple Development 개인 키 복구 ═══');
+      job.appendLine(
+        '▌ 빌드 서명 단계에서 멈춰 iPhone 설치는 시작되지 않았습니다. 인증서가 계정에 있어도 이 Mac에 개인 키가 없으면 서명할 수 없습니다.',
+      );
+      job.appendLine(
+        '▌ Xcode → Settings → Accounts → 팀 → Manage Certificates → + → Apple Development 에서 새 인증서를 만들거나, 원래 인증서를 만든 Mac에서 인증서와 개인 키를 함께 가져오세요.',
+      );
+      job.appendLine(
+        '▌ Xcode가 기존 인증서를 폐기하라고 하면 바로 진행하지 말고, 기존 인증서를 쓰는 다른 Mac·앱이 있는지 먼저 확인하세요. 폐기하면 그 인증서로 서명하던 빌드가 중단될 수 있습니다.',
+      );
+      job.appendLine(
+        '▌ 복구 후 개인 키를 .p12로 백업하고 `security find-identity -v -p codesigning` 에서 유효한 Apple Development 신원이 보이는지 확인한 뒤 Delete Fix에서 다시 시도하세요.',
+      );
+      job.appendLine('▌ ═══════════════════════════════════════════════');
+    }
     if (failureLogLooksLikeMacAppBundlePathMismatch(text)) {
       _appendMacAppBundlePathMismatchRecipes(job);
     }
@@ -840,7 +857,7 @@ class FailurePlaybook {
       '「설치 시간 초과」가 나오면 CoreDevice DDI 터널이 cold 상태입니다.',
     );
     job.appendLine(
-      '▌ 최신 Delete Fix 스크립트는 **ios-deploy --no-wifi** 우회 설치를 자동 시도합니다.',
+      '▌ 최신 Delete Fix 스크립트는 USB가 없으면 **Wi-Fi 가능한 ios-deploy** 경로로 우회 설치를 시도합니다.',
     );
     job.appendLine('▌ ');
     job.appendLine('▌ # Delete Fix 앱');
@@ -851,7 +868,7 @@ class FailurePlaybook {
     job.appendLine('▌ brew install ios-deploy');
     job.appendLine('▌ xcrun devicectl list devices');
     job.appendLine(
-      '▌ # UDID = hardware UDID · ios-deploy --id <UDID> --bundle <App.app> --no-wifi',
+      '▌ # UDID = hardware UDID · ios-deploy --id <UDID> --bundle <App.app>',
     );
     job.appendLine('▌ ═══════════════════════════════════════════════');
     job.appendLine('');

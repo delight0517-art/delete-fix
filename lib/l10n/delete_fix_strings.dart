@@ -25,97 +25,71 @@ class DeleteFixStrings {
   }
 
   // ——— Language UI ———
-  String get languageMenuTooltip => _t(
-        en: 'Interface language',
-        ko: '화면 언어',
-        ja: '表示言語',
-      );
+  String get languageMenuTooltip =>
+      _t(en: 'Interface language', ko: '화면 언어', ja: '表示言語');
 
   String get languageFollowSystem => _t(
-        en: 'Follow macOS (recommended)',
-        ko: 'macOS 시스템과 같음 (권장)',
-        ja: 'macOSに合わせる（推奨）',
-      );
+    en: 'Follow macOS (recommended)',
+    ko: 'macOS 시스템과 같음 (권장)',
+    ja: 'macOSに合わせる（推奨）',
+  );
 
-  String get languageEnglish => _t(
-        en: 'English',
-        ko: 'English',
-        ja: 'English',
-      );
+  String get languageEnglish => _t(en: 'English', ko: 'English', ja: 'English');
 
-  String get languageKorean => _t(
-        en: 'Korean · 한국어',
-        ko: '한국어',
-        ja: '韓国語',
-      );
+  String get languageKorean => _t(en: 'Korean · 한국어', ko: '한국어', ja: '韓国語');
 
-  String get languageJapanese => _t(
-        en: 'Japanese · 日本語',
-        ko: '日本語',
-        ja: '日本語',
-      );
+  String get languageJapanese => _t(en: 'Japanese · 日本語', ko: '日本語', ja: '日本語');
 
   // ——— Full Disk Access ———
   String get whichFullDiskEntry => _t(
-        en: 'Which Full Disk Access toggle?',
-        ko: '전체 디스크 접근에서 무엇을 켜나요?',
-        ja: 'フルディスクアクセスで何をON？',
-      );
+    en: 'Which Full Disk Access toggle?',
+    ko: '전체 디스크 접근에서 무엇을 켜나요?',
+    ja: 'フルディスクアクセスで何をON？',
+  );
 
-  String get fullDiskAccess => _t(
-        en: 'Open Full Disk Access',
-        ko: '전체 디스크 접근 열기',
-        ja: 'フルディスクアクセスを開く',
-      );
+  String get fullDiskAccess =>
+      _t(en: 'Open Full Disk Access', ko: '전체 디스크 접근 열기', ja: 'フルディスクアクセスを開く');
 
-  String get fullDiskWhichRowHelp => _t(
-        en: 'Which row to enable?',
-        ko: '무엇을 켜야 하나요?',
-        ja: 'どれをON？',
-      );
+  String get fullDiskWhichRowHelp =>
+      _t(en: 'Which row to enable?', ko: '무엇을 켜야 하나요?', ja: 'どれをON？');
 
   String fdaGuideLead(String displayName) => _t(
-        en:
-            'System Settings lists many unrelated items (often named "applet"). '
-            'For Delete Fix you only enable the main app row — not random applets.',
-        ko:
-            '시스템 설정에는 관계없는 항목(이름이 "applet" 인 것들)이 아주 많이 보일 수 있어요. '
-            'Delete Fix 는 **이 앱 본체($displayName)** 한 줄만 켜면 됩니다.',
-        ja:
-            '設定には無関係な「applet」などが並びます。Delete Fix は**$displayName**の1行だけをONにします。',
-      );
+    en:
+        'System Settings lists many unrelated items (often named "applet"). '
+        'For Delete Fix you only enable the main app row — not random applets.',
+    ko:
+        '시스템 설정에는 관계없는 항목(이름이 "applet" 인 것들)이 아주 많이 보일 수 있어요. '
+        'Delete Fix 는 **이 앱 본체($displayName)** 한 줄만 켜면 됩니다.',
+    ja: '設定には無関係な「applet」などが並びます。Delete Fix は**$displayName**の1行だけをONにします。',
+  );
 
   String fdaGuideLookFor(String displayName, String stamp) => _t(
-        en:
-            'Turn ON the row named **$displayName** (same as the window title). '
-            'If unsure, match the version line: $stamp.',
-        ko:
-            '목록에서 **$displayName** (창 제목과 같은 이름)을 켜세요. '
-            '헷갈리면 앱 하단 버전 줄과 짝을 맞추면 됩니다: $stamp',
-        ja:
-            '**$displayName**（ウィンドウタイトルと同じ）をON。迷ったら $stamp で照合。',
-      );
+    en:
+        'Turn ON the row named **$displayName** (same as the window title). '
+        'If unsure, match the version line: $stamp.',
+    ko:
+        '목록에서 **$displayName** (창 제목과 같은 이름)을 켜세요. '
+        '헷갈리면 앱 하단 버전 줄과 짝을 맞추면 됩니다: $stamp',
+    ja: '**$displayName**（ウィンドウタイトルと同じ）をON。迷ったら $stamp で照合。',
+  );
 
   String get fdaGuideNotApplet => _t(
-        en:
-            'Do not enable many "applet" lines at random — those are usually '
-            'AppleScript or other tools, not Delete Fix.',
-        ko:
-            '"applet" 이라는 이름이 여러 개 있어도 무작정 켤 필요는 없어요. '
-            '대개 AppleScript·다른 도구이며 Delete Fix 가 아닙니다.',
-        ja:
-            '複数の「applet」を推測でONにしないでください（別ツールです）。',
-      );
+    en:
+        'Do not enable many "applet" lines at random — those are usually '
+        'AppleScript or other tools, not Delete Fix.',
+    ko:
+        '"applet" 이라는 이름이 여러 개 있어도 무작정 켤 필요는 없어요. '
+        '대개 AppleScript·다른 도구이며 Delete Fix 가 아닙니다.',
+    ja: '複数の「applet」を推測でONにしないでください（別ツールです）。',
+  );
 
   String fdaGuidePlusPath(String path) => _t(
-        en:
-            'Tip: click **+** in Full Disk Access, press **⇧⌘G**, paste this path, '
-            'then pick Delete Fix:\n$path',
-        ko:
-            '팁: 목록 아래 **+** → **⇧⌘G** → 아래 경로 붙여 넣기 → Delete Fix 선택:\n$path',
-        ja:
-            'ヒント:「+」→**⇧⌘G**→貼り付け:\n$path',
-      );
+    en:
+        'Tip: click **+** in Full Disk Access, press **⇧⌘G**, paste this path, '
+        'then pick Delete Fix:\n$path',
+    ko: '팁: 목록 아래 **+** → **⇧⌘G** → 아래 경로 붙여 넣기 → Delete Fix 선택:\n$path',
+    ja: 'ヒント:「+」→**⇧⌘G**→貼り付け:\n$path',
+  );
 
   String get fdaRevealInFinder => _t(
         en: 'Reveal Delete Fix in Finder',
@@ -124,35 +98,22 @@ class DeleteFixStrings {
       );
 
   String fdaMissingInstall(String path) => _t(
-        en: 'Not found at $path — install Delete Fix to Applications first.',
-        ko: '$path 에 앱이 없어요. 먼저 Applications 폴더에 설치해 주세요.',
-        ja: '$path がありません。先にインストールしてください。',
-      );
+    en: 'Not found at $path — install Delete Fix to Applications first.',
+    ko: '$path 에 앱이 없어요. 먼저 Applications 폴더에 설치해 주세요.',
+    ja: '$path がありません。先にインストールしてください。',
+  );
 
-  String get fdaCopyBundleId => _t(
-        en: 'Copy bundle identifier',
-        ko: '번들 ID 복사',
-        ja: 'バンドルIDをコピー',
-      );
+  String get fdaCopyBundleId =>
+      _t(en: 'Copy bundle identifier', ko: '번들 ID 복사', ja: 'バンドルIDをコピー');
 
-  String fdaCopiedBundle(String bid) => _t(
-        en: 'Copied: $bid',
-        ko: '복사했어요: $bid',
-        ja: 'コピーしました: $bid',
-      );
+  String fdaCopiedBundle(String bid) =>
+      _t(en: 'Copied: $bid', ko: '복사했어요: $bid', ja: 'コピーしました: $bid');
 
   // ——— Device card & errors ———
-  String get retryDeviceScan => _t(
-        en: 'Search again',
-        ko: '다시 검색',
-        ja: '再検索',
-      );
+  String get retryDeviceScan => _t(en: 'Search again', ko: '다시 검색', ja: '再検索');
 
-  String get openXcodeDevices => _t(
-        en: 'Xcode → Devices',
-        ko: 'Xcode → Devices 열기',
-        ja: 'Xcode → デバイス',
-      );
+  String get openXcodeDevices =>
+      _t(en: 'Xcode → Devices', ko: 'Xcode → Devices 열기', ja: 'Xcode → デバイス');
 
   String get openPrivacySettings => _t(
         en: 'System Settings → Privacy',
@@ -172,11 +133,7 @@ class DeleteFixStrings {
         ja: 'App StoreでXcode',
       );
 
-  String get tryAgain => _t(
-        en: 'Try again',
-        ko: '다시 시도',
-        ja: '再試行',
-      );
+  String get tryAgain => _t(en: 'Try again', ko: '다시 시도', ja: '再試行');
 
   String get deviceScanning => _t(
         en: 'Looking for connected devices…',
@@ -191,11 +148,10 @@ class DeleteFixStrings {
       );
 
   String get trustCableHint => _t(
-        en:
-            'Connect with a cable, unlock the phone, and tap Trust if prompted.',
-        ko: '케이블로 연결하고 잠금을 해제한 뒤, "이 컴퓨터를 신뢰"를 눌러 주세요.',
-        ja: 'ケーブル接続・ロック解除・「このコンピュータを信頼」をタップ。',
-      );
+    en: 'Connect with a cable, unlock the phone, and tap Trust if prompted.',
+    ko: '케이블로 연결하고 잠금을 해제한 뒤, "이 컴퓨터를 신뢰"를 눌러 주세요.',
+    ja: 'ケーブル接続・ロック解除・「このコンピュータを信頼」をタップ。',
+  );
 
   /// iPhone tab — devicectl listed the device and installed apps were fetched OK.
   String get connectedAppsListReady => _t(
@@ -218,17 +174,23 @@ class DeleteFixStrings {
         ja: 'デバイス認識済み・アプリ一覧を取得できません（トンネル/Xcode）',
       );
 
-  String get deviceLinkConnected => _t(
-        en: 'Device connected',
-        ko: '기기 연결됨',
-        ja: 'デバイス接続済み',
-      );
+  String get deviceLinkConnected =>
+      _t(en: 'Device connected', ko: '기기 연결됨', ja: 'デバイス接続済み');
 
   String deviceLinkConnectedNamed(String name) => _t(
-        en: 'Device connected · $name',
-        ko: '기기 연결됨 · $name',
-        ja: 'デバイス接続済み · $name',
-      );
+    en: 'Device connected · $name',
+    ko: '기기 연결됨 · $name',
+    ja: 'デバイス接続済み · $name',
+  );
+
+  String get deviceLinkWirelessConnected =>
+      _t(en: 'Wireless connected', ko: '무선 연결됨', ja: 'ワイヤレス接続済み');
+
+  String deviceLinkWirelessConnectedNamed(String name) => _t(
+    en: 'Wireless connected · $name',
+    ko: '무선 연결됨 · $name',
+    ja: 'ワイヤレス接続済み · $name',
+  );
 
   String get deviceLinkDisconnected => _t(
         en: 'Device disconnected — check cable, unlock, then refresh',
@@ -236,35 +198,22 @@ class DeleteFixStrings {
         ja: 'デバイス切断 — ケーブル・ロック解除後に更新',
       );
 
-  String get deviceLinkChecking => _t(
-        en: 'Checking device connection…',
-        ko: '기기 연결 확인 중…',
-        ja: '接続を確認中…',
-      );
+  String get deviceLinkChecking =>
+      _t(en: 'Checking device connection…', ko: '기기 연결 확인 중…', ja: '接続を確認中…');
 
   String get deviceLinkRecovering => _t(
-        en: 'Auto-checking link (USB OK · warming CoreDevice)…',
-        ko: '연결 자동 검열 중 (USB 정상 · CoreDevice 웜업)…',
-        ja: '接続を自動確認中（USB正常・CoreDeviceウォームアップ）…',
-      );
+    en: 'Auto-checking link (USB OK · warming CoreDevice)…',
+    ko: '연결 자동 검열 중 (USB 정상 · CoreDevice 웜업)…',
+    ja: '接続を自動確認中（USB正常・CoreDeviceウォームアップ）…',
+  );
 
-  String get deviceLinkUnknown => _t(
-        en: 'No iPhone selected',
-        ko: '선택된 iPhone 없음',
-        ja: 'iPhone未選択',
-      );
+  String get deviceLinkUnknown =>
+      _t(en: 'No iPhone selected', ko: '선택된 iPhone 없음', ja: 'iPhone未選択');
 
-  String get deviceLinkRefresh => _t(
-        en: 'Refresh',
-        ko: '새로 고침',
-        ja: '更新',
-      );
+  String get deviceLinkRefresh => _t(en: 'Refresh', ko: '새로 고침', ja: '更新');
 
-  String get lastCheckedPrefix => _t(
-        en: 'Last check',
-        ko: '마지막 확인',
-        ja: '最終確認',
-      );
+  String get lastCheckedPrefix =>
+      _t(en: 'Last check', ko: '마지막 확인', ja: '最終確認');
 
   String get dropAfterConnectHint => _t(
         en: 'After phone connects · drop to install',
@@ -285,29 +234,18 @@ class DeleteFixStrings {
       );
 
   String get techDetailsExpand => _t(
-        en: 'Full technical log (copy)',
-        ko: '기술 정보 전체 (긴 로그 · 복사용)',
-        ja: '技術ログ全文（コピー）',
-      );
+    en: 'Full technical log (copy)',
+    ko: '기술 정보 전체 (긴 로그 · 복사용)',
+    ja: '技術ログ全文（コピー）',
+  );
 
-  String get copyAll => _t(
-        en: 'Copy all',
-        ko: '전체 복사',
-        ja: 'すべてコピー',
-      );
+  String get copyAll => _t(en: 'Copy all', ko: '전체 복사', ja: 'すべてコピー');
 
-  String get copiedTech => _t(
-        en: 'Copied technical details.',
-        ko: '기술 정보를 복사했어요.',
-        ja: 'コピーしました。',
-      );
+  String get copiedTech =>
+      _t(en: 'Copied technical details.', ko: '기술 정보를 복사했어요.', ja: 'コピーしました。');
 
   // ——— App bar & tabs (high-traffic) ———
-  String get appLauncher => _t(
-        en: 'App launcher',
-        ko: '앱 런처',
-        ja: 'アプリランチャー',
-      );
+  String get appLauncher => _t(en: 'App launcher', ko: '앱 런처', ja: 'アプリランチャー');
 
   String get refreshAllTooltip => _t(
         en: 'Refresh all (F5 / ⌘R)',
@@ -315,11 +253,8 @@ class DeleteFixStrings {
         ja: 'すべて更新 (F5 / ⌘R)',
       );
 
-  String get buildThisApp => _t(
-        en: 'Build this app',
-        ko: '이 앱 빌드',
-        ja: 'このアプリをビルド',
-      );
+  String get buildThisApp =>
+      _t(en: 'Build this app', ko: '이 앱 빌드', ja: 'このアプリをビルド');
 
   String get buildThisAppTooltip => _t(
         en: 'Reinstall Delete Fix to /Applications via build_release.sh',
@@ -334,26 +269,74 @@ class DeleteFixStrings {
       );
 
   String get iphoneTabHint => _t(
-        en:
-            'Pick a connected phone, manage apps · drop source folders on the top strip to register.',
-        ko:
-            '연결된 폰을 보고, 거기 깔린 앱을 다루기 · 위 줄에 소스 폴더를 놓아도 등록됩니다',
-        ja: '接続したiPhoneとアプリ。上の帯にソースフォルダをドロップして登録。',
-      );
+    en: 'Pick a connected phone, manage apps · drop source folders on the top strip to register.',
+    ko: '연결된 폰을 보고, 거기 깔린 앱을 다루기 · 위 줄에 소스 폴더를 놓아도 등록됩니다',
+    ja: '接続したiPhoneとアプリ。上の帯にソースフォルダをドロップして登録。',
+  );
 
   String get macTabHint => _t(
-        en:
-            'Apps on this Mac, provenance & logs · drop source folders on the top strip.',
-        ko:
-            '이 Mac에 깔린 앱을 보고, 출처/플랫폼/로그까지 확인 · 위 줄에 소스 폴더를 놓아도 등록됩니다',
-        ja: 'このMacのアプリとログ。上の帯にソースをドロップ。',
-      );
+    en: 'Apps on this Mac, provenance & logs · drop source folders on the top strip.',
+    ko: '이 Mac에 깔린 앱을 보고, 출처/플랫폼/로그까지 확인 · 위 줄에 소스 폴더를 놓아도 등록됩니다',
+    ja: 'このMacのアプリとログ。上の帯にソースをドロップ。',
+  );
 
-  String get moreMenuTooltip => _t(
-        en: 'More',
-        ko: '더보기',
-        ja: 'その他',
-      );
+  String get moreMenuTooltip => _t(en: 'More', ko: '더보기', ja: 'その他');
+
+  String get aiChatTooltip =>
+      _t(en: 'Open AI chat', ko: 'AI 채팅 열기', ja: 'AIチャットを開く');
+
+  String get storageReportInbox =>
+      _t(en: 'Storage report inbox', ko: '저장공간 보고함', ja: 'ストレージレポート');
+
+  String get storageReportReceived => _t(
+    en: 'Storage report received',
+    ko: '저장공간 보고를 받았어요',
+    ja: 'ストレージレポートを受信しました',
+  );
+
+  String get storageReportTitle =>
+      _t(en: 'Storage status report', ko: '저장공간 상태 보고', ja: 'ストレージ状態レポート');
+
+  String get storageReportEmpty => _t(
+    en: 'No report has been sent from Space Steward yet.',
+    ko: '아직 공간지킴이에서 보낸 보고서가 없어요.',
+    ja: 'Space Stewardからのレポートはまだありません。',
+  );
+
+  String get storageReportUnreadable => _t(
+    en: 'The latest storage report could not be read.',
+    ko: '최신 저장공간 보고서를 읽을 수 없어요.',
+    ja: '最新のストレージレポートを読み込めません。',
+  );
+
+  String storageReportUpdated(String source, String timestamp) => _t(
+    en: 'From $source · $timestamp',
+    ko: '$source에서 보냄 · $timestamp',
+    ja: '$sourceから · $timestamp',
+  );
+
+  String storageReportVolume(String free, String total) => _t(
+    en: '$free GiB free of $total GiB',
+    ko: '전체 $total GiB 중 $free GiB 사용 가능',
+    ja: '全$total GiB中、空き$free GiB',
+  );
+
+  String get storageReportNoFindings => _t(
+    en: 'No additional findings were included.',
+    ko: '추가 조사 결과가 포함되지 않았어요.',
+    ja: '追加の調査結果はありません。',
+  );
+
+  String storageReportNextAction(String action) =>
+      _t(en: 'Next: $action', ko: '다음 조치: $action', ja: '次の対応: $action');
+
+  String storageReportSeverity(String severity) => switch (severity) {
+    'critical' => _t(en: 'Critical', ko: '긴급', ja: '重大'),
+    'warning' => _t(en: 'Warning', ko: '주의', ja: '注意'),
+    _ => _t(en: 'Info', ko: '정보', ja: '情報'),
+  };
+
+  String get storageReportClose => _t(en: 'Close', ko: '닫기', ja: '閉じる');
 
   String get copyDiagnosticsBundleTooltip => _t(
         en: 'Copy failures, logs, AI chats, and recent job output',
@@ -362,22 +345,16 @@ class DeleteFixStrings {
       );
 
   String get failuresLogTooltip => _t(
-        en: 'Failure log — mark resolved',
-        ko: '실패 기록 보기 · 해결됨/만료 처리',
-        ja: '失敗ログ',
-      );
+    en: 'Failure log — mark resolved',
+    ko: '실패 기록 보기 · 해결됨/만료 처리',
+    ja: '失敗ログ',
+  );
 
-  String get onboardingReplayTooltip => _t(
-        en: 'Show onboarding again',
-        ko: '도움말 다시 보기',
-        ja: 'オンボーディングを再表示',
-      );
+  String get onboardingReplayTooltip =>
+      _t(en: 'Show onboarding again', ko: '도움말 다시 보기', ja: 'オンボーディングを再表示');
 
-  String get phoneDiagnosticsTooltip => _t(
-        en: 'Phone diagnostics overview',
-        ko: '폰 상태 한눈에 보기',
-        ja: 'iPhoneの診断',
-      );
+  String get phoneDiagnosticsTooltip =>
+      _t(en: 'Phone diagnostics overview', ko: '폰 상태 한눈에 보기', ja: 'iPhoneの診断');
 
   String get macDiagnosticsTooltip => _t(
         en: 'Mac diagnostics & app error logs',
@@ -391,11 +368,8 @@ class DeleteFixStrings {
         ja: 'MacとiPhoneの接続診断（USB/CoreDevice）',
       );
 
-  String get crashesTooltip => _t(
-        en: 'Crash history',
-        ko: '폰이 자주 멈출 때 (기록)',
-        ja: 'クラッシュ履歴',
-      );
+  String get crashesTooltip =>
+      _t(en: 'Crash history', ko: '폰이 자주 멈출 때 (기록)', ja: 'クラッシュ履歴');
 
   String get internalLogTooltip => _t(
         en: 'App console — live activity & logs',
@@ -416,30 +390,20 @@ class DeleteFixStrings {
       );
 
   String get menuWhichFullDiskRow => _t(
-        en: 'Which toggle for Delete Fix?',
-        ko: 'Delete Fix 는 목록에서 어느 항목?',
-        ja: 'Delete FixはどれをON？',
-      );
+    en: 'Which toggle for Delete Fix?',
+    ko: 'Delete Fix 는 목록에서 어느 항목?',
+    ja: 'Delete FixはどれをON？',
+  );
 
-  String get refreshChipBusy => _t(
-        en: 'Refreshing…',
-        ko: '새로고침 중…',
-        ja: '更新中…',
-      );
+  String get refreshChipBusy =>
+      _t(en: 'Refreshing…', ko: '새로고침 중…', ja: '更新中…');
 
-  String get refreshChipNever => _t(
-        en: 'Not loaded yet',
-        ko: '아직 안 읽음',
-        ja: '未読込',
-      );
+  String get refreshChipNever =>
+      _t(en: 'Not loaded yet', ko: '아직 안 읽음', ja: '未読込');
 
   String refreshChipSummary(DateTime newest) {
     final String r = formatRelative(newest);
-    return _t(
-      en: '$r · refresh',
-      ko: '$r 확인',
-      ja: '$r · 更新',
-    );
+    return _t(en: '$r · refresh', ko: '$r 확인', ja: '$r · 更新');
   }
 
   String get refreshChipTooltipNever => _t(
@@ -467,28 +431,19 @@ class DeleteFixStrings {
       );
 
   String appsSectionSubtitleWithTimes(String appsHms, String appsRel) => _t(
-        en: 'Last app list: $appsHms ($appsRel)',
-        ko: '마지막 새로고침: $appsHms ($appsRel)',
-        ja: '最終: $appsHms ($appsRel)',
-      );
+    en: 'Last app list: $appsHms ($appsRel)',
+    ko: '마지막 새로고침: $appsHms ($appsRel)',
+    ja: '最終: $appsHms ($appsRel)',
+  );
 
-  String relativeTimeSeconds(int n) => _t(
-        en: '${n}s ago',
-        ko: '${n}초 전',
-        ja: '${n}秒前',
-      );
+  String relativeTimeSeconds(int n) =>
+      _t(en: '${n}s ago', ko: '${n}초 전', ja: '${n}秒前');
 
-  String relativeTimeMinutes(int n) => _t(
-        en: '${n}m ago',
-        ko: '${n}분 전',
-        ja: '${n}分前',
-      );
+  String relativeTimeMinutes(int n) =>
+      _t(en: '${n}m ago', ko: '${n}분 전', ja: '${n}分前');
 
-  String relativeTimeHours(int n) => _t(
-        en: '${n}h ago',
-        ko: '${n}시간 전',
-        ja: '${n}時間前',
-      );
+  String relativeTimeHours(int n) =>
+      _t(en: '${n}h ago', ko: '${n}시간 전', ja: '${n}時間前');
 
   /// HH:mm:ss (locale-neutral clock).
   String formatTimeHms(DateTime t) {
@@ -515,13 +470,10 @@ class DeleteFixStrings {
       );
 
   String get errorCoreDeviceLine1 => _t(
-        en:
-            'This is usually **USB / lock screen / trust / Developer Mode**, not a code bug.',
-        ko:
-            '이건 코드 오류라기보다, **USB / 잠금 화면 / 신뢰 / 개발자 모드** 쪽에서 자주 나옵니다.',
-        ja:
-            '多くは**USB・ロック画面・信頼・デベロッパモード**由来で、コード不具合ではありません。',
-      );
+    en: 'This is usually **USB / lock screen / trust / Developer Mode**, not a code bug.',
+    ko: '이건 코드 오류라기보다, **USB / 잠금 화면 / 신뢰 / 개발자 모드** 쪽에서 자주 나옵니다.',
+    ja: '多くは**USB・ロック画面・信頼・デベロッパモード**由来で、コード不具合ではありません。',
+  );
 
   String get errorCoreDeviceLine2 => _t(
         en: 'Try the steps below, then tap **Search again**.',
@@ -542,22 +494,16 @@ class DeleteFixStrings {
       );
 
   String get errorCoreDeviceLine5 => _t(
-        en:
-            '• **Settings → Privacy & Security → Developer Mode**: if off, turn on (may require restart).',
-        ko:
-            '• **설정 → 개인정보 보호 및 보안 → 개발자 모드**가 꺼져 있으면 켜고 재부팅이 필요할 수 있어요.',
-        ja:
-            '• **設定 → プライバシーとセキュリティ → デベロッパモード**がOFFならON（再起動の場合あり）。',
-      );
+    en: '• **Settings → Privacy & Security → Developer Mode**: if off, turn on (may require restart).',
+    ko: '• **설정 → 개인정보 보호 및 보안 → 개발자 모드**가 꺼져 있으면 켜고 재부팅이 필요할 수 있어요.',
+    ja: '• **設定 → プライバシーとセキュリティ → デベロッパモード**がOFFならON（再起動の場合あり）。',
+  );
 
   String get errorCoreDeviceLine6 => _t(
-        en:
-            '• Open Xcode once and check **Window → Devices and Simulators** for the same device.',
-        ko:
-            '• Xcode를 한 번 열고 **Window → Devices and Simulators**에서 같은 기기가 보이는지 확인해 보세요.',
-        ja:
-            '• Xcodeで **Window → Devices and Simulators** に同じ端末があるか確認。',
-      );
+    en: '• Open Xcode once and check **Window → Devices and Simulators** for the same device.',
+    ko: '• Xcode를 한 번 열고 **Window → Devices and Simulators**에서 같은 기기가 보이는지 확인해 보세요.',
+    ja: '• Xcodeで **Window → Devices and Simulators** に同じ端末があるか確認。',
+  );
 
   String get errorDevicectlHeadline => _t(
         en: 'Could not run devicectl',
@@ -577,11 +523,8 @@ class DeleteFixStrings {
         ja: '下のボタンからツールを入れて再試行してください。',
       );
 
-  String get errorGenericHeadline => _t(
-        en: 'Something went wrong',
-        ko: '문제가 생겼어요',
-        ja: '問題が発生しました',
-      );
+  String get errorGenericHeadline =>
+      _t(en: 'Something went wrong', ko: '문제가 생겼어요', ja: '問題が発生しました');
 
   String get errorGenericLine1 => _t(
         en: 'Expand **Full technical log** below to copy details.',
@@ -608,14 +551,11 @@ class DeleteFixStrings {
       );
 
   String get fullDiskActionHint => _t(
-        en: 'Add Delete Fix here when deep folder drops are blocked.',
-        ko: '깊은 폴더 트리 드롭이 막힐 때 Delete Fix를 여기에 추가하세요.',
-        ja: '深いフォルダのドロップがブロックされるときに追加。',
-      );
+    en: 'Add Delete Fix here when deep folder drops are blocked.',
+    ko: '깊은 폴더 트리 드롭이 막힐 때 Delete Fix를 여기에 추가하세요.',
+    ja: '深いフォルダのドロップがブロックされるときに追加。',
+  );
 
-  String get deviceRowRefreshTooltip => _t(
-        en: 'Refresh phone list',
-        ko: '폰 다시 확인',
-        ja: '端末リストを更新',
-      );
+  String get deviceRowRefreshTooltip =>
+      _t(en: 'Refresh phone list', ko: '폰 다시 확인', ja: '端末リストを更新');
 }

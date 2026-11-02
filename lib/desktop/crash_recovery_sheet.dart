@@ -385,6 +385,12 @@ class _CrashRecoverySheetState extends State<_CrashRecoverySheet> {
                   borderRadius: BorderRadius.circular(3),
                 ),
               ),
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: scroll,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
                 child: Row(
@@ -599,29 +605,30 @@ class _CrashRecoverySheetState extends State<_CrashRecoverySheet> {
                   ],
                 ),
               ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.grey.shade100,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.grey.shade300),
-                    ),
-                    child: _fullReport == null
-                        ? const Center(child: CircularProgressIndicator())
-                        : SingleChildScrollView(
-                            controller: scroll,
-                            padding: const EdgeInsets.all(12),
-                            child: SelectableText(
-                              _fullReport!,
-                              style: const TextStyle(
-                                fontFamily: 'Menlo',
-                                fontSize: 10,
-                                height: 1.35,
-                              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: _fullReport == null
+                      ? const Center(child: CircularProgressIndicator())
+                      : Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: SelectableText(
+                            _fullReport!,
+                            style: const TextStyle(
+                              fontFamily: 'Menlo',
+                              fontSize: 10,
+                              height: 1.35,
                             ),
                           ),
+                        ),
+                ),
+              ),
+                    ],
                   ),
                 ),
               ),

@@ -32,6 +32,12 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+/work/
+/tool_scratch/
+/TODO.md
+/.claude/
+/.cursor/
+/.cursor_trace/
 
 # Symbolication related
 app.*.symbols

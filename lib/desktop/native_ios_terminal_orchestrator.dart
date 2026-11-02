@@ -37,6 +37,7 @@ class NativeIosTerminalOrchestrator {
   }) async {
     final String root = projectRoot.trim();
     final void Function(String line) out = log ?? (_) {};
+    await prepareCapacitorIosProject(projectRoot: root, logLine: out);
     await IosEntitlementProvisioningFix.proactiveStripDevBlockers(
       projectRoot: root,
       log: out,
@@ -48,37 +49,51 @@ class NativeIosTerminalOrchestrator {
       throw StateError('native_ios_terminal: no_xcode_layout');
     }
 
+    String? schemeListFailure;
     final List<String> schemes = await listXcodeSchemes(
       workingDirectory: root,
       layout: layout,
+      onFailure: (String message) {
+        schemeListFailure = message;
+        out('✗ $message');
+      },
     );
-    final String? scheme =
-        pickSchemeName(schemes, productHint: productNameHint);
+    final String? scheme = pickSchemeName(
+      schemes,
+      productHint: productNameHint,
+    );
     if (scheme == null || scheme.isEmpty) {
-      out('✗ xcodebuild scheme 를 고르지 못했어요.');
+      if (schemeListFailure == null) {
+        out('✗ xcodebuild scheme 를 고르지 못했어요.');
+      }
+      if (schemeListFailure != null) {
+        throw StateError('native_ios_terminal: scheme_list_failed');
+      }
       throw StateError('native_ios_terminal: no_scheme');
     }
 
     out('▌ Terminal 네이티브 iOS · scheme=$scheme');
     final NativeIosBuildSpeedPreflight speedPreflight =
         await NativeIosBuildSpeedSelfHeal.analyze(projectRoot: root);
-    for (final String line
-        in NativeIosBuildSpeedSelfHeal.statusLinesKo(speedPreflight)) {
+    for (final String line in NativeIosBuildSpeedSelfHeal.statusLinesKo(
+      speedPreflight,
+    )) {
       out(line);
     }
     final bool preserveAppData =
         await RecoveryPrefs.getPreserveAppDataAcrossReinstall();
     final int? lastInstallSec =
         await IosDeviceRebuildHistory.lastInstallOnlySecondsFromProjectLog(
-            root);
+          root,
+        );
     final int? lastTotalSec =
         await IosDeviceRebuildHistory.lastSuccessDurationSeconds(root);
     final int installTimeout =
         IosInstallStallGuard.recommendedInstallTimeoutSeconds(
-      lastInstallOnlySeconds: lastInstallSec,
-      lastSuccessTotalSeconds: lastTotalSec,
-      tier: IosNativeDepTier.medium,
-    );
+          lastInstallOnlySeconds: lastInstallSec,
+          lastSuccessTotalSeconds: lastTotalSec,
+          tier: IosNativeDepTier.medium,
+        );
     final String devId = coreDeviceUuid.trim();
     final String bundle = bundleIdentifier.trim();
     final String fastPathEmbed = await IosPipelineSkipOptimizer.bashEmbedBlock(
@@ -128,28 +143,28 @@ class NativeIosTerminalOrchestrator {
     bool preserveAppData = false,
     int installTimeoutSeconds = 420,
     String fastPathEmbed = '',
-  }) =>
-      _composeBashBody(
-        projectRoot: projectRoot,
-        layout: layout,
-        scheme: scheme,
-        derivedDataPath: derivedDataPath,
-        coreDeviceUuid: coreDeviceUuid,
-        bundleIdentifier: bundleIdentifier,
-        preserveAppData: preserveAppData,
-        installTimeoutSeconds: installTimeoutSeconds,
-        fastPathEmbed: fastPathEmbed,
-        speedPreflight: speedPreflight ??
-            const NativeIosBuildSpeedPreflight(
-              nativeOnly: true,
-              cachedScriptStale: false,
-              hasActiveDerivedData: false,
-              legacyRunDerivedDataCount: 0,
-              pathNeedsMirror: false,
-              preferFastDebug: false,
-              derivedDataRoot: '/tmp/dd',
-            ),
-      );
+  }) => _composeBashBody(
+    projectRoot: projectRoot,
+    layout: layout,
+    scheme: scheme,
+    derivedDataPath: derivedDataPath,
+    coreDeviceUuid: coreDeviceUuid,
+    bundleIdentifier: bundleIdentifier,
+    preserveAppData: preserveAppData,
+    installTimeoutSeconds: installTimeoutSeconds,
+    fastPathEmbed: fastPathEmbed,
+    speedPreflight:
+        speedPreflight ??
+        const NativeIosBuildSpeedPreflight(
+          nativeOnly: true,
+          cachedScriptStale: false,
+          hasActiveDerivedData: false,
+          legacyRunDerivedDataCount: 0,
+          pathNeedsMirror: false,
+          preferFastDebug: false,
+          derivedDataRoot: '/tmp/dd',
+        ),
+  );
 
   static String _composeBashBody({
     required String projectRoot,
@@ -168,22 +183,23 @@ class NativeIosTerminalOrchestrator {
     final String qDdRoot = _shellQuote(derivedDataPath);
     final String qDev = _shellQuote(coreDeviceUuid);
 
-    final String speedEcho =
-        NativeIosBuildSpeedSelfHeal.bashPreflightEchoBlock(speedPreflight);
+    final String speedEcho = NativeIosBuildSpeedSelfHeal.bashPreflightEchoBlock(
+      speedPreflight,
+    );
 
     final String xcodeBody = layout.hasWorkspace
         ? 'xcodebuild -workspace ${_shellQuote(layout.workspacePath!)} '
-            '-scheme $qScheme -configuration "\$_DF_XC_CONFIG" '
-            '-destination generic/platform=iOS '
-            '-derivedDataPath "\$_DF_DD_RUN" '
-            '-allowProvisioningUpdates -allowProvisioningDeviceRegistration '
-            '\$_DF_XC_SPEED build'
+              '-scheme $qScheme -configuration "\$_DF_XC_CONFIG" '
+              '-destination generic/platform=iOS '
+              '-derivedDataPath "\$_DF_DD_RUN" '
+              '-allowProvisioningUpdates -allowProvisioningDeviceRegistration '
+              '\$_DF_XC_SPEED build'
         : 'xcodebuild -project ${_shellQuote(layout.projectPath!)} '
-            '-scheme $qScheme -configuration "\$_DF_XC_CONFIG" '
-            '-destination generic/platform=iOS '
-            '-derivedDataPath "\$_DF_DD_RUN" '
-            '-allowProvisioningUpdates -allowProvisioningDeviceRegistration '
-            '\$_DF_XC_SPEED build';
+              '-scheme $qScheme -configuration "\$_DF_XC_CONFIG" '
+              '-destination generic/platform=iOS '
+              '-derivedDataPath "\$_DF_DD_RUN" '
+              '-allowProvisioningUpdates -allowProvisioningDeviceRegistration '
+              '\$_DF_XC_SPEED build';
 
     final String innerWatchdogRun = TerminalBuildWatchdog.invokeFunction(
       label: 'xcodebuild Release',
@@ -223,8 +239,22 @@ _DF_XC_SPEED=""
 if [ "\$_DF_XC_CONFIG" = "Debug" ]; then
   _DF_JOBS=\$(/usr/sbin/sysctl -n hw.ncpu 2>/dev/null || echo 4)
   [ "\$_DF_JOBS" -gt 8 ] && _DF_JOBS=8
-  _DF_XC_SPEED="-parallelizeTargets COMPILER_INDEX_STORE_ENABLE=NO -jobs \$_DF_JOBS"
-  echo "▌ Delete Fix fast-path · Debug xcodebuild (-parallelizeTargets · index store off)"
+  # ENABLE_DEBUG_DYLIB=NO — 2026-09-13 harugirok/사계기록 incident: Xcode's
+  # default Debug config links the app against a "stub executor" debug dylib
+  # (libPreviewsJITStubExecutor) that only runs when Xcode/lldb is attached
+  # to inject real code into it. Launched without a debugger — exactly how
+  # Delete Fix's devicectl install+launch and a homescreen tap both work —
+  # the process self-terminates within ~4 seconds with **no crash log**
+  # (looks like nothing happened, not a crash), which is indistinguishable
+  # from a real install/permissions failure until someone thinks to check
+  # Xcode build settings. Verified fix for that project: this flag removed
+  # the stub-executor link step entirely, single real binary from then on,
+  # confirmed alive 8s/28s+ vs ~4s before. Forcing it off for every "빠른
+  # Debug 설치" build means no Xcode project ever hits this footgun through
+  # Delete Fix again — Release builds are unaffected (this only applies to
+  # Debug config, which Debug dylib support exists for in the first place).
+  _DF_XC_SPEED="-parallelizeTargets COMPILER_INDEX_STORE_ENABLE=NO -jobs \$_DF_JOBS ENABLE_DEBUG_DYLIB=NO"
+  echo "▌ Delete Fix fast-path · Debug xcodebuild (-parallelizeTargets · index store off · ENABLE_DEBUG_DYLIB=NO — 디버거 없이도 안 꺼지게)"
 fi
 _df_xc_speed_sanitize() {
   case "\$_DF_XC_SPEED" in

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'developer_problem_report.dart';
-import 'developer_problem_guide.dart';
 
 /// In-job drawer panel: auto-heal vs manual steps for signing / entitlement issues.
 class DeveloperProblemGuidePanel extends StatelessWidget {
@@ -92,6 +91,7 @@ class DeveloperProblemGuidePanel extends StatelessWidget {
   static Color _accentFor(DeveloperProblemKind kind) {
     return switch (kind) {
       DeveloperProblemKind.xcodeNoAccount => Colors.indigo,
+      DeveloperProblemKind.profileCertificateMismatch => Colors.indigo,
       DeveloperProblemKind.entitlementAlarmKit => Colors.deepPurple,
       DeveloperProblemKind.entitlementPla => Colors.orange,
       DeveloperProblemKind.entitlementPortal => Colors.brown,
@@ -116,7 +116,9 @@ class _Header extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
       decoration: BoxDecoration(
         color: accent.withValues(alpha: 0.12),
-        border: Border(bottom: BorderSide(color: accent.withValues(alpha: 0.2))),
+        border: Border(
+          bottom: BorderSide(color: accent.withValues(alpha: 0.2)),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

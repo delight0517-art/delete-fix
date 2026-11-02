@@ -6,7 +6,7 @@ import 'deploy_track_store.dart';
 import 'ios_build_route_coordinator.dart';
 import 'ios_terminal_recipe_service.dart';
 import 'ios_runner_bundle_patch.dart';
-import 'jobs.dart' show isFlutterProjectFolder;
+import 'jobs.dart' show Job, isFlutterProjectFolder;
 import 'ios_deploy_device_resolver.dart';
 import 'sibling_install_prefs.dart';
 
@@ -61,10 +61,15 @@ abstract final class DeployBacklogIphoneActions {
     return null;
   }
 
-  static String effectiveBundleId(String baseBundleId, DeployBacklogEntry entry) {
+  static String effectiveBundleId(
+    String baseBundleId,
+    DeployBacklogEntry entry,
+  ) {
     if (!entry.installAsSeparateApp) return baseBundleId.trim();
     final String? suffix = entry.siblingBundleSuffix?.trim();
-    if (suffix == null || suffix.isEmpty || !isValidSiblingBundleSuffix(suffix)) {
+    if (suffix == null ||
+        suffix.isEmpty ||
+        !isValidSiblingBundleSuffix(suffix)) {
       return baseBundleId.trim();
     }
     final String tail = '.$suffix';
@@ -84,8 +89,7 @@ abstract final class DeployBacklogIphoneActions {
     final String bundle = effectiveBundleId(base, entry);
     String? siblingNote;
     if (entry.installAsSeparateApp) {
-      siblingNote =
-          '별도 앱(덮어쓰기 방지) · PRODUCT_BUNDLE_IDENTIFIER → $bundle';
+      siblingNote = '별도 앱(덮어쓰기 방지) · PRODUCT_BUNDLE_IDENTIFIER → $bundle';
     }
     final IosTerminalRecipeResult built = await IosTerminalRecipeService.build(
       projectRoot: entry.projectRoot,
@@ -103,18 +107,13 @@ abstract final class DeployBacklogIphoneActions {
     required DeployBacklogIphoneTarget target,
     BuildContext? context,
   }) async {
-    final String? text = await buildRecipeText(
-      entry: entry,
-      target: target,
-    );
+    final String? text = await buildRecipeText(entry: entry, target: target);
     if (text == null || text.isEmpty) return false;
     await Clipboard.setData(ClipboardData(text: text));
     final BuildContext? ctx =
         context ?? DeleteFixNavigator.rootKey.currentContext;
     if (ctx != null && ctx.mounted) {
-      final String extra = target.usingRemembered
-          ? ' (직전 연결 iPhone UUID)'
-          : '';
+      final String extra = target.usingRemembered ? ' (직전 연결 iPhone UUID)' : '';
       ScaffoldMessenger.of(ctx).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
@@ -132,6 +131,7 @@ abstract final class DeployBacklogIphoneActions {
     required DeployBacklogEntry entry,
     required DeployBacklogIphoneTarget target,
     bool deployBatchQueue = false,
+    Job? attachJob,
     BuildContext? context,
   }) async {
     final String? base = await readBundleId(entry);
@@ -156,6 +156,7 @@ abstract final class DeployBacklogIphoneActions {
       deviceNameHint: target.deviceName,
       siblingBundleSuffix: suffix,
       productNameHint: entry.productName,
+      attachJob: attachJob,
       deployBatchQueue: deployBatchQueue,
     );
 
@@ -169,7 +170,7 @@ abstract final class DeployBacklogIphoneActions {
           content: Text(
             ok
                 ? '▌ USB 미선택 · **직전 iPhone**으로 Terminal 시작: '
-                    '${target.rememberedSummaryKo ?? target.deviceId}'
+                      '${target.rememberedSummaryKo ?? target.deviceId}'
                 : '▌ Terminal 시작 실패 — 「터미널 명령 복사」를 쓰세요.',
           ),
         ),

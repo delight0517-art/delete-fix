@@ -1,12 +1,15 @@
 import 'dart:async';
 
+import 'auto_iphone_install_attempts.dart';
+import 'storage_guard_capacity.dart';
+
 import 'android_apk_export.dart';
 import 'build_pressure_gate.dart';
 import 'deploy_track_store.dart';
 import 'android_device_install.dart';
 import 'android_device_probe.dart';
 import 'deploy_backlog_iphone_actions.dart';
-import 'ios_deploy_device_resolver.dart';
+import 'core_device_uuid_resolver.dart';
 import 'terminal_ram_gate.dart';
 import 'ios_runner_bundle_patch.dart';
 import 'jobs.dart';
@@ -30,6 +33,7 @@ class DeployQueueRunner {
     required String? iphoneDeviceId,
     String? iphoneDeviceName,
     bool launchIphoneAfter = true,
+    bool automaticIphoneUpdate = false,
     void Function(String line)? log,
   }) async {
     if (_running) {
@@ -62,14 +66,21 @@ class DeployQueueRunner {
     final int total = work.length;
 
     final Job coordinator = JobController.instance.add(
-      title: '배포 대기열',
+      title: automaticIphoneUpdate ? 'iPhone 자동 업데이트' : '배포 대기열',
       subtitle: '$total개',
+    );
+    coordinator.appendLine(
+      automaticIphoneUpdate
+          ? '▌ 실행 원인: iPhone 자동 업데이트 경로'
+          : '▌ 실행 원인: 배포 대기열에서 사용자가 직접 시작',
     );
     coordinator.appendLine(
       '▌ 선택한 항목을 **작업 서랍**에 하나씩 넣어 실행합니다 '
       '(수동 「재설치」와 같은 방식).',
     );
-    coordinator.appendLine('▌ iPhone 항목: USB 기기 선택 · 잠금 해제 · 개발자 모드가 필요해요.');
+    coordinator.appendLine(
+      '▌ iPhone 항목: USB를 우선 사용하고, USB가 없으면 현재 연결된 무선 터널로 설치합니다.',
+    );
     coordinator.appendLine(
       '▌ RAM이 낮아도 **Terminal은 즉시** 엽니다 (빌드는 Terminal에서 · Delete Fix는 대기하지 않음).',
     );
@@ -82,25 +93,26 @@ class DeployQueueRunner {
     try {
       String? batchIphoneId = iphoneDeviceId?.trim();
       String? batchIphoneName = iphoneDeviceName?.trim();
-      if (batchIphoneId == null || batchIphoneId.isEmpty) {
-        final IosDeployDevicePick? auto = await IosDeployDeviceResolver.resolve(
-          liveDeviceId: batchIphoneId,
-          liveDeviceName: batchIphoneName,
-        );
-        if (auto != null) {
-          batchIphoneId = auto.deviceId;
-          batchIphoneName = auto.deviceName;
+      final bool hasIphoneWork = work.any(
+        (DeployBacklogEntry e) => e.platform == DeployPlatform.iphone,
+      );
+      if (hasIphoneWork) {
+        final CoreDeviceUuidPick? active =
+            await CoreDeviceUuidResolver.pickBest(preferId: batchIphoneId);
+        if (active != null) {
+          batchIphoneId = active.identifier;
+          batchIphoneName = active.name;
           append(
-            '▌ iPhone 탭 미선택/연결끊김 표시 — **${auto.logLineKo()}** '
-            '로 배포 대기열(Terminal)을 진행합니다.',
+            '▌ iPhone 현재 연결 확인 · ${active.usbTransport ? "USB" : "무선"} · '
+            '${active.name} (${active.tunnelConnected ? "터널 연결" : "터널 확인 필요"})',
           );
-          if (!auto.tunnelConnected) {
-            append(
-              '▌ CoreDevice 터널이 `connected` 가 아니어도 Terminal 빌드는 '
-              '시도합니다 (lockdownd·직전 UUID).',
-            );
-          }
+        } else {
+          batchIphoneId = null;
+          batchIphoneName = null;
         }
+      }
+      if (hasIphoneWork && (batchIphoneId == null || batchIphoneId.isEmpty)) {
+        append('▌ USB·무선 연결된 iPhone이 없어요. iPhone 설치는 건너뛰고 연결된 뒤 다시 실행하세요.');
       }
 
       await TerminalRamGate.ensureSafeToLaunchTerminal(
@@ -128,12 +140,48 @@ class DeployQueueRunner {
           '▌ ── ${i + 1}/$total · ${e.displayTitle} (${e.platform.labelKo}) ──',
         );
 
+        if (automaticIphoneUpdate &&
+            e.platform == DeployPlatform.iphone &&
+            batchIphoneId != null) {
+          final AutoIphoneInstallClaim claim =
+              await AutoIphoneInstallAttempts.claim(e, batchIphoneId);
+          await StorageGuardCapacity.updateWait(
+            e,
+            batchIphoneId,
+            waiting: claim == AutoIphoneInstallClaim.insufficientCapacity,
+          );
+          if (claim != AutoIphoneInstallClaim.allowed) {
+            skipped++;
+            append(
+              claim == AutoIphoneInstallClaim.insufficientCapacity
+                  ? '⌛ 용량 대기열에 예약했습니다. 공간지킴이가 35 GiB 이상의 여유를 확인하면 자동으로 다시 확인합니다.'
+                  : '⊘ 같은 소스 버전의 자동 설치를 이미 시도해 중복 실행을 막았습니다.',
+            );
+            continue;
+          }
+        }
+
         final _DeployOneOutcome outcome = await _dispatchOne(
           e,
           iphoneDeviceId: batchIphoneId,
           iphoneDeviceName: batchIphoneName,
           launchIphoneAfter: launchIphoneAfter,
+          automaticIphoneUpdate: automaticIphoneUpdate,
         );
+
+        if (automaticIphoneUpdate &&
+            outcome.capacityDenied &&
+            batchIphoneId != null) {
+          await AutoIphoneInstallAttempts.markCapacityWait(e, batchIphoneId);
+          await StorageGuardCapacity.updateWait(
+            e,
+            batchIphoneId,
+            waiting: true,
+          );
+          skipped++;
+          append('⌛ 빌드 용량 예약이 거부되어 다시 대기열에 보관했습니다. 공간지킴이의 준비 알림 후 재시도합니다.');
+          continue;
+        }
 
         switch (outcome.kind) {
           case _DeployOneOutcomeKind.success:
@@ -192,6 +240,7 @@ class DeployQueueRunner {
     required String? iphoneDeviceId,
     String? iphoneDeviceName,
     required bool launchIphoneAfter,
+    required bool automaticIphoneUpdate,
   }) async {
     final String local = e.localVersion;
     try {
@@ -214,6 +263,7 @@ class DeployQueueRunner {
             title: '재설치',
             subtitle: e.folderName,
           );
+          job.autoRetryAllowed = !automaticIphoneUpdate;
           job.bindProjectRoot(e.projectRoot);
           if (iphoneTarget.usingRemembered) {
             job.appendLine(
@@ -238,21 +288,31 @@ class DeployQueueRunner {
                   entry: e,
                   target: iphoneTarget,
                   deployBatchQueue: true,
+                  attachJob: job,
                 );
             if (terminalQueued) {
+              await waitForJobFinished(job);
+              final bool installed = job.status == JobStatus.success;
               await DeployTrackStore.instance.recordDeploy(
                 projectRoot: e.projectRoot,
                 platform: DeployPlatform.iphone,
                 localVersionLabel: local,
                 bundleId: bundle,
-                success: true,
+                success: installed,
                 routeLabel: 'terminal',
               );
-              job.appendLine('▌ Terminal 대기열 등록 완료 — 작업 서랍에서 순서 확인');
-              job.finishSuccess();
+              if (installed) {
+                return _DeployOneOutcome(
+                  kind: _DeployOneOutcomeKind.success,
+                  summary: '${e.folderName} · iPhone 설치 완료',
+                );
+              }
               return _DeployOneOutcome(
-                kind: _DeployOneOutcomeKind.success,
-                summary: '${e.folderName} · Terminal 대기열',
+                kind: job.status == JobStatus.cancelled
+                    ? _DeployOneOutcomeKind.skipped
+                    : _DeployOneOutcomeKind.failed,
+                summary: '${e.folderName} · Terminal ${job.status.name}',
+                capacityDenied: StorageGuardCapacity.isCapacityDenial(job.log),
               );
             }
           } else {
@@ -290,6 +350,7 @@ class DeployQueueRunner {
             summary: tail.isEmpty
                 ? '${e.folderName} · Terminal 시작 실패'
                 : '${e.folderName} · $tail',
+            capacityDenied: StorageGuardCapacity.isCapacityDenial(job.log),
           );
 
         case DeployPlatform.mac:
@@ -457,10 +518,15 @@ class DeployQueueRunner {
 enum _DeployOneOutcomeKind { success, failed, skipped }
 
 class _DeployOneOutcome {
-  const _DeployOneOutcome({required this.kind, required this.summary});
+  const _DeployOneOutcome({
+    required this.kind,
+    required this.summary,
+    this.capacityDenied = false,
+  });
 
   final _DeployOneOutcomeKind kind;
   final String summary;
+  final bool capacityDenied;
 }
 
 String _jobLogTail(Job job, {int maxLines = 3}) {

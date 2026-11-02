@@ -39,7 +39,8 @@ abstract final class IosManualTerminalRecipe {
   static Future<int> _adaptiveInstallTimeout(String projectRoot) async {
     final int? lastInstallSec =
         await IosDeviceRebuildHistory.lastInstallOnlySecondsFromProjectLog(
-            projectRoot);
+          projectRoot,
+        );
     final int? lastTotalSec =
         await IosDeviceRebuildHistory.lastSuccessDurationSeconds(projectRoot);
     return IosInstallStallGuard.recommendedInstallTimeoutSeconds(
@@ -50,8 +51,9 @@ abstract final class IosManualTerminalRecipe {
   }
 
   static Future<String> _flutterBin() async {
-    final ProcessResult w =
-        await Process.run('which', <String>['flutter'], runInShell: false);
+    final ProcessResult w = await Process.run('which', <String>[
+      'flutter',
+    ], runInShell: false);
     if (w.exitCode == 0) {
       final String p = w.stdout.toString().trim();
       if (p.isNotEmpty) return p;
@@ -74,6 +76,7 @@ abstract final class IosManualTerminalRecipe {
     String? deviceNameHint,
     String? productNameHint,
     String? siblingSuffixNote,
+
     /// When [IosTerminalRecipeService] already ran mirror prep, pass it here
     /// so rsync does not run twice.
     IosTerminalBuildBundle? preparedFlutterBundle,
@@ -111,18 +114,22 @@ abstract final class IosManualTerminalRecipe {
     final String qRoot = _shellSingleQuoted(root);
     final String qDev = _shellSingleQuoted(devId);
     final String qBundle = _shellSingleQuoted(bundle);
-    final String qRunnerApp =
-        _shellSingleQuoted('$root/build/ios/iphoneos/Runner.app');
+    final String qRunnerApp = _shellSingleQuoted(
+      '$root/build/ios/iphoneos/Runner.app',
+    );
 
     String? flutterDeviceId;
     try {
-      flutterDeviceId = await FlutterIosDeviceIdResolver.resolveFlutterInstallDeviceId(
-        flutterExecutable: flutter,
-        coreDeviceId: devId,
-        deviceNameHint: deviceNameHint,
-        log: null,
-      );
-    } catch (_) {/* ignore */}
+      flutterDeviceId =
+          await FlutterIosDeviceIdResolver.resolveFlutterInstallDeviceId(
+            flutterExecutable: flutter,
+            coreDeviceId: devId,
+            deviceNameHint: deviceNameHint,
+            log: null,
+          );
+    } catch (_) {
+      /* ignore */
+    }
 
     final StringBuffer b = StringBuffer();
     // Enable `#` comments in zsh before printing any of them. Silences
@@ -150,9 +157,7 @@ abstract final class IosManualTerminalRecipe {
       );
     }
     if (flutterDeviceId != null && flutterDeviceId.isNotEmpty) {
-      b.writeln(
-        '# Flutter install device id: $flutterDeviceId',
-      );
+      b.writeln('# Flutter install device id: $flutterDeviceId');
     }
     b.writeln('');
     b.writeln('cd $qRoot');
@@ -162,48 +167,55 @@ abstract final class IosManualTerminalRecipe {
     b.writeln('');
     b.writeln(IosEntitlementProvisioningFix.bashPreflightWarnBlock());
     b.writeln('');
-    b.writeln(_alignAndVerifyBlock(
-      targetBundle: bundle,
-      qRoot: qRoot,
-      qBundle: qBundle,
-    ));
+    b.writeln(
+      _alignAndVerifyBlock(
+        targetBundle: bundle,
+        qRoot: qRoot,
+        qBundle: qBundle,
+      ),
+    );
     b.writeln(IosAppexDuplicateBundleFix.bashDedupeBlock());
     b.writeln('');
     b.writeln(FlutterIosNativeAssetsFix.bashEnsureBlock(flutterQuoted: fq));
     b.writeln(IosInstallFrameworkCodesignFix.bashBlock());
-    b.writeln('if [ "\${DELETEFIX_DID_NATIVE_ASSETS_DEEP_CLEAN:-0}" != "1" ]; then');
+    b.writeln(
+      'if [ "\${DELETEFIX_DID_NATIVE_ASSETS_DEEP_CLEAN:-0}" != "1" ]; then',
+    );
     b.writeln('  $fq pub get');
     b.writeln('fi');
     b.writeln('$fq build ios --release');
     b.writeln('');
-    b.writeln(_postBuildVerifyBlock(
-      qRunnerApp: qRunnerApp,
-      targetBundle: bundle,
-      qDev: qDev,
-    ));
+    b.writeln(
+      _postBuildVerifyBlock(
+        qRunnerApp: qRunnerApp,
+        targetBundle: bundle,
+        qDev: qDev,
+      ),
+    );
     b.writeln('');
     b.writeln('# --- install A: flutter install (best-effort) ---');
-    b.writeln(_flutterInstallBlock(
-      flutterQuoted: fq,
-      flutterDeviceId: flutterDeviceId,
-    ));
+    b.writeln(
+      _flutterInstallBlock(flutterQuoted: fq, flutterDeviceId: flutterDeviceId),
+    );
     b.writeln('');
-    b.writeln('# --- install B: xcrun devicectl (parse installed bundleID) ---');
-    b.writeln(_installAndParseBlock(
-      qDev: qDev,
-      qRunnerApp: qRunnerApp,
-      qRoot: qRoot,
-      deviceNameHint: deviceNameHint,
-      preserveAppData: await RecoveryPrefs.getPreserveAppDataAcrossReinstall(),
-      flutterQuoted: fq,
-      installTimeoutSeconds: await _adaptiveInstallTimeout(root),
-    ));
+    b.writeln(
+      '# --- install B: xcrun devicectl (parse installed bundleID) ---',
+    );
+    b.writeln(
+      _installAndParseBlock(
+        qDev: qDev,
+        qRunnerApp: qRunnerApp,
+        qRoot: qRoot,
+        deviceNameHint: deviceNameHint,
+        preserveAppData:
+            await RecoveryPrefs.getPreserveAppDataAcrossReinstall(),
+        flutterQuoted: fq,
+        installTimeoutSeconds: await _adaptiveInstallTimeout(root),
+      ),
+    );
     b.writeln('');
     b.writeln('# --- launch (always launch what was actually installed) ---');
-    b.writeln(_launchInstalledBlock(
-      qDev: qDev,
-      targetBundle: bundle,
-    ));
+    b.writeln(_launchInstalledBlock(qDev: qDev, targetBundle: bundle));
     return b.toString();
   }
 
@@ -222,7 +234,8 @@ abstract final class IosManualTerminalRecipe {
     final String devId = coreDeviceUuid.trim();
     final String bundle = bundleIdentifier.trim();
 
-    final IosTerminalBuildBundle orch = prepared ??
+    final IosTerminalBuildBundle orch =
+        prepared ??
         await IosTerminalBuildOrchestrator.prepare(
           projectRoot: root,
           coreDeviceUuid: devId,
@@ -237,26 +250,28 @@ abstract final class IosManualTerminalRecipe {
     final String qRoot = _shellSingleQuoted(buildRoot);
     final String qDev = _shellSingleQuoted(devId);
     final String qBundle = _shellSingleQuoted(bundle);
-    final String qRunnerApp =
-        _shellSingleQuoted('$buildRoot/build/ios/iphoneos/Runner.app');
+    final String qRunnerApp = _shellSingleQuoted(
+      '$buildRoot/build/ios/iphoneos/Runner.app',
+    );
 
     String? flutterDeviceId;
     try {
       flutterDeviceId =
           await FlutterIosDeviceIdResolver.resolveFlutterInstallDeviceId(
-        flutterExecutable: flutter,
-        coreDeviceId: devId,
-        deviceNameHint: deviceNameHint,
-        log: null,
-      );
-    } catch (_) {/* ignore */}
+            flutterExecutable: flutter,
+            coreDeviceId: devId,
+            deviceNameHint: deviceNameHint,
+            log: null,
+          );
+    } catch (_) {
+      /* ignore */
+    }
 
     final StringBuffer b = StringBuffer();
     b.writeln(TerminalScriptHeader.zshCommentsEnableLine);
     for (final String line in TerminalScriptHeader.commentLines(
       scriptKind: 'iPhone release build and install manual',
-      extraLine:
-          '경로에 공백·쉼표 — Delete Fix가 미러 복사 후 이 스크립트를 생성했습니다.',
+      extraLine: '경로에 공백·쉼표 — Delete Fix가 미러 복사 후 이 스크립트를 생성했습니다.',
     )) {
       b.writeln(line);
     }
@@ -284,45 +299,50 @@ abstract final class IosManualTerminalRecipe {
     b.writeln('');
     b.writeln(IosEntitlementProvisioningFix.bashPreflightWarnBlock());
     b.writeln('');
-    b.writeln(_alignAndVerifyBlock(
-      targetBundle: bundle,
-      qRoot: qRoot,
-      qBundle: qBundle,
-    ));
+    b.writeln(
+      _alignAndVerifyBlock(
+        targetBundle: bundle,
+        qRoot: qRoot,
+        qBundle: qBundle,
+      ),
+    );
     b.writeln(IosAppexDuplicateBundleFix.bashDedupeBlock());
     b.writeln('');
     b.writeln(_orchestratorBashAfterCd(orch.bashBody));
     b.writeln('');
     b.writeln(IosInstallFrameworkCodesignFix.bashBlock());
     b.writeln('');
-    b.writeln(_postBuildVerifyBlock(
-      qRunnerApp: qRunnerApp,
-      targetBundle: bundle,
-      qDev: qDev,
-    ));
+    b.writeln(
+      _postBuildVerifyBlock(
+        qRunnerApp: qRunnerApp,
+        targetBundle: bundle,
+        qDev: qDev,
+      ),
+    );
     b.writeln('');
     b.writeln('# --- install A: flutter install (best-effort) ---');
-    b.writeln(_flutterInstallBlock(
-      flutterQuoted: fq,
-      flutterDeviceId: flutterDeviceId,
-    ));
+    b.writeln(
+      _flutterInstallBlock(flutterQuoted: fq, flutterDeviceId: flutterDeviceId),
+    );
     b.writeln('');
-    b.writeln('# --- install B: xcrun devicectl (parse installed bundleID) ---');
-    b.writeln(_installAndParseBlock(
-      qDev: qDev,
-      qRunnerApp: qRunnerApp,
-      qRoot: qRoot,
-      deviceNameHint: deviceNameHint,
-      preserveAppData: await RecoveryPrefs.getPreserveAppDataAcrossReinstall(),
-      flutterQuoted: fq,
-      installTimeoutSeconds: await _adaptiveInstallTimeout(root),
-    ));
+    b.writeln(
+      '# --- install B: xcrun devicectl (parse installed bundleID) ---',
+    );
+    b.writeln(
+      _installAndParseBlock(
+        qDev: qDev,
+        qRunnerApp: qRunnerApp,
+        qRoot: qRoot,
+        deviceNameHint: deviceNameHint,
+        preserveAppData:
+            await RecoveryPrefs.getPreserveAppDataAcrossReinstall(),
+        flutterQuoted: fq,
+        installTimeoutSeconds: await _adaptiveInstallTimeout(root),
+      ),
+    );
     b.writeln('');
     b.writeln('# --- launch (always launch what was actually installed) ---');
-    b.writeln(_launchInstalledBlock(
-      qDev: qDev,
-      targetBundle: bundle,
-    ));
+    b.writeln(_launchInstalledBlock(qDev: qDev, targetBundle: bundle));
     return b.toString();
   }
 
@@ -561,11 +581,7 @@ fi
   /// pbxproj bundle-ID alignment for external Terminal orchestrator (same block
   /// as clipboard recipes, without duplicate mirror/cd preamble).
   static String alignAndVerifyBlock({required String targetBundle}) =>
-      _alignAndVerifyBlock(
-        targetBundle: targetBundle,
-        qRoot: '',
-        qBundle: '',
-      );
+      _alignAndVerifyBlock(targetBundle: targetBundle, qRoot: '', qBundle: '');
 
   /// Verifies that the built .app's CFBundleIdentifier matches the launch
   /// target. If not, abort install/launch — otherwise we would silently
@@ -573,11 +589,13 @@ fi
   static String _postBuildVerifyBlock({
     required String qRunnerApp,
     required String targetBundle,
+    required String qDev,
   }) {
     final String qTarget = _shellSingleQuoted(targetBundle);
     return '''
 # === Delete Fix · post-build bundle-ID verification ===
 DF_APP=$qRunnerApp
+DF_DEVICE_ID=$qDev
 # Unquoted default: double-quoted \${DF_TARGET_BUNDLE:-…} kept literal quotes in the value.
 DF_TARGET_BUNDLE=\${DF_TARGET_BUNDLE:-$qTarget}
 case "\$DF_TARGET_BUNDLE" in
@@ -648,6 +666,8 @@ if [ -d "\$DF_APP/PlugIns" ]; then
   fi
 fi
 echo "OK: built bundle matches target"
+${IosInstallVersionFloor.bashHelperBlock()}
+_df_ios_install_version_floor "\$DF_APP" "\$DF_DEVICE_ID" "\$DF_TARGET_BUNDLE" || exit 1
 # === end verify ===''';
   }
 
@@ -717,8 +737,7 @@ ${IosInstallRouteMemory.bashHelperSnippet}
 export DELETEFIX_INSTALL_TIMEOUT=$installTimeoutSeconds
 export DELETEFIX_INSTALL_STALL_SEC="\${DELETEFIX_INSTALL_STALL_SEC:-\${DF_IR_STALL_SWITCH_SEC:-60}}"
 _df_run_install() {
-  xcrun devicectl device install app --device "\$DF_DEVICE_ID" $qRunnerApp 2>&1 | tee "\$DF_INSTALL_LOG"
-  return "\${PIPESTATUS[0]}"
+  _df_run_install_with_progress
 }
 _df_run_install_with_progress() {
   _df_run_devicectl_install_with_stall_guard $qRunnerApp
@@ -901,21 +920,17 @@ _df_preserve_restore''';
   }) {
     return '''
 ${_extensionBundleHelperBash()}
-${_postBuildVerifyBlock(qRunnerApp: qRunnerApp, targetBundle: targetBundle)}
+${_postBuildVerifyBlock(
+        qRunnerApp: qRunnerApp,
+        targetBundle: targetBundle,
+        qDev: qDev,
+      )}
 echo ""
 echo "▌ --- 설치 A: flutter install ---"
 ${_flutterInstallBlock(flutterQuoted: flutterQuoted, flutterDeviceId: flutterDeviceId)}
 echo ""
 echo "▌ --- 설치 B: devicectl ---"
-${_installAndParseBlock(
-  qDev: qDev,
-  qRunnerApp: qRunnerApp,
-  qRoot: qRoot,
-  deviceNameHint: deviceNameHint,
-  preserveAppData: preserveAppData,
-  flutterQuoted: flutterQuoted,
-  installTimeoutSeconds: installTimeoutSeconds,
-)}
+${_installAndParseBlock(qDev: qDev, qRunnerApp: qRunnerApp, qRoot: qRoot, deviceNameHint: deviceNameHint, preserveAppData: preserveAppData, flutterQuoted: flutterQuoted, installTimeoutSeconds: installTimeoutSeconds)}
 echo ""
 echo "▌ --- 실행 (잠금 시 자동 재시도) ---"
 ${_launchInstalledBlock(qDev: qDev, targetBundle: targetBundle)}
@@ -945,8 +960,7 @@ _df_is_extension_bundle() {
   static String launchInstalledBlock({
     required String qDev,
     required String targetBundle,
-  }) =>
-      _launchInstalledBlock(qDev: qDev, targetBundle: targetBundle);
+  }) => _launchInstalledBlock(qDev: qDev, targetBundle: targetBundle);
 
   /// Launches whatever was actually installed. Retries when the phone is
   /// locked; if install already succeeded, does not fail the whole script.
@@ -1077,8 +1091,10 @@ fi''';
       workingDirectory: projectRoot,
       layout: layout,
     );
-    final String? scheme =
-        pickSchemeName(schemes, productHint: productNameHint);
+    final String? scheme = pickSchemeName(
+      schemes,
+      productHint: productNameHint,
+    );
     if (scheme == null || scheme.isEmpty) {
       b.writeln('# xcodebuild -list 에서 scheme 를 찾지 못했어요.');
       return b.toString();
@@ -1086,11 +1102,11 @@ fi''';
 
     final IosTerminalBuildBundle bundle =
         await NativeIosTerminalOrchestrator.prepare(
-      projectRoot: projectRoot,
-      coreDeviceUuid: coreDeviceUuid,
-      bundleIdentifier: bundleIdentifier,
-      productNameHint: productNameHint,
-    );
+          projectRoot: projectRoot,
+          coreDeviceUuid: coreDeviceUuid,
+          bundleIdentifier: bundleIdentifier,
+          productNameHint: productNameHint,
+        );
     b.write(bundle.bashBody);
     return b.toString();
   }

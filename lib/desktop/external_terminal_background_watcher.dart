@@ -74,16 +74,36 @@ abstract final class ExternalTerminalBackgroundWatcher {
 
       final DateTime mod = await e.lastModified();
       if (mod.isBefore(staleCutoff)) continue;
+      final bool completed = await _hasCurrentResult(e, mod);
 
       final String projectLabel = name
           .replaceFirst('term_build_', '')
-          .replaceFirst('.log', '');
+          .replaceFirst('.log', '')
+          .replaceFirst(RegExp(r'__dfRun_[0-9]+$'), '');
       final _WatchState state = _watches.putIfAbsent(
         e.path,
         () => _WatchState(projectLabel: projectLabel),
       );
 
       final List<String> newLines = await _readNewLines(e.path, state);
+      if (completed) {
+        if (newLines.isNotEmpty) {
+          for (final String line in newLines) {
+            if (_shouldMirrorToConsole(line)) {
+              AppActivityConsole.instance.log(line, tag: 'Terminal↺');
+            }
+          }
+          final Job? job = _findRunningJobForProject(projectLabel);
+          if (job != null) {
+            ExternalTerminalLogMirror.mirrorLines(
+              job,
+              newLines,
+              terminalLogPath: e.path,
+            );
+          }
+        }
+        continue;
+      }
       if (newLines.isEmpty) {
         if (mod.isAfter(DateTime.now().subtract(const Duration(minutes: 45)))) {
           anyActive = true;
@@ -135,10 +155,24 @@ abstract final class ExternalTerminalBackgroundWatcher {
       }
     }
 
-    if (!anyActive) {
-      ExternalTerminalLiveState.instance.markIdle();
-    }
+    if (!anyActive) ExternalTerminalLiveState.instance.markIdle();
     return anyActive;
+  }
+
+  static Future<bool> _hasCurrentResult(File log, DateTime logModified) async {
+    final String resultPath = log.path.replaceFirst(
+      RegExp(r'\.log$'),
+      '.result',
+    );
+    final File result = File(resultPath);
+    if (!await result.exists()) return false;
+    try {
+      final String value = (await result.readAsString()).trim();
+      if (value != 'success' && value != 'failed') return false;
+      return !(await result.lastModified()).isBefore(logModified);
+    } catch (_) {
+      return false;
+    }
   }
 
   static bool _shouldMirrorToConsole(String line) {

@@ -31,45 +31,58 @@ Everything else (crash logs, browsing the app's container files, manual source m
 - An **iPhone** connected by cable + "Trust this computer" tapped on the device
 - For *Reinstall* to work, your Flutter project's iOS target must be set up with **automatic code signing** (Xcode → Runner → Signing & Capabilities → "Automatically manage signing"). Otherwise build will succeed but install will fail.
 
+## Feature modules
+
+Automatic iPhone builds that cannot fit the 15 GiB estimate plus the 20 GiB reserve
+are saved in StorageGuard's durable capacity queue. The existing Space Steward hourly
+check or a completed cleanup/reservation publishes readiness. Delete Fix receives a
+filesystem event, refreshes source and device inventory, and retries the selected update.
+The existing background install worker can reopen the verified Mac app for this event.
+Builds already attempted are not repeated just because free space increases; only an
+explicit capacity refusal becomes a waiting task. Newer installed versions remain protected.
+
+New feature logic can live in an independent Flutter package under `packages/`.
+That lets you test or analyze one feature without running the full app checks:
+
+```bash
+./scripts/feature_check.sh deletefix_ai_feature verify
+```
+
+See [`packages/README.md`](packages/README.md) for the module boundary and
+onboarding steps. Feature packages are compiled into Delete Fix; the final Mac
+or iPhone install still uses the integrated app build.
+
+### Fast local iteration
+
+For a short edit-and-check session, close Delete Fix, then run
+`./scripts/run_hot_reload.sh` from the repo and use `r` in that terminal for Dart
+hot reload. It launches an isolated safe Debug app and refuses to run alongside
+Release. Run a single feature's tests with
+`./scripts/feature_check.sh <feature> verify`. Stop the debug session with `q`
+before returning to the installed release app. This is a local development loop;
+it does not replace the release build needed to update `/Applications` or an
+iPhone.
+
 ---
 
-## Install
-
-### Option A — personal use (one command)
+## Build and run
 
 ```bash
-./scripts/build_release.sh
+flutter pub get
+flutter run -d macos
 ```
 
-Result:
-- **`/Applications/Delete Fix.app`** is installed (this path is the single “latest build”; every rebuild replaces it, so you never open an old copy by mistake).
-- A **Desktop shortcut** is created with a timestamped name: **`v1.DeleteFix.YY.MM.DD.HH.MM`** (example: `v1.DeleteFix.26.05.07.22.30`). It is just an alias to the same app in Applications — always the newest build.
-- The Dock / Launchpad name stays short: **Delete Fix** (so nothing gets truncated).
+Create a release build with `flutter build macos --release`. To distribute that
+build outside your Mac, sign and notarize it with your own Apple Developer
+credentials. See [`DISTRIBUTION.md`](DISTRIBUTION.md). Never commit signing
+credentials, provisioning profiles, or private user configuration.
 
-### Daily launch (avoid Terminal)
-
-Do **not** use `flutter run -d macos` for everyday use: that debug session is tied to Terminal, and closing Terminal can quit the app. Instead:
-
-- Double-click **Delete Fix** in `/Applications`, or  
-- Double-click the Desktop **`v1.DeleteFix.…`** shortcut, or  
-- Run once from Terminal without attaching a session:  
-  `open -a "/Applications/Delete Fix.app"`
-
-### Option B — share with other Macs (signed + notarized)
-
-You need an Apple Developer Program membership and a "Developer ID Application" certificate.
-
-```bash
-export APPLE_ID="you@example.com"
-export APPLE_TEAM_ID="XXXXXXXXXX"
-export APPLE_[REDACTED]"   # app-specific [REDACTED] \
-  --sign "Developer ID Application: Your Name (XXXXXXXXXX)" \
-  --notarize --zip
-```
-
-Output: `build/Delete-Fix.zip` — drop into a GitHub Release and other Macs can run it without "unidentified developer" warnings.
-
-See [`DISTRIBUTION.md`](./DISTRIBUTION.md) for the full distribution / signing / notarization guide and an honest explanation of why this app cannot be on the Mac App Store.
+For the project build helper, use `./scripts/build_release.sh --no-install`.
+Omit `--no-install` when you intend to replace the installed app. The command
+line helper stops if Delete Fix is open; the in-app self-build uses its explicit
+restart flow. The helper preserves the previous app bundle as one rollback
+copy under `~/Applications`, replacing an older rollback only after the new
+bundle passes signature and version readback.
 
 ---
 
@@ -112,7 +125,7 @@ There is no longer an iOS Flutter target. The whole point of the app is to *oper
 
 ## Privacy
 
-Delete Fix runs entirely on your Mac. It only contacts your iPhone over the USB tunnel that `xcrun devicectl` opens. Nothing is uploaded anywhere.
+Most device operations run locally on your Mac and communicate with your iPhone through Apple's `xcrun devicectl`. AI chat sends the messages and context you submit to the AI provider selected in the app. Google Drive features contact Google only when you connect Drive and choose a file operation. Review the provider's privacy terms before sending sensitive content.
 
 Crash logs and app container files that you choose to download are cached at:
 
@@ -134,6 +147,7 @@ You can wipe this folder at any time.
 
 ## License
 
-Free to use for 3 months from first launch. This is a launch trial period —
-paid licensing after the trial is planned but not yet enforced in the app.
-Use at your own risk; we're not liable if it nukes the wrong app.
+Delete Fix is free software under the **GNU General Public License v3.0 only**.
+You may use, study, modify, and redistribute it under those terms. When you
+distribute modified versions, GPL-3.0 requires you to provide the corresponding
+source under the same license. See [`LICENSE`](LICENSE) for the full text.

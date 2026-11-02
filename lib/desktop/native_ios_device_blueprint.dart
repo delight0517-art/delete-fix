@@ -34,6 +34,22 @@ _df_native_blueprint_banner() {
 }
 _df_native_run_xcodegen_if_needed() {
   [ -f project.yml ] || return 0
+  # Linked worktrees omit ignored local xcconfigs. Reuse only this repo's
+  # canonical config files, without copying secrets or overwriting local files.
+  local _common _canonical _config
+  _common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  _canonical="${_common%/.git}"
+  if [ -n "$_common" ] && [ "$_canonical" != "$PWD" ] && [ -d "$_canonical/.git" ]; then
+    while IFS= read -r -d '' _config; do
+      grep -Fq -- "$_config" project.yml || continue
+      [ -f "$_canonical/$_config" ] || continue
+      [ ! -e "$_config" ] && [ ! -L "$_config" ] || continue
+      git check-ignore -q -- "$_config" || continue
+      mkdir -p "$(dirname "$_config")" || return 1
+      ln -s "$_canonical/$_config" "$_config" || return 1
+      echo "▌ 기존 저장소의 로컬 xcconfig 연결: $_config"
+    done < <(git -C "$_canonical" ls-files -z --others --ignored --exclude-standard -- '*.xcconfig')
+  fi
   if [ "${DF_FP_SKIP_XCODEGEN:-0}" = "1" ]; then
     _df_fp_log_skip "xcodegen 생략 (project.yml 동일)" "5"
     return 0

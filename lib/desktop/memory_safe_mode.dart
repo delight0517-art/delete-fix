@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -38,21 +37,8 @@ class MemorySafeModeController extends ChangeNotifier {
     final SharedPreferences p = await SharedPreferences.getInstance();
     final bool pref = p.getBool(_kPref) ?? false;
     final String ev = (Platform.environment[_kEnv] ?? '').toLowerCase().trim();
-    _bootEnvLowMemory =
-        ev == '1' || ev == 'true' || ev == 'yes' || ev == 'on';
+    _bootEnvLowMemory = ev == '1' || ev == 'true' || ev == 'yes' || ev == 'on';
     _active = pref || _bootEnvLowMemory;
-    // #region agent log
-    _agentLog(
-      'H1',
-      'memory_safe_mode.dart:bootstrap',
-      'bootstrap_done',
-      <String, Object?>{
-        'pref': pref,
-        'envLow': _bootEnvLowMemory,
-        'active': _active,
-      },
-    );
-    // #endregion
     if (_active) {
       await SilentLog.info(
         'memory_safe_mode',
@@ -66,14 +52,6 @@ class MemorySafeModeController extends ChangeNotifier {
     final SharedPreferences p = await SharedPreferences.getInstance();
     await p.setBool(_kPref, on);
     _active = on;
-    // #region agent log
-    _agentLog(
-      'H4',
-      'memory_safe_mode.dart:setUserPreferred',
-      'user_toggle',
-      <String, Object?>{'on': on},
-    );
-    // #endregion
     await SilentLog.info('memory_safe_mode', 'user_set active=$on');
     notifyListeners();
   }
@@ -88,32 +66,10 @@ class MemorySafeModeController extends ChangeNotifier {
       return;
     }
     if (!snap.shouldAutoEnableMemorySafeMode) {
-      // #region agent log
-      _agentLog(
-        'H6',
-        'memory_safe_mode.dart:applyAutoFromRamProbe',
-        'skip_auto_ram_ok',
-        <String, Object?>{
-          'reason': reason,
-          'freeRamMb': snap.freeRamMb,
-        },
-      );
-      // #endregion
       return;
     }
     if (_active) return;
     await setUserPreferred(true);
-    // #region agent log
-    _agentLog(
-      'H6',
-      'memory_safe_mode.dart:applyAutoFromRamProbe',
-      'auto_on_from_probe',
-      <String, Object?>{
-        'reason': reason,
-        'freeRamMb': snap.freeRamMb,
-      },
-    );
-    // #endregion
     await SilentLog.info(
       'memory_safe_mode',
       'auto_on_from_ram_probe reason=$reason ${snap.oneLine()}',
@@ -121,14 +77,6 @@ class MemorySafeModeController extends ChangeNotifier {
   }
 
   Future<void> onMemoryPressure() async {
-    // #region agent log
-    _agentLog(
-      'H2',
-      'memory_safe_mode.dart:onMemoryPressure',
-      'pressure_signal',
-      <String, Object?>{'wasActive': _active},
-    );
-    // #endregion
     if (!_active) {
       await setUserPreferred(true);
       await SilentLog.info(
@@ -141,34 +89,7 @@ class MemorySafeModeController extends ChangeNotifier {
     if (_lastPressureLog == null ||
         now.difference(_lastPressureLog!) > const Duration(seconds: 45)) {
       _lastPressureLog = now;
-      await SilentLog.info(
-        'memory_safe_mode',
-        'memory_pressure_while_active',
-      );
+      await SilentLog.info('memory_safe_mode', 'memory_pressure_while_active');
     }
-  }
-
-  void _agentLog(
-    String hypothesisId,
-    String location,
-    String message,
-    Map<String, Object?> data,
-  ) {
-    try {
-      File(
-        '/Users/rogan/Desktop/appDev/devtool/17AppDelete/.cursor/debug-6965a8.log',
-      ).writeAsStringSync(
-        '${jsonEncode(<String, Object?>{
-          'sessionId': '6965a8',
-          'hypothesisId': hypothesisId,
-          'location': location,
-          'message': message,
-          'data': data,
-          'timestamp': DateTime.now().millisecondsSinceEpoch,
-        })}\n',
-        mode: FileMode.append,
-        flush: true,
-      );
-    } catch (_) {}
   }
 }

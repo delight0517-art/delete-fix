@@ -7,11 +7,13 @@ import 'flutter_ios_space_safe_build_link.dart';
 import 'generated_terminal_script_validator.dart';
 import 'ios_terminal_build_orchestrator.dart';
 import 'ios_terminal_recipe_guard.dart';
+import 'ios_build_install_history.dart';
 import 'ios_xcode_signing_autofix.dart';
 import 'native_ios_terminal_orchestrator.dart';
 import 'project_ios_install_script.dart';
 import 'project_rebuild_script.dart';
 import 'silent_log.dart';
+import 'deploy_track_store.dart';
 import 'terminal_autofix_wrapper.dart';
 import 'terminal_build_watchdog.dart';
 import 'terminal_script_header.dart';
@@ -66,6 +68,8 @@ class ExternalTerminalRunner {
     bool skipHeavyDartPrep = false,
     void Function(String line)? log,
   }) async {
+    final String attemptId = DateTime.now().toUtc().microsecondsSinceEpoch.toString();
+    final String sourceVersion = await deployLocalVersionLabel(projectRoot);
     final String projectName = projectRoot.split('/').last;
     final bool isSibling =
         siblingBundleSuffix != null && siblingBundleSuffix.trim().isNotEmpty;
@@ -177,10 +181,14 @@ class ExternalTerminalRunner {
         );
     }
 
-    final String scriptPath = _scriptPath(projectName);
-    final String sentinelPath = _sentinelPath(projectName);
-    final String logPath = logPathFor(projectName);
-    final String metaPath = '${_cacheDir()}/term_build_$projectName.meta.json';
+    // Each Terminal attempt needs its own files. Reusing project-only paths
+    // lets an older retry overwrite the newer run's log/result sentinel.
+    final String runStem =
+        '${projectName}__dfRun_${DateTime.now().microsecondsSinceEpoch}';
+    final String scriptPath = _scriptPath(runStem);
+    final String sentinelPath = _sentinelPath(runStem);
+    final String logPath = logPathFor(runStem);
+    final String metaPath = '${_cacheDir()}/term_build_$runStem.meta.json';
 
     final String siblingNote = isSibling
         ? '''
@@ -204,6 +212,16 @@ echo "▶ 별도 앱 모드: 번들 ID $effectiveBundleId (Delete Fix가 pbxproj
     final String sanitizedBody =
         GeneratedTerminalScriptValidator.healBeforeTerminalWrite(bundle.bashBody);
 
+    await IosBuildInstallHistory.recordStarted(
+      attemptId: attemptId,
+      projectRoot: projectRoot,
+      bundleId: signedBundleId,
+      deviceId: coreDeviceUuid,
+      sourceVersion: sourceVersion,
+      route: routePlan.primary.id.name,
+      logPath: logPath,
+    );
+
     final String pipelineBody = '''
 $siblingNote
 ${sanitizedBody.trimRight()}
@@ -225,6 +243,15 @@ ${sanitizedBody.trimRight()}
         scriptKindKo: 'iPhone 빌드·설치 (external Terminal)',
         bodyRunsWithSetE: true,
         sentinelPath: sentinelPath,
+        completionHook: IosBuildInstallHistory.terminalFinishBlock(
+          attemptId: attemptId,
+          projectRoot: projectRoot,
+          bundleId: signedBundleId,
+          deviceId: coreDeviceUuid,
+          sourceVersion: sourceVersion,
+          route: routePlan.primary.id.name,
+          logPath: logPath,
+        ),
         successKoMessage: '빌드·설치가 완료됐어요. 이 창을 닫아도 됩니다.',
       ),
     );
@@ -301,6 +328,15 @@ read -r -p "Enter 키로 닫기…" _ || true
 exit 1
 ''';
       await File(scriptPath).writeAsString(diagnostic);
+      await IosBuildInstallHistory.recordPreflightFailure(
+        attemptId: attemptId,
+        projectRoot: projectRoot,
+        bundleId: signedBundleId,
+        deviceId: coreDeviceUuid,
+        sourceVersion: sourceVersion,
+        route: routePlan.primary.id.name,
+        reason: 'Generated terminal script failed bash -n: $stderr',
+      );
       log?.call(
         '▌ Delete Fix self-heal · 생성 스크립트 bash -n 실패 — 진단 스크립트로 교체',
       );
@@ -324,6 +360,15 @@ exit 1
     );
 
     if (openResult.exitCode != 0) {
+      await IosBuildInstallHistory.recordPreflightFailure(
+        attemptId: attemptId,
+        projectRoot: projectRoot,
+        bundleId: signedBundleId,
+        deviceId: coreDeviceUuid,
+        sourceVersion: sourceVersion,
+        route: routePlan.primary.id.name,
+        reason: 'Terminal open failed: ${openResult.stderr}',
+      );
       await SilentLog.info(
         'external_terminal_runner',
         'open_failed err=${openResult.stderr}',

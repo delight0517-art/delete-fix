@@ -10,6 +10,7 @@ class DeviceConnectionStatusBar extends StatelessWidget {
     required this.strings,
     required this.status,
     this.deviceName,
+    this.wirelessConnected = false,
     this.compact = false,
     this.onRefresh,
   });
@@ -17,13 +18,14 @@ class DeviceConnectionStatusBar extends StatelessWidget {
   final DeleteFixStrings strings;
   final DeviceLinkStatus status;
   final String? deviceName;
+  final bool wirelessConnected;
   final bool compact;
   final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
     final _Style s = _styleFor(status);
-    final String label = _label(strings, status, deviceName);
+    final String label = _label(strings, status, deviceName, wirelessConnected);
 
     final Widget dot = Container(
       width: compact ? 7 : 10,
@@ -33,10 +35,7 @@ class DeviceConnectionStatusBar extends StatelessWidget {
         color: s.dot,
         boxShadow: status == DeviceLinkStatus.connected
             ? <BoxShadow>[
-                BoxShadow(
-                  color: s.dot.withValues(alpha: 0.45),
-                  blurRadius: 4,
-                ),
+                BoxShadow(color: s.dot.withValues(alpha: 0.45), blurRadius: 4),
               ]
             : null,
       ),
@@ -59,10 +58,7 @@ class DeviceConnectionStatusBar extends StatelessWidget {
       children: <Widget>[
         dot,
         SizedBox(width: compact ? 6 : 10),
-        if (compact)
-          Flexible(child: text)
-        else
-          Expanded(child: text),
+        if (compact) Flexible(child: text) else Expanded(child: text),
         if (status == DeviceLinkStatus.disconnected &&
             onRefresh != null) ...<Widget>[
           const SizedBox(width: 8),
@@ -95,10 +91,20 @@ class DeviceConnectionStatusBar extends StatelessWidget {
     );
   }
 
-  String _label(DeleteFixStrings strings, DeviceLinkStatus status, String? name) {
+  String _label(
+    DeleteFixStrings strings,
+    DeviceLinkStatus status,
+    String? name,
+    bool wirelessConnected,
+  ) {
     final String n = (name ?? '').trim();
     switch (status) {
       case DeviceLinkStatus.connected:
+        if (wirelessConnected) {
+          return n.isEmpty
+              ? strings.deviceLinkWirelessConnected
+              : strings.deviceLinkWirelessConnectedNamed(n);
+        }
         return n.isEmpty
             ? strings.deviceLinkConnected
             : strings.deviceLinkConnectedNamed(n);

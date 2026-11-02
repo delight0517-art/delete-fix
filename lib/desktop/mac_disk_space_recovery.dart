@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'failure_patterns.dart';
@@ -11,6 +12,17 @@ class MacDiskSpaceRecovery {
 
   /// Rough minimum free space before starting a heavy iOS/Xcode build.
   static const int recommendedBytesForIosBuild = 8 * 1024 * 1024 * 1024;
+
+  /// Automatic iPhone update budget: reserve 15 GiB for the build and keep
+  /// 20 GiB free afterward. Larger jobs must provide their own estimate.
+  static const double autoIosUpdateEstimateGb = 15;
+  static const double minimumPostOperationReserveGb = 20;
+
+  static bool hasDiskBudget({
+    required double? freeGb,
+    required double estimatedOperationGb,
+    double reserveGb = minimumPostOperationReserveGb,
+  }) => freeGb != null && freeGb >= estimatedOperationGb + reserveGb;
 
   /// Below this, Delete Fix tries automatic cache cleanup before / after failure.
   static const int minimumBytesForIosBuild = 3 * 1024 * 1024 * 1024;
@@ -51,11 +63,10 @@ class MacDiskSpaceRecovery {
   static Future<MacDiskSpaceSnapshot?> queryVolumeForPath(String path) async {
     if (!Platform.isMacOS) return null;
     try {
-      final ProcessResult r = await Process.run(
-        'df',
-        <String>['-k', path],
-        runInShell: false,
-      );
+      final ProcessResult r = await Process.run('df', <String>[
+        '-k',
+        path,
+      ], runInShell: false);
       if (r.exitCode != 0) return null;
       final List<String> lines = r.stdout
           .toString()
@@ -137,9 +148,7 @@ class MacDiskSpaceRecovery {
       return true;
     }
     if (snap.availableBytes >= minimumBytesForIosBuild) {
-      log(
-        '▌ ⚠ 여유 공간이 적습니다. 빌드 중 DerivedData·ModuleCache 가 커질 수 있어요.',
-      );
+      log('▌ ⚠ 여유 공간이 적습니다. 빌드 중 DerivedData·ModuleCache 가 커질 수 있어요.');
       return true;
     }
 
@@ -219,10 +228,7 @@ class MacDiskSpaceRecovery {
     if (clearProjectIosBuild &&
         projectBuildRoot != null &&
         projectBuildRoot.trim().isNotEmpty) {
-      freed += await _clearProjectIosBuildOutput(
-        projectBuildRoot.trim(),
-        log,
-      );
+      freed += await _clearProjectIosBuildOutput(projectBuildRoot.trim(), log);
     }
 
     final MacDiskSpaceSnapshot? after = await queryHomeVolume();
@@ -280,8 +286,9 @@ class MacDiskSpaceRecovery {
     String? preserveResolved;
     if (preserveRoot != null && preserveRoot.trim().isNotEmpty) {
       try {
-        preserveResolved =
-            await Directory(preserveRoot.trim()).resolveSymbolicLinks();
+        preserveResolved = await Directory(
+          preserveRoot.trim(),
+        ).resolveSymbolicLinks();
       } catch (_) {
         preserveResolved = preserveRoot.trim();
       }
@@ -329,6 +336,17 @@ class MacDiskSpaceRecovery {
   ) async {
     final Directory iosBuild = Directory('$projectRoot/build/ios');
     if (!await iosBuild.exists()) return 0;
+    final bool hasOpenFiles = await _hasOpenFiles(iosBuild.path);
+    final bool queuedForInstall = await _containsQueuedInstallCandidate(
+      iosBuild.path,
+    );
+    if (!canRemoveProjectBuildOutput(
+      hasOpenFiles: hasOpenFiles,
+      queuedForInstall: queuedForInstall,
+    )) {
+      log('▌ · 유지: 프로젝트 build/ios (열린 파일 또는 설치 큐에서 사용 중)');
+      return 0;
+    }
     final int? bytes = await _directorySizeBytes(iosBuild.path);
     try {
       await iosBuild.delete(recursive: true);
@@ -337,6 +355,56 @@ class MacDiskSpaceRecovery {
     } catch (e) {
       log('▌ ⚠ build/ios 제거 실패: $e');
       return 0;
+    }
+  }
+
+  static bool canRemoveProjectBuildOutput({
+    required bool hasOpenFiles,
+    required bool queuedForInstall,
+  }) => !hasOpenFiles && !queuedForInstall;
+
+  static Future<bool> _hasOpenFiles(String path) async {
+    try {
+      final ProcessResult result = await Process.run('lsof', <String>[
+        '-t',
+        '+D',
+        path,
+      ]).timeout(const Duration(seconds: 10));
+      return result.exitCode != 1 ||
+          result.stdout.toString().trim().isNotEmpty ||
+          result.stderr.toString().trim().isNotEmpty;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<bool> _containsQueuedInstallCandidate(String path) async {
+    final String? home = _home;
+    if (home == null || home.isEmpty) return true;
+    final File queueFile = File('$home/.deletefix/install-queue.json');
+    if (!await queueFile.exists()) return false;
+    try {
+      final Object? decoded = jsonDecode(await queueFile.readAsString());
+      if (decoded is! Map) return true;
+      final String root = await Directory(path).resolveSymbolicLinks();
+      for (final Object? value in decoded.values) {
+        if (value is! Map) continue;
+        final Object? rawApp = value['app'];
+        if (rawApp is! String || rawApp.isEmpty) continue;
+        final FileSystemEntityType type = await FileSystemEntity.type(
+          rawApp,
+          followLinks: false,
+        );
+        if (type == FileSystemEntityType.notFound) continue;
+        final String candidate = await Directory(rawApp).resolveSymbolicLinks();
+        if (candidate == root ||
+            candidate.startsWith('$root${Platform.pathSeparator}')) {
+          return true;
+        }
+      }
+      return false;
+    } catch (_) {
+      return true;
     }
   }
 
@@ -376,8 +444,11 @@ class MacDiskSpaceRecovery {
     Future<void> add(String label, String path) async {
       final int? bytes = await _directorySizeBytes(path);
       if (bytes == null || bytes <= 0) return;
-      items.add(MacStorageInventoryItem(label: label, path: path, bytes: bytes));
+      items.add(
+        MacStorageInventoryItem(label: label, path: path, bytes: bytes),
+      );
     }
+
     await add('Xcode DerivedData', xcodeDerivedDataRoot);
     await add('Xcode ModuleCache', xcodeModuleCacheRoot);
     await add('Delete Fix rsync 미러', deleteFixSpaceSafeCacheRoot);
@@ -389,7 +460,9 @@ class MacDiskSpaceRecovery {
       if (await root.exists()) {
         await for (final FileSystemEntity e in root.list(followLinks: false)) {
           if (e is! Directory) continue;
-          if (!e.path.split(Platform.pathSeparator).last
+          if (!e.path
+              .split(Platform.pathSeparator)
+              .last
               .startsWith('flutter_tools.')) {
             continue;
           }
@@ -437,8 +510,7 @@ class MacDiskSpaceRecovery {
         );
       }
     }
-    final List<MacStorageInventoryItem> inv =
-        await scanDeveloperCacheSizes();
+    final List<MacStorageInventoryItem> inv = await scanDeveloperCacheSizes();
     if (inv.isNotEmpty) {
       log('▌ Mac에서 지울 수 있는 **개발 캐시**(Delete Fix 「디스크 공간 확보」):');
       for (final MacStorageInventoryItem item in inv.take(6)) {
@@ -461,14 +533,16 @@ class MacDiskSpaceRecovery {
 
   static Future<int?> _directorySizeBytes(String path) async {
     try {
-      final ProcessResult r = await Process.run(
-        'du',
-        <String>['-sk', path],
-        runInShell: false,
-      );
+      final ProcessResult r = await Process.run('du', <String>[
+        '-sk',
+        path,
+      ], runInShell: false);
       if (r.exitCode != 0) return null;
-      final String first =
-          r.stdout.toString().trim().split(RegExp(r'\s+')).first;
+      final String first = r.stdout
+          .toString()
+          .trim()
+          .split(RegExp(r'\s+'))
+          .first;
       final int? k = int.tryParse(first);
       if (k == null) return null;
       return k * 1024;

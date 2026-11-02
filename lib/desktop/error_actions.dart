@@ -253,4 +253,15 @@ tell application "System Events" to keystroke "," using command down''',
     final path = result.stdout.toString().trim();
     return path.isEmpty ? null : path;
   }
+
+  /// Show Apple's native file picker and return one selected POSIX path.
+  static Future<String?> pickFile({String prompt = 'Select a file'}) async {
+    final result = await Process.run('osascript', <String>[
+      '-e',
+      'POSIX path of (choose file with prompt "$prompt")',
+    ]);
+    if (result.exitCode != 0) return null;
+    final path = result.stdout.toString().trim();
+    return path.isEmpty ? null : path;
+  }
 }

@@ -75,6 +75,11 @@ abstract final class AgentLiveContext {
     _scheduleFlush();
   }
 
+  static void updateTerminalLogPath(String path) {
+    _state.terminalLogPath = path;
+    _scheduleFlush();
+  }
+
   static void noteTerminalLines({
     required List<String> lines,
     String? terminalLogPath,

@@ -71,6 +71,31 @@ void main() {
     );
   });
 
+  test(
+    'compose bash forces ENABLE_DEBUG_DYLIB=NO on the Debug fast-path '
+    '(2026-09-13 harugirok "즉시 종료" fix, generalized to every native '
+    'Xcode project Delete Fix builds)',
+    () {
+      final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
+        projectRoot: '/tmp/MyApp',
+        layout: NativeXcodeLayout(projectPath: '/tmp/MyApp/MyApp.xcodeproj'),
+        scheme: 'MyApp',
+        derivedDataPath: '/tmp/MyApp/build/DeleteFixNativeDerivedData',
+        coreDeviceUuid: 'DEVICE-UUID',
+        bundleIdentifier: 'com.example.myapp',
+      );
+      // Only applied inside the Debug-configuration branch of the script —
+      // must sit next to the other Debug-only speed flags, not unconditionally.
+      expect(
+        body,
+        contains(
+          '_DF_XC_SPEED="-parallelizeTargets COMPILER_INDEX_STORE_ENABLE=NO '
+          '-jobs \$_DF_JOBS ENABLE_DEBUG_DYLIB=NO"',
+        ),
+      );
+    },
+  );
+
   test('compose bash omits preserve by default (faster install path)', () {
     final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
       projectRoot: '/tmp/MyApp',

@@ -228,6 +228,30 @@ _df_run_devicectl_install_with_stall_guard() {
 _df_install_route_execute() {
   local _app="$1"
   local _t="${DELETEFIX_INSTALL_TIMEOUT:-420}"
+  local _lock_dir="${HOME}/Library/Caches/dev.rogan.deletefix/install-locks"
+  local _lock_key
+  _lock_key="$(printf '%s' "${DF_DEVICE_ID:-iphone}" | /usr/bin/tr -cd '[:alnum:]')"
+  local _lock_file="$_lock_dir/$_lock_key.lock"
+  local _lock_wait=0
+  /bin/mkdir -p "$_lock_dir" 2>/dev/null || true
+  echo "▌ Delete Fix · iPhone 설치 슬롯 대기 (기기별 직렬 처리)"
+  until /usr/bin/shlock -f "$_lock_file" -p "$$"; do
+    if [ "$_lock_wait" -ge "${DELETEFIX_INSTALL_LOCK_TIMEOUT:-1800}" ]; then
+      echo "✗ 같은 iPhone의 다른 설치가 끝나지 않아 대기 제한을 넘겼어요."
+      return 75
+    fi
+    /bin/sleep 2
+    _lock_wait=$((_lock_wait + 2))
+  done
+  _df_release_install_lock() { /bin/rm -f "$_lock_file" 2>/dev/null || true; }
+  local _rc
+  # Catch nonzero installer exits before errexit can strand the device lock.
+  if _df_install_route_locked "$_app" "$_t"; then _rc=0; else _rc=$?; fi
+  _df_release_install_lock
+  return "$_rc"
+}
+_df_install_route_locked() {
+  local _app="$1" _t="$2"
   if [ "$_t" -lt 180 ] 2>/dev/null; then
     echo "▌ Delete Fix self-heal · 설치 제한 ${_t}s → 300s (이전 빠른 설치 기록 무시)"
     export DELETEFIX_INSTALL_TIMEOUT=300
@@ -240,6 +264,7 @@ _df_install_route_execute() {
       DF_INSTALL_EXIT=0
       DF_INSTALL_METHOD="ios_deploy_preferred"
       DF_INSTALL_ELAPSED=${DF_INSTALL_ELAPSED:-0}
+      _df_release_install_lock
       return 0
     fi
     echo "▌ ios-deploy 우선 실패 — devicectl 시도"
@@ -277,6 +302,7 @@ _df_install_route_execute() {
       fi
     fi
   fi
+  _df_release_install_lock
   return "$DF_INSTALL_EXIT"
 }
 _df_record_install_route_json() {

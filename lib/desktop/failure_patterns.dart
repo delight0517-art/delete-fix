@@ -38,8 +38,7 @@ bool failureLogLooksLikeStuckDeviceInstallAfterBuild(String logText) {
   if (logText.contains('폰에 설치 성공') || logText.contains('✓ 재설치')) {
     return false;
   }
-  return logText.contains('빌드는 진행 중') ||
-      logText.contains('빌드 진행 중');
+  return logText.contains('빌드는 진행 중') || logText.contains('빌드 진행 중');
 }
 
 /// Multiple `재설치` jobs running — Mac overload, installs stall.
@@ -49,8 +48,7 @@ bool failureLogLooksLikeParallelIosRebuildJobs(String logText) {
     dotAll: true,
   );
   final int n = re.allMatches(logText).length;
-  return n >= 2 ||
-      logText.contains('다른 재설치') && logText.contains('동시에');
+  return n >= 2 || logText.contains('다른 재설치') && logText.contains('동시에');
 }
 
 /// Sibling install: `.suffix.suffix` on the bundle id (stale pbx / double patch).
@@ -70,8 +68,7 @@ bool failureLogLooksLikeSiblingBundlePlanLogBug(String logText) =>
 bool failureLogLooksLikeBundleIdPatchNoMatch(String logText) {
   final String t = logText;
   if (t.contains('bundle_id_patch_no_match')) return true;
-  if (t.contains('Runner 번들 ID 패치 실패') &&
-      t.contains('bundle_id_patch')) {
+  if (t.contains('Runner 번들 ID 패치 실패') && t.contains('bundle_id_patch')) {
     return true;
   }
   return false;
@@ -174,7 +171,8 @@ bool failureLogLooksLikeSwiftCannotFindInScope(String logText) {
 /// (not Pods/DerivedData) — syntax, static/instance misuse, wrong labels, etc.
 bool failureLogLooksLikeSwiftXcodebuildProjectSourceError(String logText) {
   if (!failureLogLooksLikeSwiftCompilerStep(logText)) return false;
-  final bool buildFailed = logText.contains('** BUILD FAILED **') ||
+  final bool buildFailed =
+      logText.contains('** BUILD FAILED **') ||
       logText.contains('The following build commands failed:') ||
       logText.contains('BUILD FAILED');
   if (!buildFailed) return false;
@@ -235,8 +233,7 @@ bool failureLogLooksLikeCmTimeMultiplyMissingLabel(String logText) {
 bool failureLogLooksLikeAvAudioMaximumDelayTime(String logText) {
   final String t = logText;
   return t.contains("no member 'maximumDelayTime'") ||
-      (t.contains('maximumDelayTime') &&
-          t.contains('AVAudioUnitDelay'));
+      (t.contains('maximumDelayTime') && t.contains('AVAudioUnitDelay'));
 }
 
 /// `AVAudioMixerNode.setInputVolume` is not on iOS — use extra mixers +
@@ -326,9 +323,7 @@ bool failureLogLooksLikeSwiftCompilerStep(String logText) {
 }
 
 /// Delete Fix app watch budget expired but Terminal log was still updating.
-bool failureLogLooksLikeTerminalAppWaitBudgetExpired(
-  String logText,
-) {
+bool failureLogLooksLikeTerminalAppWaitBudgetExpired(String logText) {
   if (logText.contains('✓ Terminal 빌드·설치 완료')) return false;
   return logText.contains('긴 빌드 진행 중') &&
       logText.contains('앱 대기') &&
@@ -428,7 +423,9 @@ bool failureLogLooksLikeDuplicateInfoPlistOutputs(String logText) {
 /// build configurations.  Auto-fixable by inserting the setting.
 bool failureLogLooksLikeAppexProductNameCollision(String logText) {
   if (!logText.contains('Multiple commands produce')) return false;
-  return RegExp(r"Multiple commands produce '.*[/\\]\.appex'").hasMatch(logText);
+  return RegExp(
+    r"Multiple commands produce '.*[/\\]\.appex'",
+  ).hasMatch(logText);
 }
 
 /// Flutter/Dart compile failure during `flutter build` (e.g. self-update job).
@@ -536,10 +533,12 @@ bool failureLogLooksLikeMacTabBuiltIosDespiteSiblingMacProject(String logText) {
 /// Build + devicectl install succeeded; only auto-launch failed (phone locked).
 bool failureLogLooksLikeIosInstallSucceededLaunchLocked(String logText) {
   if (!failureLogLooksLikePhoneLockedAtLaunch(logText)) return false;
-  final bool installed = logText.contains('App installed:') ||
+  final bool installed =
+      logText.contains('App installed:') ||
       logText.contains('installed bundle id (per devicectl)') ||
       logText.contains('>> installed bundle id');
-  final bool built = logText.contains('Built build/ios/iphoneos/Runner.app') ||
+  final bool built =
+      logText.contains('Built build/ios/iphoneos/Runner.app') ||
       logText.contains('✓ Built build/ios/iphoneos/Runner.app');
   return installed && built;
 }
@@ -548,11 +547,14 @@ bool failureLogLooksLikeIosInstallSucceededLaunchLocked(String logText) {
 /// immediately and does not stay alive on-device.
 bool failureLogLooksLikeIosLaunchImmediateExitAfterSuccess(String logText) {
   final String t = logText;
-  final bool installed = t.contains('App installed:') &&
+  final bool installed =
+      t.contains('App installed:') &&
       t.contains('installed bundle id (per devicectl)');
-  final bool launchCalled = t.contains('Launched application with') &&
+  final bool launchCalled =
+      t.contains('Launched application with') &&
       t.contains('OK: app launched on device');
-  final bool immediateExit = t.contains(
+  final bool immediateExit =
+      t.contains(
         'WARN: launch command succeeded but process is not running now',
       ) ||
       t.contains('WARN: app still exits immediately after launch retry');
@@ -635,8 +637,7 @@ bool failureLogLooksLikeTerminalBuildExitedBeforeFlutterBuild(String logText) {
   if (!t.contains('pod install (Terminal)') && !t.contains('pod install')) {
     return false;
   }
-  return t.contains('빌드 실패 자동 진단') ||
-      t.contains('자동 수리할 수 있는 패턴을 찾지 못했어요');
+  return t.contains('빌드 실패 자동 진단') || t.contains('자동 수리할 수 있는 패턴을 찾지 못했어요');
 }
 
 /// External Terminal already used `tool/install_iphone.sh` but failed before
@@ -644,6 +645,7 @@ bool failureLogLooksLikeTerminalBuildExitedBeforeFlutterBuild(String logText) {
 /// Delete Fix script) or `flutter devices` awk picked `(mobile)` instead of UDID.
 bool failureLogLooksLikeProjectInstallScriptEarlyFail(String logText) {
   final String t = logText;
+  if (failureLogLooksLikeProjectInstallBlockedByDirtySource(t)) return false;
   if (!t.contains('프로젝트 설치 스크립트')) return false;
   if (t.contains('flutter build ios') || t.contains('flutter pub get')) {
     return false;
@@ -656,6 +658,13 @@ bool failureLogLooksLikeProjectInstallScriptEarlyFail(String logText) {
   return t.contains('exit 255') ||
       t.contains('빌드 실패 자동 진단') ||
       t.contains('profile 우회');
+}
+
+bool failureLogLooksLikeProjectInstallBlockedByDirtySource(String logText) {
+  return logText.contains('프로젝트 설치 스크립트') &&
+      logText.contains(
+        'Release source must be committed; untracked/modified source found:',
+      );
 }
 
 /// Xcode / Flutter log when two iOS builds overlap.
@@ -671,7 +680,8 @@ bool failureLogLooksLikeXcodeRunnerDependencyCycle(String logText) {
   final String t = logText;
   if (!t.contains('Cycle inside Runner')) return false;
   final bool hasThin = t.contains('Thin Binary');
-  final bool hasPodsPhase = t.contains('[CP] Embed Pods Frameworks') ||
+  final bool hasPodsPhase =
+      t.contains('[CP] Embed Pods Frameworks') ||
       t.contains('[CP] Copy Pods Resources');
   if (!hasThin || !hasPodsPhase) return false;
   return t.contains('Raw dependency cycle trace') ||
@@ -729,10 +739,7 @@ String? inferProjectRootFromJobLogLines(List<String> log) {
 /// Terminal iOS build: canonical folder (`▌ 프로젝트:` / `▌ 원본:`).
 String? inferCanonicalProjectRootFromJobLogLines(List<String> log) {
   for (final String line in log) {
-    for (final String needle in <String>[
-      '▌ 프로젝트: ',
-      '▌ 원본: ',
-    ]) {
+    for (final String needle in <String>['▌ 프로젝트: ', '▌ 원본: ']) {
       if (!line.contains(needle)) continue;
       if (line.contains('성공 기억')) continue;
       final String path = _stripLogPathSuffix(line.split(needle).last.trim());
@@ -745,10 +752,7 @@ String? inferCanonicalProjectRootFromJobLogLines(List<String> log) {
 /// Terminal comma/space mirror build root (`flutter_space_safe_paths/…/mirror`).
 String? inferMirrorBuildRootFromJobLogLines(List<String> log) {
   for (final String line in log) {
-    for (final String needle in <String>[
-      '▌ 빌드 루트(미러): ',
-      '▌ 빌드 루트: ',
-    ]) {
+    for (final String needle in <String>['▌ 빌드 루트(미러): ', '▌ 빌드 루트: ']) {
       if (!line.contains(needle)) continue;
       final String path = _stripLogPathSuffix(line.split(needle).last.trim());
       if (path.contains('flutter_space_safe_paths') &&
@@ -833,7 +837,8 @@ bool failureLogLooksLikeSwiftModuleDependencyCascade(String logText) {
       .allMatches(t.toLowerCase())
       .length;
   if (resolveHits < 2) return false;
-  final bool appleModuleNotes = t.contains('prebuilt-modules') ||
+  final bool appleModuleNotes =
+      t.contains('prebuilt-modules') ||
       t.contains('ModuleCache.noindex') ||
       t.contains('dependency scanning failure');
   if (!appleModuleNotes) return false;
@@ -860,7 +865,8 @@ bool failureLogLikelyShowsDiskPressureFailure(String logText) {
 /// `Failed to verify code signature`, `objective_c.framework`.
 bool failureLogLooksLikeIosDeviceInstallCodeSignature(String logText) {
   final String t = logText;
-  final bool installContext = t.contains('설치 실패') ||
+  final bool installContext =
+      t.contains('설치 실패') ||
       t.contains('Failed to install') ||
       t.contains('devicectl') && t.contains('install') ||
       t.contains('CoreDeviceError');
@@ -881,7 +887,8 @@ bool failureLogLooksLikeIosDeviceInstallCodeSignature(String logText) {
 /// Install rejected because two+ app extensions share the main app's bundle id.
 bool failureLogLooksLikeIosAppexDuplicateBundleId(String logText) {
   final String t = logText;
-  final bool installContext = t.contains('설치 실패') ||
+  final bool installContext =
+      t.contains('설치 실패') ||
       t.contains('Failed to install') ||
       t.contains('devicectl') && t.contains('install') ||
       t.contains('CoreDeviceError');
@@ -912,14 +919,16 @@ bool failureLogLooksLikeMacKilledDuringIosRebuildSession(
 ) {
   final String phase = (session['phase'] as String?) ?? '';
   final String? jobTitle = session['activeJobTitle'] as String?;
-  final bool heavyPhase = phase == 'ios_rebuild' ||
+  final bool heavyPhase =
+      phase == 'ios_rebuild' ||
       phase == 'ios_build' ||
       phase == 'ios_terminal' ||
       phase == 'ios_install' ||
       phase == 'android_apk' ||
       phase == 'android_terminal' ||
       phase == 'job_running';
-  final bool heavyJob = jobTitle != null &&
+  final bool heavyJob =
+      jobTitle != null &&
       (jobTitle.contains('재설치') ||
           jobTitle.contains('Terminal') ||
           jobTitle.contains('배포'));
@@ -971,8 +980,8 @@ bool failureLogLooksLikeWidgetBundleIdMisalignedAsMain(String logText) {
     return false;
   }
   return RegExp(
-    r'patching:\s*com\.[A-Za-z0-9_.-]+\s*->\s*com\.[A-Za-z0-9_.-]+\.widget',
-  ).hasMatch(t) ||
+        r'patching:\s*com\.[A-Za-z0-9_.-]+\s*->\s*com\.[A-Za-z0-9_.-]+\.widget',
+      ).hasMatch(t) ||
       (t.contains('fully aligned to') && t.contains('.widget')) ||
       RegExp(
         r'patching:\s*com\.[A-Za-z0-9_.-]+\s*->\s*com\.[A-Za-z0-9_.-]+\.'
@@ -992,7 +1001,9 @@ bool failureLogLooksLikeIosNativeAssetsObjectiveCMissing(String logText) {
 
 /// Concurrent `flutter` / Delete Fix jobs contending on the tool lockfile.
 bool failureLogLooksLikeFlutterStartupLock(String logText) {
-  return logText.contains('Waiting for another flutter command to release the startup lock');
+  return logText.contains(
+    'Waiting for another flutter command to release the startup lock',
+  );
 }
 
 /// Install failed because an appex bundle id is already on device (wrong target build).
@@ -1011,12 +1022,20 @@ bool failureLogLooksLikeIosExtensionBundleIdInstallConflict(String logText) {
 ///
 /// Distinguishing signature: literal `isn't registered in your developer
 /// account` — only appears in this specific xcodebuild failure mode.
-bool failureLogLooksLikeDeviceNotRegisteredInDeveloperAccount(
-  String logText,
-) {
+bool failureLogLooksLikeDeviceNotRegisteredInDeveloperAccount(String logText) {
   final String t = logText;
   return t.contains("isn't registered in your developer account") ||
       t.contains('is not registered in your developer account');
+}
+
+/// Xcode has a development certificate but this Mac lacks its private key.
+bool failureLogLooksLikeMissingDevelopmentCertificatePrivateKey(
+  String logText,
+) {
+  final String t = logText.toLowerCase();
+  return t.contains('private key is not installed in your keychain') ||
+      (t.contains('no signing certificate "ios development" found') &&
+          t.contains('with a private key was found'));
 }
 
 /// The Mac sees the iPhone as physically connected but CoreDevice / Flutter
@@ -1044,7 +1063,8 @@ bool failureLogLooksLikeFalseDeviceLinkDisconnect(String logText) {
 
 bool failureLogLooksLikeDeviceTunnelLost(String logText) {
   final String t = logText;
-  final bool flutterNoDevices = t.contains('No supported devices found') ||
+  final bool flutterNoDevices =
+      t.contains('No supported devices found') ||
       t.contains('No target device found');
   final bool devicectlSigtermStall =
       t.contains('xcrun devicectl device install') &&
@@ -1052,8 +1072,7 @@ bool failureLogLooksLikeDeviceTunnelLost(String logText) {
   final bool devicectlInfoStall =
       t.contains('xcrun devicectl device info apps') &&
       (t.contains('⏳') || t.contains('무응답'));
-  final bool installStuck =
-      t.contains('자동 파일럿') && t.contains('무응답');
+  final bool installStuck = t.contains('자동 파일럿') && t.contains('무응답');
   return flutterNoDevices ||
       devicectlSigtermStall ||
       devicectlInfoStall ||
@@ -1066,13 +1085,14 @@ bool failureLogLooksLikeDeviceTunnelLost(String logText) {
 /// fallback before generator fix).
 bool failureLogLooksLikeDevicectlDdiInstallStall(String logText) {
   final String t = logText;
-  final bool built =
-      t.contains('BUILD SUCCEEDED') || t.contains('빌드 결과:');
-  final bool installAttempt = t.contains('devicectl 설치') ||
+  final bool built = t.contains('BUILD SUCCEEDED') || t.contains('빌드 결과:');
+  final bool installAttempt =
+      t.contains('devicectl 설치') ||
       t.contains('xcrun devicectl device install');
   final bool ddiHang = t.contains('Enabling developer disk image services');
   final bool timedOut = t.contains('설치 시간 초과') && installAttempt;
-  final bool installed = t.contains('InstallComplete') ||
+  final bool installed =
+      t.contains('InstallComplete') ||
       t.contains('installed bundle id (per devicectl):') ||
       t.contains('ios-deploy InstallComplete');
   return built && installAttempt && (ddiHang || timedOut) && !installed;
@@ -1082,11 +1102,9 @@ bool failureLogLooksLikeDevicectlDdiInstallStall(String logText) {
 /// at unbounded `devicectl device info details` or DDI sync during tunnel warmup.
 bool failureLogLooksLikeCoredeviceWarmupInstallPrepStall(String logText) {
   final String t = logText;
-  final bool built =
-      t.contains('BUILD SUCCEEDED') || t.contains('빌드 결과:');
-  final bool warmupStarted = t.contains(
-        'CoreDevice 터널 워밍업 (list + device info details)',
-      ) ||
+  final bool built = t.contains('BUILD SUCCEEDED') || t.contains('빌드 결과:');
+  final bool warmupStarted =
+      t.contains('CoreDevice 터널 워밍업 (list + device info details)') ||
       t.contains('host Developer Disk Images 동기화');
   final bool installPhase =
       t.contains('devicectl 설치') ||
@@ -1094,7 +1112,8 @@ bool failureLogLooksLikeCoredeviceWarmupInstallPrepStall(String logText) {
       t.contains('터널 준비됨') ||
       t.contains('터널 이미 connected') ||
       t.contains('ios-deploy(lockdownd)');
-  final bool installed = t.contains('InstallComplete') ||
+  final bool installed =
+      t.contains('InstallComplete') ||
       t.contains('installed bundle id (per devicectl):') ||
       t.contains('App installed:') ||
       t.contains('ios-deploy InstallComplete');
@@ -1117,8 +1136,7 @@ bool failureLogLooksLikeXcodeModuleCacheCorruption(String logText) {
   final bool astIssue =
       t.contains('AST Deserialization Issue') &&
       t.contains('precompiled file magic');
-  final bool pcmHit =
-      t.contains('ModuleCache.noindex') && t.contains('.pcm');
+  final bool pcmHit = t.contains('ModuleCache.noindex') && t.contains('.pcm');
   if (astIssue && pcmHit) return true;
 
   // Variant: PCM hash mismatch after SDK/Xcode update — the module cache has
@@ -1168,8 +1186,7 @@ bool failureLogLooksLikeIosCoredeviceTunnelOrInventoryFailure(String logText) {
       (t.contains('시간 초과') || t.contains('exit -15'))) {
     return true;
   }
-  if (t.contains('devicectl 시간 초과') &&
-      !t.contains('device install')) {
+  if (t.contains('devicectl 시간 초과') && !t.contains('device install')) {
     return true;
   }
   return false;
@@ -1337,9 +1354,11 @@ bool failureLogLooksLikeKotlinUnresolvedReference(String logText) {
   if (!t.contains('Unresolved reference')) return false;
   final String lower = t.toLowerCase();
   // A Kotlin compiler diagnostic line, or the Gradle Kotlin task it fails.
-  final bool kotlinDiag =
-      RegExp(r'(?:^|\n)\s*e:\s+file://\S+\.kt:').hasMatch(t);
-  final bool gradleKotlinTask = lower.contains('compilekotlin') ||
+  final bool kotlinDiag = RegExp(
+    r'(?:^|\n)\s*e:\s+file://\S+\.kt:',
+  ).hasMatch(t);
+  final bool gradleKotlinTask =
+      lower.contains('compilekotlin') ||
       RegExp(r'compile\w*kotlin').hasMatch(lower);
   return kotlinDiag || gradleKotlinTask;
 }
@@ -1361,12 +1380,14 @@ List<KotlinUnresolvedRef> extractKotlinUnresolvedReferences(String logText) {
     final String symbol = m.group(4)!;
     final String key = '$path:$line:$col:$symbol';
     if (!seen.add(key)) continue;
-    out.add(KotlinUnresolvedRef(
-      symbol: symbol,
-      filePath: path,
-      line: line,
-      column: col,
-    ));
+    out.add(
+      KotlinUnresolvedRef(
+        symbol: symbol,
+        filePath: path,
+        line: line,
+        column: col,
+      ),
+    );
   }
   return out;
 }
@@ -1383,12 +1404,13 @@ bool kotlinUnresolvedRefLooksLikeMissingRequestCode(
   if (refs.isEmpty) return false;
   final bool usesActivityResult =
       logText.contains('startActivityForResult') ||
-          logText.contains('onActivityResult') ||
-          logText.contains('requestCode');
+      logText.contains('onActivityResult') ||
+      logText.contains('requestCode');
   final bool requestNamed = refs.any(
-    (KotlinUnresolvedRef r) =>
-        RegExp(r'^REQUEST_|_REQUEST$|_REQUEST_CODE$', caseSensitive: false)
-            .hasMatch(r.symbol),
+    (KotlinUnresolvedRef r) => RegExp(
+      r'^REQUEST_|_REQUEST$|_REQUEST_CODE$',
+      caseSensitive: false,
+    ).hasMatch(r.symbol),
   );
   return requestNamed && usesActivityResult;
 }
@@ -1407,7 +1429,8 @@ bool failureLogLooksLikeTerminalScriptSedBroken(String logText) {
 /// the phone, which makes users think the build failed.
 bool failureLogLooksLikeOrphanOrSyntaxInCachedScript(String logText) {
   final String t = logText;
-  final bool cacheCtx = t.contains('dev.rogan.deletefix') ||
+  final bool cacheCtx =
+      t.contains('dev.rogan.deletefix') ||
       t.contains('iphone_build_') ||
       t.contains('term_build_') ||
       t.contains('mac_build_');
@@ -1429,8 +1452,7 @@ bool failureLogLooksLikeFastPathFiGlueSyntax(String logText) {
           t.contains("syntax error near unexpected token `}'")) ||
       (t.contains('fast-path fi 줄바꿈 복구') &&
           t.contains('EOL while scanning string literal')) ||
-      (t.contains('preamble self-heal 실패') &&
-          t.contains('fast-path fi 복구 실패'));
+      (t.contains('preamble self-heal 실패') && t.contains('fast-path fi 복구 실패'));
 }
 
 /// Unified preamble self-heal reported it could not fix a stale cached script.
@@ -1444,8 +1466,9 @@ bool failureLogLooksLikePreambleSelfHealFailed(String logText) {
 /// `▶ Delete Fix` startup lines appear twice at the top of the log.
 bool failureLogLooksLikeDuplicateTerminalPreambleBanner(String logText) {
   const String needle = '▶ Delete Fix ·';
-  final String head =
-      logText.length > 2048 ? logText.substring(0, 2048) : logText;
+  final String head = logText.length > 2048
+      ? logText.substring(0, 2048)
+      : logText;
   if (!head.contains(needle)) return false;
   return head.split(needle).length > 2;
 }
@@ -1465,14 +1488,13 @@ bool failureLogLooksLikeFastPathFiSelfHealPythonLoop(String logText) {
 /// Stale Delete Fix waited for RAM before opening Terminal (pre immediate-launch).
 bool failureLogLooksLikeTerminalRamWaitBeforeOpen(String logText) {
   final String t = logText;
-  return t.contains('Terminal을 열기 전') &&
-      t.contains('메모리가 나올 때까지 대기');
+  return t.contains('Terminal을 열기 전') && t.contains('메모리가 나올 때까지 대기');
 }
 
 bool failureLogLooksLikeBinWaitAfterBuildSucceeded(String logText) {
   final String t = logText;
-  final bool built = t.contains('BUILD SUCCEEDED') ||
-      t.contains('** BUILD SUCCEEDED **');
+  final bool built =
+      t.contains('BUILD SUCCEEDED') || t.contains('** BUILD SUCCEEDED **');
   if (!built) return false;
   return t.contains('/bin/wait: No such file or directory') ||
       (t.contains('/bin/wait') &&
@@ -1496,7 +1518,8 @@ bool failureLogLooksLikeMissingProgressEmitHelper(String logText) {
 /// Native/Flutter Xcode build finished but devicectl install timed out or stalled.
 bool failureLogLooksLikeInstallFailedAfterBuildSucceeded(String logText) {
   final String t = logText;
-  final bool built = t.contains('BUILD SUCCEEDED') ||
+  final bool built =
+      t.contains('BUILD SUCCEEDED') ||
       t.contains('** BUILD SUCCEEDED **') ||
       (t.contains('빌드 결과:') && t.contains('.app'));
   if (!built) return false;
@@ -1554,7 +1577,6 @@ bool failureLogLooksLikeBuiltBundleQuoteArtifactMismatch(String logText) {
 /// `codesign | awk … exit` SIGPIPE under `set -o pipefail` right after
 /// preserve-backup (Frameworks resign helper returned non-zero).
 
-
 /// Legacy cached script had a broken quote-patch sed line in the preamble,
 /// causing bash parse errors before real build steps start.
 bool failureLogLooksLikeBrokenQuotedBundlePreamblePatch(String logText) {
@@ -1567,9 +1589,11 @@ bool failureLogLooksLikeBrokenQuotedBundlePreamblePatch(String logText) {
 /// `\$` escaping emitted literal `\$((_elapsed` into bash (arithmetic syntax error).
 bool failureLogLooksLikeBashArithmeticDollarOverescape(String logText) {
   final String t = logText;
-  final bool syntax = t.contains('syntax error near unexpected token `(`') ||
+  final bool syntax =
+      t.contains('syntax error near unexpected token `(`') ||
       t.contains('생성된 빌드 스크립트에 bash 문법 오류');
-  final bool signature = t.contains(r'_elapsed=\$((_elapsed') ||
+  final bool signature =
+      t.contains(r'_elapsed=\$((_elapsed') ||
       (t.contains('_elapsed=') && t.contains(r'\$((_elapsed')) ||
       (t.contains('_df_devicectl_launch_bounded') &&
           t.contains(r'\$((_elapsed'));
@@ -1597,10 +1621,12 @@ bool failureLogLooksLikeIosDeployUdidTablePollution(String logText) {
       t.contains('Identifier') &&
       t.contains('Hostname');
 }
+
 bool failureLogLooksLikeInstallSkippedAfterPreserveBackup(String logText) {
   final String t = logText;
   if (!t.contains('OK: built bundle matches target')) return false;
-  if (!t.contains('설치 B: devicectl') && !t.contains('--- 설치 B: devicectl ---')) {
+  if (!t.contains('설치 B: devicectl') &&
+      !t.contains('--- 설치 B: devicectl ---')) {
     return false;
   }
   if (t.contains('installed bundle id (per devicectl)')) return false;
@@ -1618,8 +1644,7 @@ bool failureLogLooksLikeInstallSkippedAfterPreserveBackup(String logText) {
 bool failureLogLooksLikeUnsafePathLegacyGuard(String logText) {
   final String t = logText;
   return t.contains('FAIL: 프로젝트 경로에 쉼표 또는 공백') ||
-      (t.contains('경로 검사 실패') &&
-          !t.contains('Delete Fix 미러 자동 생성'));
+      (t.contains('경로 검사 실패') && !t.contains('Delete Fix 미러 자동 생성'));
 }
 
 /// "Mac" tab script ran but the project is a VPN / Network Extension that
@@ -1630,12 +1655,12 @@ bool failureLogLooksLikeUnsafePathLegacyGuard(String logText) {
 /// are present: the Mac script header and the iPhone install marker.
 bool successLogLooksLikeMacTabHijackedToIos(String logText) {
   final String t = logText;
-  final bool macTab = t.contains('Mac release build (Terminal)') ||
-      t.contains('Mac 빌드 스크립트');
-  final bool iosRedirect = t.contains('iOS 전용') &&
-      t.contains('generic/platform=iOS');
-  final bool installed = t.contains('App installed:') ||
-      t.contains('Launched application with');
+  final bool macTab =
+      t.contains('Mac release build (Terminal)') || t.contains('Mac 빌드 스크립트');
+  final bool iosRedirect =
+      t.contains('iOS 전용') && t.contains('generic/platform=iOS');
+  final bool installed =
+      t.contains('App installed:') || t.contains('Launched application with');
   return macTab && iosRedirect && installed;
 }
 
@@ -1643,12 +1668,15 @@ bool successLogLooksLikeMacTabHijackedToIos(String logText) {
 /// "nothing happened" when the app exits quickly or does not stay foreground.
 bool successLogLooksLikeIosInstallAndLaunchSucceeded(String logText) {
   final String t = logText;
-  final bool nativePath = t.contains('iPhone build & install (Terminal)') &&
+  final bool nativePath =
+      t.contains('iPhone build & install (Terminal)') &&
       t.contains('네이티브 Xcode Terminal');
   final bool built = t.contains('** BUILD SUCCEEDED **');
-  final bool installed = t.contains('App installed:') &&
+  final bool installed =
+      t.contains('App installed:') &&
       t.contains('installed bundle id (per devicectl)');
-  final bool launched = t.contains('Launched application with') &&
+  final bool launched =
+      t.contains('Launched application with') &&
       t.contains('OK: app launched on device');
   return nativePath && built && installed && launched;
 }
@@ -1698,7 +1726,8 @@ bool failureLogLooksLikeTerminalBuildExitedEarly(String logText) {
 /// where `grep` receives SIGPIPE after `head` exits.
 bool failureLogLooksLikeInstallParseSigpipe141(String logText) {
   final String t = logText;
-  final bool installed = t.contains('installed bundle id (per devicectl):') ||
+  final bool installed =
+      t.contains('installed bundle id (per devicectl):') ||
       t.contains('App installed:');
   if (!installed) return false;
   return t.contains('종료 (exit 141)') ||
@@ -1735,7 +1764,8 @@ bool failureLogLooksLikeFalseInstalledBuildPollution(String logText) {
 /// needs Network Extension / VPN / DNS Proxy entitlements (VeilDNSProxy 등).
 bool failureLogLooksLikeAdHocSigningConflictsWithEntitlements(String logText) {
   final String t = logText.toLowerCase();
-  final bool adHoc = t.contains('code_sign_identity=-') ||
+  final bool adHoc =
+      t.contains('code_sign_identity=-') ||
       t.contains('code sign identity: -') ||
       t.contains('codesigningidentity = "-"');
   if (!adHoc) {
@@ -1781,20 +1811,20 @@ bool failureLogLooksLikeNetworkExtensionSigningFailure(String logText) {
 /// / Release-iphoneos (iOS-only Xcode project).
 bool failureLogLooksLikeMacDestinationButIosSdk(String logText) {
   final String t = logText.toLowerCase();
-  final bool macDest = logText.contains('platform=macOS') ||
+  final bool macDest =
+      logText.contains('platform=macOS') ||
       logText.contains('platform=macos') ||
       logText.contains('-destination "platform=macOS"') ||
       logText.contains('Mac release build');
   if (!macDest) return false;
-  final bool iosArtifact = logText.contains('iPhoneOS.platform') ||
+  final bool iosArtifact =
+      logText.contains('iPhoneOS.platform') ||
       logText.contains('Release-iphoneos') ||
       logText.contains('Debug-iphoneos') ||
-      (logText.contains('iphoneos') &&
-          logText.contains('** BUILD FAILED **'));
+      (logText.contains('iphoneos') && logText.contains('** BUILD FAILED **'));
   if (iosArtifact) return true;
   return t.contains('incorrect executable format') &&
-      (logText.contains('Release-iphoneos') ||
-          logText.contains('Mac 실행:'));
+      (logText.contains('Release-iphoneos') || logText.contains('Mac 실행:'));
 }
 
 /// Xcode: no Development Team on target (native Swift or Runner).
@@ -1809,6 +1839,11 @@ bool failureLogLooksLikeXcodeDevelopmentTeamMissing(String logText) {
 /// Xcode account not signed in (Settings → Accounts).
 bool failureLogLooksLikeIosNoXcodeAccount(String logText) =>
     logText.contains('No Accounts: Add a new account');
+
+bool failureLogLooksLikeIosProfileCertificateMismatch(String logText) => RegExp(
+  r'Provisioning profile[^\r\n]+(?:doesn.t include|does not include) signing certificate',
+  caseSensitive: false,
+).hasMatch(logText);
 
 /// Default Web Browser entitlement blocked until Apple approves the capability.
 bool failureLogLooksLikeIosDefaultWebBrowserEntitlementBlock(String logText) {
@@ -1838,7 +1873,9 @@ bool failureLogLooksLikePlaUpdateRequired(String logText) {
   if (logText.contains('agree to the latest Program License Agreement')) {
     return true;
   }
-  return logText.contains('Program License Agreement in your developer account');
+  return logText.contains(
+    'Program License Agreement in your developer account',
+  );
 }
 
 /// Provisioning profile missing HomeKit capability — typically PLA not accepted
@@ -1892,7 +1929,8 @@ bool failureLogLooksLikeIosEntitlementProvisioningMismatch(String logText) {
   if (failureLogLooksLikeIosAppGroupsProvisioningMismatch(logText)) return true;
   if (failureLogLooksLikePlaUpdateRequired(logText)) return true;
   if (failureLogLooksLikeHomeKitProvisioningMismatch(logText)) return true;
-  if (failureLogLooksLikeTimeSensitiveProvisioningMismatch(logText)) return true;
+  if (failureLogLooksLikeTimeSensitiveProvisioningMismatch(logText))
+    return true;
   if (failureLogLooksLikeAlarmKitEntitlementMismatch(logText)) return true;
   if (logText.contains('problem signing your application')) return true;
   return logText.contains('Entitlement') &&
@@ -1909,13 +1947,15 @@ bool failureLogLooksLikeTerminalNativeYourAppPlaceholder(String logText) {
 bool failureLogLooksLikeCoreDeviceMissingBuiltApp(String logText) {
   if (!logText.contains('CoreDeviceError')) return false;
   return logText.contains("couldn't be opened because it doesn't exist") ||
-      logText.contains('doesn\'t exist') && logText.contains('NSCocoaErrorDomain');
+      logText.contains('doesn\'t exist') &&
+          logText.contains('NSCocoaErrorDomain');
 }
 
 /// `flutter install -d …` could not resolve a physical device (ID mismatch).
 bool failureLogLooksLikeFlutterInstallNoMatchingIosDevice(String logText) {
   final String t = logText.toLowerCase();
-  final bool noDev = t.contains('no supported devices found') ||
+  final bool noDev =
+      t.contains('no supported devices found') ||
       t.contains('no target device found');
   if (!noDev) return false;
   return t.contains('flutter') &&
@@ -1927,7 +1967,8 @@ bool failureLogLooksLikeFlutterInstallNoMatchingIosDevice(String logText) {
 /// Android: adb sees device but `flutter install` / `flutter devices` mismatch.
 bool failureLogLooksLikeFlutterInstallNoMatchingAndroidDevice(String logText) {
   final String t = logText.toLowerCase();
-  final bool noDev = t.contains('no supported devices found') ||
+  final bool noDev =
+      t.contains('no supported devices found') ||
       t.contains('no target device found');
   if (!noDev) return false;
   return t.contains('flutter') &&
@@ -1946,8 +1987,7 @@ bool failureLogLooksLikeAndroidAlarmPostNotificationsDenied(String logText) {
 
 /// Terminal emitted `[SOP 5]` alarm reliability audit block.
 bool failureLogLooksLikeAndroidAlarmReliabilityAudit(String logText) {
-  return logText.contains('Android 알람 신뢰도 점검') ||
-      logText.contains('[SOP 5]');
+  return logText.contains('Android 알람 신뢰도 점검') || logText.contains('[SOP 5]');
 }
 
 /// Terminal stuck in `30s 대기 (is-build-busy)` loop (self-match or stale jobStatus).
@@ -1973,8 +2013,7 @@ bool failureLogLooksLikeAndroidBuildBusyConflict(String logText) {
     return true;
   }
   if (t.contains('is-build-busy') && t.contains('30s 대기')) return true;
-  if (t.contains('Gradle task assembleRelease failed') &&
-      t.contains('busy:')) {
+  if (t.contains('Gradle task assembleRelease failed') && t.contains('busy:')) {
     return true;
   }
   return false;
@@ -2000,7 +2039,8 @@ bool failureLogLooksLikeAndroidBuildBusyWaitAborted(String logText) {
 bool failureLogLooksLikeMacAppBundlePathMismatch(String logText) {
   if (!logText.contains('does not exist')) return false;
   if (!logText.contains('.app')) return false;
-  final bool macCtx = logText.contains('build/macos') ||
+  final bool macCtx =
+      logText.contains('build/macos') ||
       logText.contains('Mac release build') ||
       logText.contains('mac_build_') ||
       logText.contains('CutSync') ||
@@ -2014,8 +2054,7 @@ bool failureLogLooksLikeMacAppBundlePathMismatch(String logText) {
 bool failureLogLooksLikeMacDeployBuildNumberMismatch(String logText) {
   if (!logText.contains('Mac release build')) return false;
   if (!logText.contains('설치된 빌드 번호가 새 산출물과 다릅니다')) return false;
-  return logText.contains('자동 배포') ||
-      logText.contains('자동 설치 파이프라인');
+  return logText.contains('자동 배포') || logText.contains('자동 설치 파이프라인');
 }
 
 /// Delete Fix UI lag / freeze episode captured in-app.
@@ -2052,8 +2091,7 @@ bool failureLogLooksLikeUntrustedDeveloperOnDevice(String logText) {
   final String t = logText.toLowerCase();
   return t.contains('untrusted developer') ||
       t.contains('developer app 신뢰') ||
-      (t.contains('integrity could not be verified') &&
-          t.contains('install'));
+      (t.contains('integrity could not be verified') && t.contains('install'));
 }
 
 /// Native XcodeGen project (RiseSync 등) — blueprint guidance applies.
@@ -2074,16 +2112,15 @@ bool failureLogLooksLikeNativeXcodegenProject(String logText) {
 /// Not a code bug — the installed build is the wrong mode for standalone
 /// use. Fix: rebuild/install **release** (or `flutter run --profile` while
 /// attached) instead of a bare `flutter build ios --debug` artifact.
-bool failureLogLooksLikeStandaloneDebugFlutterEngineLaunchFail(
-  String logText,
-) {
+bool failureLogLooksLikeStandaloneDebugFlutterEngineLaunchFail(String logText) {
   final String t = logText;
   final bool engineDebugRefusal = t.contains(
     'Cannot create a FlutterEngine instance in debug mode without Flutter '
     'tooling or Xcode',
   );
-  final bool sandboxDebugDeny =
-      t.contains('System Policy: launchd(1) deny(1) system-debug children');
+  final bool sandboxDebugDeny = t.contains(
+    'System Policy: launchd(1) deny(1) system-debug children',
+  );
   return engineDebugRefusal || sandboxDebugDeny;
 }
 
@@ -2109,7 +2146,8 @@ bool failureLogLooksLikeFlutterToolCrashDeletionRace(String logText) {
 /// HealthKit/HomeKit provisioning on a dev cert — suggest test entitlements.
 bool failureLogLooksLikeNativeEntitlementProvisioningBlock(String logText) {
   final String t = logText;
-  if (!t.contains('Provisioning profile') && !t.contains('provisioning profile')) {
+  if (!t.contains('Provisioning profile') &&
+      !t.contains('provisioning profile')) {
     return false;
   }
   return t.contains('HealthKit') ||

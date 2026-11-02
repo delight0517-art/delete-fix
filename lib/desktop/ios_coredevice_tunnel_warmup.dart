@@ -292,7 +292,7 @@ _df_try_ios_deploy_install() {
   echo "▌   (iPhone 연결됐어도 CoreDevice DDI 터널이 꺼져 있으면 이 경로가 필요)"
   echo "▌   ios-deploy: $_bin · UDID: $_udid"
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  "$_bin" --id "$_udid" --bundle "$_app" --no-wifi 2>&1 | tee -a "$DF_INSTALL_LOG"
+  "$_bin" --id "$_udid" --bundle "$_app" 2>&1 | tee -a "$DF_INSTALL_LOG"
   local _rc="${PIPESTATUS[0]}"
   if /usr/bin/grep -q 'InstallComplete' "$DF_INSTALL_LOG" 2>/dev/null; then
     echo "▌ ✓ ios-deploy InstallComplete — 설치 성공 (launch 단계는 devicectl 로 이어짐)"

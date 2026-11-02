@@ -34,12 +34,12 @@ Error (Xcode): Provisioning profile "iOS Team Provisioning Profile: *" doesn't i
 \t\t\tCODE_SIGN_STYLE = Manual;
 \t\t};
 ''';
-    final String out = IosEntitlementProvisioningFix
-        .injectTeamOnAllBundleTargetsForTest(
-      pbx,
-      developmentTeam: 'V3J8MR637G',
-    );
-    expect(out, contains('DEVELOPMENT_TEAM = V3J8MR637G'));
+    final String out =
+        IosEntitlementProvisioningFix.injectTeamOnAllBundleTargetsForTest(
+          pbx,
+          developmentTeam: 'A1B2C3D4E5',
+        );
+    expect(out, contains('DEVELOPMENT_TEAM = A1B2C3D4E5'));
     expect(out, contains('CODE_SIGN_STYLE = Automatic'));
   });
 
@@ -67,7 +67,10 @@ Error (Xcode): Provisioning profile "iOS Team Provisioning Profile: *" doesn't i
   });
 
   test('detects TimeSensitive provisioning mismatch', () {
-    expect(failureLogLooksLikeTimeSensitiveProvisioningMismatch(plaLog), isTrue);
+    expect(
+      failureLogLooksLikeTimeSensitiveProvisioningMismatch(plaLog),
+      isTrue,
+    );
   });
 
   test('umbrella matcher catches PLA+HomeKit+TimeSensitive log', () {
@@ -82,7 +85,10 @@ Error (Xcode): Provisioning profile "iOS Team Provisioning Profile: *" doesn't i
     final String src = IosEntitlementProvisioningFix.pythonAutofixSource;
     expect(src, contains('PLA Update available'));
     expect(src, contains("doesn't include the HomeKit capability"));
-    expect(src, contains("doesn't include the Time Sensitive Notifications capability"));
+    expect(
+      src,
+      contains("doesn't include the Time Sensitive Notifications capability"),
+    );
     expect(src, contains('PLA_BLOCKED_KEYS'));
     expect(src, contains('strip_pla_blocked_keys'));
     expect(src, contains('ALARMKIT_KEY'));
@@ -105,10 +111,7 @@ Error (Xcode): Entitlement com.apple.developer.alarmkit not found and this is no
 -module-can-import-version AlarmKit 2303.5.3 1.0.0
 ** BUILD FAILED **
 ''';
-    expect(
-      failureLogLooksLikeAlarmKitEntitlementMismatch(compileLog),
-      isFalse,
-    );
+    expect(failureLogLooksLikeAlarmKitEntitlementMismatch(compileLog), isFalse);
     expect(
       failureLogLooksLikeIosEntitlementProvisioningMismatch(compileLog),
       isFalse,

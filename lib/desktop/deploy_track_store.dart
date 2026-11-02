@@ -95,16 +95,14 @@ class DeployTrackRecord {
       platform: platform,
       bundleId: bundleId,
       localVersionLabel: localVersionLabel ?? this.localVersionLabel,
-      lastSourceModifiedAt:
-          lastSourceModifiedAt ?? this.lastSourceModifiedAt,
+      lastSourceModifiedAt: lastSourceModifiedAt ?? this.lastSourceModifiedAt,
       lastDeployAt: lastDeployAt ?? this.lastDeployAt,
       lastDeployedVersionLabel:
           lastDeployedVersionLabel ?? this.lastDeployedVersionLabel,
       lastDeploySuccess: lastDeploySuccess ?? this.lastDeploySuccess,
       lastRouteLabel: lastRouteLabel ?? this.lastRouteLabel,
       excludedFromBacklog: excludedFromBacklog ?? this.excludedFromBacklog,
-      installAsSeparateApp:
-          installAsSeparateApp ?? this.installAsSeparateApp,
+      installAsSeparateApp: installAsSeparateApp ?? this.installAsSeparateApp,
       siblingBundleSuffix: clearSibling
           ? null
           : (siblingBundleSuffix ?? this.siblingBundleSuffix),
@@ -116,19 +114,19 @@ class DeployTrackRecord {
   }
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'bundleId': bundleId,
-        'localVersionLabel': localVersionLabel,
-        'lastSourceModifiedAt': lastSourceModifiedAt?.toIso8601String(),
-        'lastDeployAt': lastDeployAt?.toIso8601String(),
-        'lastDeployedVersionLabel': lastDeployedVersionLabel,
-        'lastDeploySuccess': lastDeploySuccess,
-        'lastRouteLabel': lastRouteLabel,
-        'excludedFromBacklog': excludedFromBacklog,
-        'installAsSeparateApp': installAsSeparateApp,
-        'siblingBundleSuffix': siblingBundleSuffix,
-        if (backlogSelected != null) 'backlogSelected': backlogSelected,
-        if (lastBuiltGitRef != null) 'lastBuiltGitRef': lastBuiltGitRef,
-      };
+    'bundleId': bundleId,
+    'localVersionLabel': localVersionLabel,
+    'lastSourceModifiedAt': lastSourceModifiedAt?.toIso8601String(),
+    'lastDeployAt': lastDeployAt?.toIso8601String(),
+    'lastDeployedVersionLabel': lastDeployedVersionLabel,
+    'lastDeploySuccess': lastDeploySuccess,
+    'lastRouteLabel': lastRouteLabel,
+    'excludedFromBacklog': excludedFromBacklog,
+    'installAsSeparateApp': installAsSeparateApp,
+    'siblingBundleSuffix': siblingBundleSuffix,
+    if (backlogSelected != null) 'backlogSelected': backlogSelected,
+    if (lastBuiltGitRef != null) 'lastBuiltGitRef': lastBuiltGitRef,
+  };
 
   static DeployTrackRecord fromJson({
     required String projectRoot,
@@ -145,11 +143,9 @@ class DeployTrackRecord {
       platform: platform,
       bundleId: json['bundleId'] as String?,
       localVersionLabel: json['localVersionLabel'] as String?,
-      lastSourceModifiedAt:
-          parseAt(json['lastSourceModifiedAt'] as String?),
+      lastSourceModifiedAt: parseAt(json['lastSourceModifiedAt'] as String?),
       lastDeployAt: parseAt(json['lastDeployAt'] as String?),
-      lastDeployedVersionLabel:
-          json['lastDeployedVersionLabel'] as String?,
+      lastDeployedVersionLabel: json['lastDeployedVersionLabel'] as String?,
       lastDeploySuccess: json['lastDeploySuccess'] == true,
       lastRouteLabel: json['lastRouteLabel'] as String?,
       excludedFromBacklog: json['excludedFromBacklog'] == true,
@@ -165,6 +161,7 @@ class DeployTrackRecord {
 enum DeployBacklogReason {
   neverDeployed('아직 이 기기/경로에 배포한 기록 없음'),
   versionMismatch('소스 버전 ≠ 마지막 배포/폰 버전'),
+  sourceBehindDevice('소스 버전이 설치된 iPhone보다 낮아 자동 업데이트를 차단함'),
   sourceNewer('소스 수정 후 아직 재배포 안 함'),
   gitChanged('마지막 빌드 이후 git 커밋이 바뀜'),
   exportMissing('Android APK 복사본 없음/오래됨'),
@@ -223,15 +220,52 @@ class DeployBacklogEntry {
   /// 한눈에 구분). null이면 "변경 없음"(칩을 아예 안 보여줘도 됨).
   ///
   /// - 신규: 한 번도 성공 배포한 적 없음.
-  /// - 업데이트 있음: 배포는 됐지만 git HEAD가 바뀌었거나(가장 확실한 신호),
-  ///   버전 라벨이 다르거나, 소스 파일이 마지막 배포보다 최신.
+  /// Installed rows with source changes are the installed update targets.
+  bool get sourceVersionNewerThanDevice =>
+      compareDeployVersions(localVersion, deviceVersion) > 0;
+
+  /// A connected-device update must never install an older source over the
+  /// app already on the phone. Keep this state explicit so the automatic
+  /// updater can explain why it skipped the entry instead of silently treating
+  /// the device as checked.
+  bool get sourceVersionBehindDevice =>
+      platform == DeployPlatform.iphone &&
+      deviceVersion != null &&
+      isComparableDeployVersion(localVersion) &&
+      isComparableDeployVersion(deviceVersion) &&
+      compareDeployVersions(localVersion, deviceVersion) < 0;
+
+  bool get hasConfirmedUpdate =>
+      sourceVersionNewerThanDevice ||
+      reasons.contains(DeployBacklogReason.gitChanged) ||
+      reasons.contains(DeployBacklogReason.sourceNewer);
+
+  bool get shouldAutoUpdateInstalledIphone =>
+      platform == DeployPlatform.iphone &&
+      deviceVersion != null &&
+      isComparableDeployVersion(localVersion) &&
+      isComparableDeployVersion(deviceVersion) &&
+      compareDeployVersions(localVersion, deviceVersion) >= 0 &&
+      hasConfirmedUpdate;
+
   String? get changeBadgeKo {
     if (excluded) return null;
-    if (reasons.contains(DeployBacklogReason.neverDeployed)) return '신규';
-    if (reasons.contains(DeployBacklogReason.gitChanged) ||
-        reasons.contains(DeployBacklogReason.versionMismatch) ||
-        reasons.contains(DeployBacklogReason.sourceNewer)) {
+    if (sourceVersionBehindDevice) return '소스 낮음 · 업데이트 차단';
+    if (reasons.contains(DeployBacklogReason.neverDeployed)) {
+      if (platform == DeployPlatform.iphone && deviceVersion != null) {
+        return sourceVersionNewerThanDevice ? '설치됨 · 업데이트 대상' : '설치됨 · 기준 없음';
+      }
+      return '신규';
+    }
+    if (hasConfirmedUpdate) {
+      if (platform == DeployPlatform.iphone) {
+        return deviceVersion == null ? '업데이트 필요 · 미설치' : '설치됨 · 업데이트 대상';
+      }
       return '업데이트 있음';
+    }
+    if (reasons.contains(DeployBacklogReason.versionMismatch) &&
+        platform == DeployPlatform.iphone) {
+      return '기기 버전이 더 높음';
     }
     return null;
   }
@@ -261,51 +295,17 @@ class DeployBacklogEntry {
   }
 
   String get reasonsKo {
-    if (reasons.isEmpty) return DeployBacklogReason.upToDate.labelKo;
-    return reasons.map((DeployBacklogReason r) => r.labelKo).join(' · ');
+    final List<String> labels = reasons
+        .map((DeployBacklogReason r) => r.labelKo)
+        .toList();
+    if (sourceVersionBehindDevice) {
+      labels.add('자동 설치 보류: 소스 $localVersion < 기기 $deviceVersion');
+    }
+    if (labels.isEmpty) return DeployBacklogReason.upToDate.labelKo;
+    return labels.join(' · ');
   }
 }
 
-/// Persists deploy history and backlog preferences per project/platform.
-class DeployTrackStore extends ChangeNotifier {
-  DeployTrackStore._();
-  static final DeployTrackStore instance = DeployTrackStore._();
-
-  static const String _prefsKey = 'deletefix_deploy_track_v1';
-
-  final Map<String, DeployTrackRecord> _records = <String, DeployTrackRecord>{};
-  bool _loaded = false;
-
-  bool get loaded => _loaded;
-
-  static String recordKey(String projectRoot, DeployPlatform platform) {
-    String norm;
-    try {
-      norm = Directory(projectRoot.trim()).resolveSymbolicLinksSync();
-    } catch (_) {
-      norm = projectRoot.trim();
-    }
-    return '$norm|${platform.name}';
-  }
-
-  DeployTrackRecord? getRecord(String projectRoot, DeployPlatform platform) {
-    return _records[recordKey(projectRoot, platform)];
-  }
-
-  Future<void> load() async {
-    if (_loaded) return;
-    final SharedPreferences sp = await SharedPreferences.getInstance();
-    final String? raw = sp.getString(_prefsKey);
-    if (raw != null && raw.isNotEmpty) {
-      try {
-        final Map<String, dynamic> decoded =
-            jsonDecode(raw) as Map<String, dynamic>;
-        for (final MapEntry<String, dynamic> e in decoded.entries) {
-          final List<String> parts = e.key.split('|');
-          if (parts.length != 2) continue;
-          DeployPlatform? platform;
-          for (final DeployPlatform p in DeployPlatform.values) {
-            if (p.name == parts[1]) {
 int compareDeployVersions(String? local, String? device) {
   if (local == null || device == null) return 0;
   final RegExp pattern = RegExp(
@@ -353,6 +353,46 @@ bool isComparableDeployVersion(String? version) =>
     version != null &&
     RegExp(r'^v?\d+(?:\.\d+)*(?:-[^+]+)?(?:\+\d+)?$').hasMatch(version.trim());
 
+/// Persists deploy history and backlog preferences per project/platform.
+class DeployTrackStore extends ChangeNotifier {
+  DeployTrackStore._();
+  static final DeployTrackStore instance = DeployTrackStore._();
+
+  static const String _prefsKey = 'deletefix_deploy_track_v1';
+
+  final Map<String, DeployTrackRecord> _records = <String, DeployTrackRecord>{};
+  bool _loaded = false;
+
+  bool get loaded => _loaded;
+
+  static String recordKey(String projectRoot, DeployPlatform platform) {
+    String norm;
+    try {
+      norm = Directory(projectRoot.trim()).resolveSymbolicLinksSync();
+    } catch (_) {
+      norm = projectRoot.trim();
+    }
+    return '$norm|${platform.name}';
+  }
+
+  DeployTrackRecord? getRecord(String projectRoot, DeployPlatform platform) {
+    return _records[recordKey(projectRoot, platform)];
+  }
+
+  Future<void> load() async {
+    if (_loaded) return;
+    final SharedPreferences sp = await SharedPreferences.getInstance();
+    final String? raw = sp.getString(_prefsKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final Map<String, dynamic> decoded =
+            jsonDecode(raw) as Map<String, dynamic>;
+        for (final MapEntry<String, dynamic> e in decoded.entries) {
+          final List<String> parts = e.key.split('|');
+          if (parts.length != 2) continue;
+          DeployPlatform? platform;
+          for (final DeployPlatform p in DeployPlatform.values) {
+            if (p.name == parts[1]) {
               platform = p;
               break;
             }
@@ -365,7 +405,9 @@ bool isComparableDeployVersion(String? version) =>
             json: Map<String, Object?>.from(e.value as Map),
           );
         }
-      } catch (_) {/* ignore */}
+      } catch (_) {
+        /* ignore */
+      }
     }
     _loaded = true;
     notifyListeners();
@@ -385,22 +427,24 @@ bool isComparableDeployVersion(String? version) =>
     final DeployTrackRecord? prev = _records[key];
     // 성공 시 현재 git HEAD를 "이 시점까지 반영됨"으로 기록 — 다음 스캔에서
     // HEAD가 바뀌었는지로 "업데이트 있음"을 판단 (2026-08-13).
-    final String? gitRef = success ? await deployCurrentGitRef(projectRoot) : null;
-    _records[key] = (prev ??
-            DeployTrackRecord(
-              projectRoot: projectRoot,
-              platform: platform,
-            ))
-        .copyWith(
-      localVersionLabel: localVersionLabel,
-      lastSourceModifiedAt: sourceModifiedAt ?? prev?.lastSourceModifiedAt,
-      lastDeployAt: DateTime.now(),
-      lastDeployedVersionLabel:
-          success ? localVersionLabel : prev?.lastDeployedVersionLabel,
-      lastDeploySuccess: success,
-      lastRouteLabel: routeLabel,
-      lastBuiltGitRef: gitRef ?? prev?.lastBuiltGitRef,
-    );
+    final String? gitRef = success
+        ? await deployCurrentGitRef(projectRoot)
+        : null;
+    _records[key] =
+        (prev ??
+                DeployTrackRecord(projectRoot: projectRoot, platform: platform))
+            .copyWith(
+              localVersionLabel: localVersionLabel,
+              lastSourceModifiedAt:
+                  sourceModifiedAt ?? prev?.lastSourceModifiedAt,
+              lastDeployAt: DateTime.now(),
+              lastDeployedVersionLabel: success
+                  ? localVersionLabel
+                  : prev?.lastDeployedVersionLabel,
+              lastDeploySuccess: success,
+              lastRouteLabel: routeLabel,
+              lastBuiltGitRef: gitRef ?? prev?.lastBuiltGitRef,
+            );
     if (bundleId != null && bundleId.isNotEmpty) {
       _records[key] = DeployTrackRecord(
         projectRoot: _records[key]!.projectRoot,
@@ -433,15 +477,13 @@ bool isComparableDeployVersion(String? version) =>
     await load();
     final String key = recordKey(projectRoot, platform);
     final DeployTrackRecord? prev = _records[key];
-    _records[key] = (prev ??
-            DeployTrackRecord(
-              projectRoot: projectRoot,
-              platform: platform,
-            ))
-        .copyWith(
-      localVersionLabel: localVersionLabel,
-      lastSourceModifiedAt: sourceModifiedAt,
-    );
+    _records[key] =
+        (prev ??
+                DeployTrackRecord(projectRoot: projectRoot, platform: platform))
+            .copyWith(
+              localVersionLabel: localVersionLabel,
+              lastSourceModifiedAt: sourceModifiedAt,
+            );
     if (bundleId != null && bundleId.isNotEmpty) {
       _records[key] = DeployTrackRecord(
         projectRoot: _records[key]!.projectRoot,
@@ -480,12 +522,10 @@ bool isComparableDeployVersion(String? version) =>
     await load();
     final String key = recordKey(projectRoot, platform);
     final DeployTrackRecord? prev = _records[key];
-    _records[key] = (prev ??
-            DeployTrackRecord(
-              projectRoot: projectRoot,
-              platform: platform,
-            ))
-        .copyWith(backlogSelected: selected);
+    _records[key] =
+        (prev ??
+                DeployTrackRecord(projectRoot: projectRoot, platform: platform))
+            .copyWith(backlogSelected: selected);
     await _persist();
     notifyListeners();
   }
@@ -495,8 +535,7 @@ bool isComparableDeployVersion(String? version) =>
     var changed = false;
     for (final MapEntry<String, DeployTrackRecord> e in _records.entries) {
       if (!e.value.excludedFromBacklog) continue;
-      _records[e.key] =
-          e.value.copyWith(excludedFromBacklog: false);
+      _records[e.key] = e.value.copyWith(excludedFromBacklog: false);
       changed = true;
     }
     if (changed) {
@@ -513,12 +552,10 @@ bool isComparableDeployVersion(String? version) =>
     await load();
     final String key = recordKey(projectRoot, platform);
     final DeployTrackRecord? prev = _records[key];
-    _records[key] = (prev ??
-            DeployTrackRecord(
-              projectRoot: projectRoot,
-              platform: platform,
-            ))
-        .copyWith(excludedFromBacklog: excluded);
+    _records[key] =
+        (prev ??
+                DeployTrackRecord(projectRoot: projectRoot, platform: platform))
+            .copyWith(excludedFromBacklog: excluded);
     await _persist();
     notifyListeners();
   }
@@ -532,16 +569,14 @@ bool isComparableDeployVersion(String? version) =>
     await load();
     final String key = recordKey(projectRoot, platform);
     final DeployTrackRecord? prev = _records[key];
-    _records[key] = (prev ??
-            DeployTrackRecord(
-              projectRoot: projectRoot,
-              platform: platform,
-            ))
-        .copyWith(
-      installAsSeparateApp: separateApp,
-      siblingBundleSuffix: siblingSuffix,
-      clearSibling: siblingSuffix == null,
-    );
+    _records[key] =
+        (prev ??
+                DeployTrackRecord(projectRoot: projectRoot, platform: platform))
+            .copyWith(
+              installAsSeparateApp: separateApp,
+              siblingBundleSuffix: siblingSuffix,
+              clearSibling: siblingSuffix == null,
+            );
     await _persist();
     notifyListeners();
   }
@@ -585,7 +620,83 @@ Future<String> deployLocalVersionLabel(String projectRoot) async {
   final String? v = await readPubspecVersionLabel(projectRoot);
   if (v != null) return v;
   final String? web = await readPackageJsonVersionLabel(projectRoot);
-  return web ?? '?';
+  if (web != null) return web;
+  return await readNativeAppleVersionLabel(projectRoot) ?? '?';
+}
+
+/// Reads native Apple app versions from the same project metadata Xcode uses.
+/// XcodeGen projects often keep these in `project.yml`; plain Xcode projects
+/// keep them in `project.pbxproj`. RiseSync also maintains `version.json` as a
+/// shared release manifest.
+Future<String?> readNativeAppleVersionLabel(String projectRoot) async {
+  final File manifest = File('$projectRoot/version.json');
+  if (await manifest.exists()) {
+    try {
+      final Object? decoded = jsonDecode(await manifest.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        final Object? rawVersion = decoded['version'];
+        final Object? rawBuild = decoded['build'];
+        final String version = rawVersion?.toString().trim() ?? '';
+        final String build = rawBuild?.toString().trim() ?? '';
+        if (version.isNotEmpty && RegExp(r'^\d').hasMatch(version)) {
+          return build.isEmpty ? version : '$version+$build';
+        }
+      }
+    } on FormatException {
+      // Fall through to Xcode project settings.
+    } on FileSystemException {
+      // Fall through to Xcode project settings.
+    }
+  }
+
+  final List<File> settingsFiles = <File>[];
+  final File xcodegen = File('$projectRoot/project.yml');
+  if (await xcodegen.exists()) settingsFiles.add(xcodegen);
+  final Directory root = Directory(projectRoot);
+  if (await root.exists()) {
+    try {
+      await for (final FileSystemEntity entity in root.list(
+        followLinks: false,
+      )) {
+        if (entity is Directory && entity.path.endsWith('.xcodeproj')) {
+          final File pbxproj = File('${entity.path}/project.pbxproj');
+          if (await pbxproj.exists()) settingsFiles.add(pbxproj);
+        }
+      }
+    } on FileSystemException {
+      // An unreadable Xcode package should not hide metadata in another file.
+    }
+  }
+
+  String? marketingVersion;
+  String? buildNumber;
+  for (final File file in settingsFiles) {
+    try {
+      final String text = await file.readAsString();
+      marketingVersion ??= _readXcodeSetting(text, 'MARKETING_VERSION');
+      buildNumber ??= _readXcodeSetting(text, 'CURRENT_PROJECT_VERSION');
+    } on FileSystemException {
+      continue;
+    }
+  }
+  if (marketingVersion == null || !RegExp(r'^\d').hasMatch(marketingVersion)) {
+    return null;
+  }
+  final String build = buildNumber?.trim() ?? '';
+  if (build.isNotEmpty && RegExp(r'^\d+$').hasMatch(build)) {
+    return '$marketingVersion+$build';
+  }
+  return marketingVersion;
+}
+
+String? _readXcodeSetting(String text, String key) {
+  final RegExpMatch? match = RegExp(
+    r'^\s*' + RegExp.escape(key) + r'\s*[:=]\s*["\x27]?([^"\x27\s;#]+)',
+    multiLine: true,
+  ).firstMatch(text);
+  final String? value = match?.group(1)?.trim();
+  if (value == null || value.isEmpty || value.startsWith(r'$(')) return null;
+  return value;
 }
 
 /// git `HEAD` (short/full hash) — null if not a git repo or `git` fails.
@@ -597,11 +708,10 @@ Future<String?> deployCurrentGitRef(String projectRoot) async {
       // 하위 폴더가 모노레포의 일부일 수 있음 — git rev-parse가 상위 저장소도
       // 찾아주므로 .git 부재만으로 단정하지 않고 실제로 시도해본다.
     }
-    final ProcessResult r = await Process.run(
-      'git',
-      <String>['rev-parse', 'HEAD'],
-      workingDirectory: projectRoot,
-    );
+    final ProcessResult r = await Process.run('git', <String>[
+      'rev-parse',
+      'HEAD',
+    ], workingDirectory: projectRoot);
     if (r.exitCode != 0) return null;
     final String ref = r.stdout.toString().trim();
     return ref.isEmpty ? null : ref;
@@ -616,6 +726,8 @@ Future<DateTime?> deploySourceModifiedAt(String projectRoot) async {
     'pubspec.yaml',
     'package.json',
     'package-lock.json',
+    'version.json',
+    'project.yml',
   ]) {
     final File f = File('$projectRoot/$rel');
     if (!await f.exists()) continue;

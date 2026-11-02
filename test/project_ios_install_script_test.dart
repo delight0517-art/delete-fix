@@ -18,7 +18,10 @@ void main() {
 ▌ Delete Fix · 빌드 실패 자동 진단 (exit 1)
 ▌ Delete Fix · 자동 수리할 수 있는 패턴을 찾지 못했어요.
 ''';
-    expect(failureLogLooksLikeTerminalBuildExitedBeforeFlutterBuild(log), isTrue);
+    expect(
+      failureLogLooksLikeTerminalBuildExitedBeforeFlutterBuild(log),
+      isTrue,
+    );
     expect(IosProfileDevFastPath.matchesFailureLog(log), isTrue);
   });
 
@@ -40,7 +43,9 @@ Failed to build iOS app
     );
     expect(
       bundle.bashBody,
-      contains("/bin/bash 'tool/install_iphone.sh' 'FF688590-6923-5264-8C92-DEA3F99775A5'"),
+      contains(
+        "/bin/bash 'tool/install_iphone.sh' 'FF688590-6923-5264-8C92-DEA3F99775A5'",
+      ),
     );
     expect(bundle.bashBody, contains('export DEVICE='));
   });
@@ -61,4 +66,27 @@ flutter build ios --profile
       isFalse,
     );
   });
+
+  test(
+    'dirty release source guard is reported separately from install failure',
+    () {
+      const String log = '''
+▶ Delete Fix · 프로젝트 설치 스크립트 (tool/install_iphone.sh)
+Release source must be committed; untracked/modified source found:
+M lib/example.dart
+''';
+      expect(
+        failureLogLooksLikeProjectInstallBlockedByDirtySource(log),
+        isTrue,
+      );
+      expect(failureLogLooksLikeProjectInstallScriptEarlyFail(log), isFalse);
+      expect(
+        failureLogLooksLikeProjectInstallBlockedByDirtySource('''
+▶ Delete Fix · 프로젝트 설치 스크립트 (tool/install_iphone.sh)
+flutter build ios --profile
+'''),
+        isFalse,
+      );
+    },
+  );
 }

@@ -10,7 +10,7 @@ import 'silent_log.dart';
 class IosDeployDeviceResolver {
   IosDeployDeviceResolver._();
 
-  /// live tab → per-project memory → global memory → devicectl list (USB paired).
+  /// live tab → currently connected USB/Wi-Fi device → saved fallback.
   static Future<IosDeployDevicePick?> resolve({
     String? liveDeviceId,
     String? liveDeviceName,
@@ -32,6 +32,7 @@ class IosDeployDeviceResolver {
     }
 
     final String? live = liveDeviceId?.trim();
+    final String root = (projectRoot ?? '').trim();
     if (live != null && live.isNotEmpty) {
       return IosDeployDevicePick(
         deviceId: live,
@@ -40,31 +41,8 @@ class IosDeployDeviceResolver {
       );
     }
 
-    final String root = (projectRoot ?? '').trim();
-    if (root.isNotEmpty) {
-      final LastKnownIphoneRecord? perProject =
-          await LastKnownIphonePerProject.get(root);
-      if (perProject != null) {
-        return IosDeployDevicePick(
-          deviceId: perProject.deviceId,
-          deviceName: perProject.deviceName,
-          source: IosDeployDeviceSource.rememberedProject,
-          rememberedSummaryKo: perProject.oneLineKo(),
-        );
-      }
-    }
-
-    final LastKnownIphoneRecord? global =
-        await LastKnownIphonePerProject.globalMostRecent();
-    if (global != null) {
-      return IosDeployDevicePick(
-        deviceId: global.deviceId,
-        deviceName: global.deviceName,
-        source: IosDeployDeviceSource.rememberedGlobal,
-        rememberedSummaryKo: global.oneLineKo(),
-      );
-    }
-
+    // Always refresh CoreDevice before trusting a saved UUID. Saved devices
+    // may have moved from USB to Wi-Fi, or a different phone may now be live.
     final CoreDeviceUuidPick? listed = await CoreDeviceUuidResolver.pickBest();
     if (listed != null) {
       unawaited(
@@ -94,6 +72,30 @@ class IosDeployDeviceResolver {
         source: IosDeployDeviceSource.devicectlListed,
         tunnelConnected: listed.tunnelConnected,
         rememberedSummaryKo: listed.logLineKo(),
+      );
+    }
+
+    if (root.isNotEmpty) {
+      final LastKnownIphoneRecord? perProject =
+          await LastKnownIphonePerProject.get(root);
+      if (perProject != null) {
+        return IosDeployDevicePick(
+          deviceId: perProject.deviceId,
+          deviceName: perProject.deviceName,
+          source: IosDeployDeviceSource.rememberedProject,
+          rememberedSummaryKo: perProject.oneLineKo(),
+        );
+      }
+    }
+
+    final LastKnownIphoneRecord? global =
+        await LastKnownIphonePerProject.globalMostRecent();
+    if (global != null) {
+      return IosDeployDevicePick(
+        deviceId: global.deviceId,
+        deviceName: global.deviceName,
+        source: IosDeployDeviceSource.rememberedGlobal,
+        rememberedSummaryKo: global.oneLineKo(),
       );
     }
 

@@ -30,16 +30,15 @@ class AppIconAuditResult {
         ok: ok,
         problems: problems,
         checkedAt: checkedAt,
-        placeholderGenerated:
-            placeholderGenerated ?? this.placeholderGenerated,
+        placeholderGenerated: placeholderGenerated ?? this.placeholderGenerated,
       );
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'ok': ok,
-        'problems': problems,
-        'checkedAt': checkedAt.toIso8601String(),
-        'placeholderGenerated': placeholderGenerated,
-      };
+    'ok': ok,
+    'problems': problems,
+    'checkedAt': checkedAt.toIso8601String(),
+    'placeholderGenerated': placeholderGenerated,
+  };
 
   static AppIconAuditResult fromJson(
     String projectRoot,
@@ -51,17 +50,17 @@ class AppIconAuditResult {
       problems: (json['problems'] as List<dynamic>? ?? <dynamic>[])
           .map((Object? e) => e.toString())
           .toList(),
-      checkedAt: DateTime.tryParse(json['checkedAt'] as String? ?? '') ??
+      checkedAt:
+          DateTime.tryParse(json['checkedAt'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),
       placeholderGenerated: json['placeholderGenerated'] == true,
     );
   }
 }
 
-/// Delete Fix 내부 "아이콘 전체 점검" — 순수 로컬 스크립트만 감싸는 얇은
-/// 서비스(2026-08-13). API 호출 없음:
-///  - `scripts/check_app_icon.sh` (bash+python3, 파일 존재 여부만 검사)
-///  - `scripts/generate_placeholder_icon.py` (Pillow, 로컬 자리표시자 생성)
+/// Delete Fix "아이콘 전체 점검"은 로컬 스크립트만 실행한다. API 호출 없음:
+///  - check_app_icon.sh (bash+python3, 파일 존재 여부만 검사)
+///  - generate_placeholder_icon.py (Pillow, 로컬 자리표시자 생성)
 ///
 /// 결과는 프로젝트별로 캐싱 — 매 화면 렌더마다 스크립트를 다시 돌리지 않고,
 /// "아이콘 전체 점검" 버튼을 눌렀을 때만 실제로 재검사한다(사용자 지침:
@@ -71,9 +70,14 @@ class AppIconAuditService extends ChangeNotifier {
   static final AppIconAuditService instance = AppIconAuditService._();
 
   static const String _prefsKey = 'delete_fix_app_icon_audit_v1';
-  static const String _scriptsDir = '/Users/rogan/Desktop/appDev/scripts';
+  // shortcut: helper scripts default to the existing local folder; set
+  // DELETE_FIX_ICON_SCRIPTS when they live elsewhere.
+  static String get _scriptsDir =>
+      Platform.environment['DELETE_FIX_ICON_SCRIPTS'] ??
+      '${Platform.environment['HOME'] ?? ''}/Desktop/appDev/scripts';
 
-  final Map<String, AppIconAuditResult> _results = <String, AppIconAuditResult>{};
+  final Map<String, AppIconAuditResult> _results =
+      <String, AppIconAuditResult>{};
   bool _loaded = false;
   bool _auditing = false;
 
@@ -88,11 +92,13 @@ class AppIconAuditService extends ChangeNotifier {
     }
   }
 
-  AppIconAuditResult? resultFor(String projectRoot) => _results[_key(projectRoot)];
+  AppIconAuditResult? resultFor(String projectRoot) =>
+      _results[_key(projectRoot)];
 
   int get missingCount =>
       _results.values.where((AppIconAuditResult r) => !r.ok).length;
-  int get okCount => _results.values.where((AppIconAuditResult r) => r.ok).length;
+  int get okCount =>
+      _results.values.where((AppIconAuditResult r) => r.ok).length;
 
   Future<void> load() async {
     if (_loaded) return;
@@ -109,7 +115,9 @@ class AppIconAuditService extends ChangeNotifier {
             Map<String, Object?>.from(e.value as Map),
           );
         }
-      } catch (_) {/* ignore */}
+      } catch (_) {
+        /* ignore */
+      }
     }
     _loaded = true;
     notifyListeners();
@@ -129,19 +137,19 @@ class AppIconAuditService extends ChangeNotifier {
     final String script = '$_scriptsDir/check_app_icon.sh';
     AppIconAuditResult result;
     try {
-      final ProcessResult r = await Process.run(
-        'bash',
-        <String>[script, projectRoot],
-      );
+      final ProcessResult r = await Process.run('bash', <String>[
+        script,
+        projectRoot,
+      ]);
       final String out = (r.stdout?.toString() ?? '').trim();
       final bool ok = r.exitCode == 0;
       final List<String> problems = ok
           ? <String>[]
           : out
-              .split('\n')
-              .map((String s) => s.trim())
-              .where((String s) => s.isNotEmpty)
-              .toList();
+                .split('\n')
+                .map((String s) => s.trim())
+                .where((String s) => s.isNotEmpty)
+                .toList();
       result = AppIconAuditResult(
         projectRoot: projectRoot,
         ok: ok,
@@ -188,17 +196,17 @@ class AppIconAuditService extends ChangeNotifier {
   }) async {
     final String script = '$_scriptsDir/generate_placeholder_icon.py';
     try {
-      final ProcessResult r = await Process.run(
-        'python3',
-        <String>[script, projectRoot, appName],
-      );
+      final ProcessResult r = await Process.run('python3', <String>[
+        script,
+        projectRoot,
+        appName,
+      ]);
       if (r.exitCode != 0) {
         return '자리표시자 생성 실패: ${r.stderr}';
       }
       final AppIconAuditResult? prev = _results[_key(projectRoot)];
       if (prev != null) {
-        _results[_key(projectRoot)] =
-            prev.copyWith(placeholderGenerated: true);
+        _results[_key(projectRoot)] = prev.copyWith(placeholderGenerated: true);
         await _persist();
         notifyListeners();
       }

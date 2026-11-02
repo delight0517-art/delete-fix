@@ -6,6 +6,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_icon_resolver.dart';
 import 'jobs.dart';
 import 'mac_build_terminal.dart';
 import 'terminal_only_build_policy.dart';
@@ -244,8 +245,8 @@ class _MacAppsTabState extends State<MacAppsTab> {
       matchesByBundlePath[a.bundlePath] = matches;
       if (matches.isNotEmpty) matchedCount++;
     }
-
     final List<MacApp> apps = _visibleApps(matchesByBundlePath);
+
     return DropTarget(
       onDragEntered: (_) => setState(() => _dragActive = true),
       onDragExited: (_) => setState(() => _dragActive = false),
@@ -984,6 +985,13 @@ class AllProjectsListState extends State<AllProjectsList> {
             a.rootPath.toLowerCase().compareTo(b.rootPath.toLowerCase()),
       );
     final List<FlutterProject> rows = _filtered(sorted);
+    // Computed once per build (not per row) — see `NameCollisionGroup` doc
+    // comment in duplicate_project_groups.dart for why this exists.
+    final Map<String, NameCollisionGroup> collisionByRoot =
+        <String, NameCollisionGroup>{
+          for (final NameCollisionGroup g in groupNameCollisions(sorted))
+            for (final FlutterProject m in g.members) m.rootPath: g,
+        };
     final bool forceExpanded = widget.onBuildFlutterOverride != null;
     final bool expanded = forceExpanded || _expanded;
     return DeleteFixCollapsibleCard(
@@ -1111,6 +1119,7 @@ class AllProjectsListState extends State<AllProjectsList> {
                   return ProjectRow(
                     key: ValueKey<String>(p.rootPath),
                     project: p,
+                    nameCollision: collisionByRoot[p.rootPath],
                     projectListMode: widget.projectListMode,
                     onBuildFlutterOverride: widget.onBuildFlutterOverride,
                     onTerminalBuildToPhone: widget.onTerminalBuildToPhone,
@@ -1154,10 +1163,19 @@ class ProjectRow extends StatefulWidget {
     this.busy = false,
     this.onRename,
     this.deviceName,
+    this.nameCollision,
   });
   final FlutterProject project;
   final SourceRootsProjectListMode projectListMode;
   final String? deviceName;
+
+  /// Non-null when another scanned project shares this project's display
+  /// name but lives at an unrelated path (see `duplicate_project_groups.dart`
+  /// → `NameCollisionGroup`, added 2026-09-13 after the "사계기록" mix-up:
+  /// an abandoned Xcode shell and the real Flutter app both showed the same
+  /// name with nothing distinguishing them). Always rendered when set — no
+  /// tap/toggle needed.
+  final NameCollisionGroup? nameCollision;
   final Future<void> Function(
     BuildContext context,
     FlutterProject project, {
@@ -1287,6 +1305,43 @@ class _ProjectRowState extends State<ProjectRow> {
       _editing = false;
       _renaming = false;
     });
+  }
+
+  /// Always-on warning row for name collisions — see [ProjectRow.nameCollision].
+  /// Rendered unconditionally right under the project name whenever another
+  /// scanned project shares it, so the user can't miss it by not clicking
+  /// anything (this was the whole point: the old "숨김 · 모두 보기" dedup
+  /// only handled path/bundle-id duplicates, not "same name, different
+  /// project" collisions).
+  Widget _nameCollisionBadge() {
+    final NameCollisionGroup? nc = widget.nameCollision;
+    if (nc == null) return const SizedBox.shrink();
+    final bool isStale = nc.likelyStale.any(
+      (FlutterProject m) => m.rootPath == widget.project.rootPath,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: isStale ? Colors.red.shade50 : Colors.orange.shade50,
+          border: Border.all(
+            color: isStale ? Colors.red.shade200 : Colors.orange.shade200,
+          ),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          isStale
+              ? '⚠️ 같은 이름의 다른 프로젝트 있음 · 이 폴더가 구버전일 수 있음 — 경로로 구분하세요'
+              : '⚠️ 같은 이름의 다른 프로젝트 ${nc.members.length - 1}개 더 있음 · 이 폴더가 최신',
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: isStale ? Colors.red.shade900 : Colors.orange.shade900,
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _nameWidget({required bool large}) {
@@ -1608,6 +1663,7 @@ class _ProjectRowState extends State<ProjectRow> {
                 );
               },
             ),
+            _nameCollisionBadge(),
             _nameWidget(large: true),
             const SizedBox(height: 2),
             Text(
@@ -1860,6 +1916,7 @@ class _ProjectRowState extends State<ProjectRow> {
                     );
                   },
                 ),
+                _nameCollisionBadge(),
                 _nameWidget(large: false),
                 SelectableText(
                   widget.project.rootPath,
@@ -2241,6 +2298,71 @@ class _RunningRow {
   final MacAppSourceMatch? match;
 }
 
+class _RunningAppIcon extends StatefulWidget {
+  const _RunningAppIcon({required this.app});
+
+  final RunningMacApp app;
+
+  @override
+  State<_RunningAppIcon> createState() => _RunningAppIconState();
+}
+
+class _RunningAppIconState extends State<_RunningAppIcon> {
+  late Future<ImageProvider?> _icon;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RunningAppIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app.bundlePath != widget.app.bundlePath) _load();
+  }
+
+  void _load() {
+    _icon = AppIconResolver.launcherImageForMacApp(
+      bundlePath: widget.app.bundlePath,
+      cacheKey: 'running_${widget.app.bundlePath}',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<ImageProvider?>(
+    future: _icon,
+    builder: (BuildContext context, AsyncSnapshot<ImageProvider?> snap) {
+      final ImageProvider? image = snap.data;
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(9),
+        child: image == null
+            ? Container(
+                width: 40,
+                height: 40,
+                color: Colors.green.shade50,
+                child: Icon(
+                  Icons.play_circle_fill_rounded,
+                  color: Colors.green.shade600,
+                  size: 24,
+                ),
+              )
+            : Image(
+                image: image,
+                width: 40,
+                height: 40,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => Icon(
+                  Icons.play_circle_fill_rounded,
+                  color: Colors.green.shade600,
+                  size: 24,
+                ),
+              ),
+      );
+    },
+  );
+}
+
 class _RunningAppCard extends StatelessWidget {
   const _RunningAppCard({required this.row, required this.onAdoptIntoScan});
   final _RunningRow row;
@@ -2267,11 +2389,7 @@ class _RunningAppCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Icon(
-                Icons.play_circle_fill_rounded,
-                color: Colors.green.shade600,
-                size: 20,
-              ),
+              _RunningAppIcon(app: r),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(

@@ -48,6 +48,6 @@ esac
 echo ""
 echo "▶ 첫 사용 예시:"
 echo "  df-deploy doctor                                   # 진단"
-echo "  df-deploy add /Users/rogan/Desktop/appDev/.../isle # 프로젝트 등록"
+echo "  df-deploy add /path/to/flutter/project                 # 프로젝트 등록"
 echo "  df-deploy ls                                       # 등록된 목록"
 echo "  df-deploy isle                                     # 배포"
