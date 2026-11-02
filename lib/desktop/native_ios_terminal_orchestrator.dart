@@ -5,6 +5,7 @@ import 'ios_device_rebuild_history.dart';
 import 'ios_entitlement_provisioning_fix.dart';
 import 'ios_install_stall_guard.dart';
 import 'ios_install_route_memory.dart';
+import 'ios_install_version_floor.dart';
 import 'ios_manual_terminal_recipe.dart';
 import 'ios_native_dep_tier.dart';
 import 'ios_preserve_app_data.dart';
@@ -395,6 +396,9 @@ fi
 echo "▌ 빌드 결과: \$APP"
 echo ""
 DF_DEVICE_ID=$qDev
+DF_TARGET_BUNDLE=${_shellQuote(bundleIdentifier)}
+${IosInstallVersionFloor.bashHelperBlock()}
+_df_ios_install_version_floor "\$APP" "\$DF_DEVICE_ID" "\$DF_TARGET_BUNDLE" || exit 1
 DF_INSTALL_LOG="\$(mktemp -t df_native_install.XXXXXX)"
 export DELETEFIX_INSTALL_TIMEOUT=$installTimeoutSeconds
 export DELETEFIX_INSTALL_STALL_SEC="\${DELETEFIX_INSTALL_STALL_SEC:-\${DF_IR_STALL_SWITCH_SEC:-60}}"

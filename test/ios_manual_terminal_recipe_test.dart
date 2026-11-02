@@ -46,6 +46,16 @@ void main() {
     expect(recipe, contains('DELETEFIX_PRESERVE_APP_DATA'));
     expect(recipe, contains('devicectl device copy from'));
     expect(recipe, contains('devicectl device copy to'));
+    expect(
+      recipe,
+      contains(
+        r'_df_ios_install_version_floor "$DF_APP" "$DF_DEVICE_ID" "$DF_TARGET_BUNDLE" || exit 1',
+      ),
+    );
+    expect(
+      recipe.indexOf(r'_df_ios_install_version_floor "$DF_APP"'),
+      lessThan(recipe.indexOf('# --- install A: flutter install')),
+    );
     final int backupAt = recipe.indexOf('\n_df_preserve_backup_maybe\n');
     expect(backupAt, greaterThanOrEqualTo(0), reason: 'backup maybe must be present when opt-in');
 

@@ -1,3 +1,5 @@
+import 'ios_install_version_floor.dart';
+
 /// Shell snippets appended after native `xcodebuild` in Mac Terminal scripts.
 abstract final class NativeTerminalPostBuild {
   NativeTerminalPostBuild._();
@@ -6,7 +8,8 @@ abstract final class NativeTerminalPostBuild {
 
   /// Before `open` on Mac, refuse iOS `.app` bundles (Release-iphoneos /
   /// LSRequiresIPhoneOS) and optionally try devicectl install.
-  static const String _shellRejectIosAppOnMacOpen = r'''
+  static final String _shellRejectIosAppOnMacOpen =
+      IosInstallVersionFloor.bashHelperBlock() + r'''
 # === Delete Fix · iOS .app 을 Mac open 으로 열지 않음 ===
 deletefix_app_is_ios_only() {
   [[ "$DF_APP" == *Release-iphoneos* ]] && return 0
@@ -32,6 +35,7 @@ deletefix_try_install_ios_app_to_phone() {
     echo "▌ 산출물 경로: $DF_APP"
     return 1
   fi
+  _df_ios_install_version_floor "$DF_APP" "$DF_DEV" "$DF_BUNDLE" || return 1
   echo "▌ 연결 기기 UUID: $DF_DEV — devicectl 설치 시도…"
   set +e
   xcrun devicectl device install app --device "$DF_DEV" "$DF_APP" 2>&1
@@ -225,6 +229,8 @@ if [[ -z "\$DF_DEV" ]]; then
   echo "▌ 케이블·신뢰·개발자 모드 확인 후 Delete Fix → iPhone 탭 → 재설치."
   exit 0
 fi
+${IosInstallVersionFloor.bashHelperBlock()}
+_df_ios_install_version_floor "\$DF_APP" "\$DF_DEV" "\$DF_BUNDLE" || exit 1
 echo "▌ 연결 기기 UUID: \$DF_DEV — devicectl 설치 시도…"
 set +e
 xcrun devicectl device install app --device "\$DF_DEV" "\$DF_APP" 2>&1

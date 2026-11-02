@@ -5,6 +5,7 @@ import 'flutter_ios_native_assets_fix.dart';
 import 'ios_appex_duplicate_bundle_fix.dart';
 import 'ios_device_rebuild_history.dart';
 import 'ios_installed_build_probe.dart';
+import 'ios_install_version_floor.dart';
 import 'ios_install_framework_codesign_fix.dart';
 import 'ios_install_route_memory.dart';
 import 'ios_install_stall_guard.dart';
@@ -178,6 +179,7 @@ abstract final class IosManualTerminalRecipe {
     b.writeln(_postBuildVerifyBlock(
       qRunnerApp: qRunnerApp,
       targetBundle: bundle,
+      qDev: qDev,
     ));
     b.writeln('');
     b.writeln('# --- install A: flutter install (best-effort) ---');
@@ -296,6 +298,7 @@ abstract final class IosManualTerminalRecipe {
     b.writeln(_postBuildVerifyBlock(
       qRunnerApp: qRunnerApp,
       targetBundle: bundle,
+      qDev: qDev,
     ));
     b.writeln('');
     b.writeln('# --- install A: flutter install (best-effort) ---');

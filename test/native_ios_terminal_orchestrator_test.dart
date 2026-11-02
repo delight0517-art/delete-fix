@@ -37,6 +37,24 @@ void main() {
     expect(body, contains('_df_devicectl_launch_bounded'));
   });
 
+  test('version floor runs before native device installation', () {
+    final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
+      projectRoot: '/tmp/MyApp',
+      layout: NativeXcodeLayout(projectPath: '/tmp/MyApp/MyApp.xcodeproj'),
+      scheme: 'MyApp',
+      derivedDataPath: '/tmp/MyApp/build/DeleteFixNativeDerivedData',
+      coreDeviceUuid: 'DEVICE-UUID',
+      bundleIdentifier: 'com.example.myapp',
+    );
+
+    final int guard = body.indexOf(
+      r'_df_ios_install_version_floor "$APP" "$DF_DEVICE_ID" "$DF_TARGET_BUNDLE"',
+    );
+    final int install = body.indexOf('xcrun devicectl device install app');
+    expect(guard, greaterThanOrEqualTo(0));
+    expect(install, greaterThan(guard));
+  });
+
   test('compose bash self-heals stale parallelizeTargets YES at runtime', () {
     final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
       projectRoot: '/tmp/MyApp',
