@@ -123,13 +123,11 @@
 
 *마지막 업데이트: 2026-07-02 · Codex agent (iPhone식 편성도를 Android/Mac 탭으로 확장하는 피드백 반영)*
 
-### 2026-11-02 — scanner / launcher IPC 통합 상태
+### 2026-11-03 — canonical source consolidation readback
 
-- [x] Cancellable project/Mac-app scans integrated at ebf1b7c0c6fe768e63ed94eafccb9521781f9849; focused tests 11/11 and scoped analyzer passed.
-- [x] Launcher IPC transport integrated at 6c601589dc573af728afa168469782f4e19b6c8b; only launcher_ipc.dart and the exact IPC binding hunk/imports in desktop_home.dart were committed; targeted analyzer passed.
-- [ ] AI chat callers and iPhone installation journey remain in the mixed dirty tree; review and integrate as a separate owned slice.
-- [ ] Preserve all remaining dirty status entries until each feature is mapped and reconciled; no broad staging.
-- [ ] No integrated app build/install/restart or iPhone runtime proof has been performed.
+- [x] The former mixed source state was consolidated in commit `77f3fe1` on `main`; that task recorded the full Flutter suite at 430 passed / 2 skipped. The iPhone install caller and candidate-selection flow are now present in `lib/ai/ai_chat_screen.dart` and `lib/desktop/launcher_ipc.dart`.
+- [x] The license text was committed separately as `d4a0f16`. Current canonical checkout is clean with one local `main` branch and one worktree; the former signed-candidate worktree path and PID 33239 are absent.
+- [ ] Physical iPhone installation journey and installed runtime remain unverified. No build, install, restart, or device operation was performed for this consolidation checkpoint.
 
 ### 2026-11-02 — Per-workload scan timing diagnostics
 
