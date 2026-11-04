@@ -298,6 +298,8 @@ except Exception:
     required String scriptKindKo,
     bool bodyRunsWithSetE = true,
     String? sentinelPath,
+    String? cancelPath,
+    String? pidFilePath,
     String completionHook = '',
     String successKoMessage = '빌드·설치가 완료됐어요. 이 창을 닫아도 됩니다.',
   }) {
@@ -306,6 +308,28 @@ except Exception:
     final String? sentinel = sentinelPath?.trim();
     final bool useSentinel = sentinel != null && sentinel.isNotEmpty;
     final String qSentinel = useSentinel ? _shellQuote(sentinel) : '';
+    final String? cancelMarker = cancelPath?.trim();
+    final bool useCancelMarker = cancelMarker != null && cancelMarker.isNotEmpty;
+    final String qCancelMarker =
+        useCancelMarker ? _shellQuote(cancelMarker) : '';
+    final String cancelInit = useCancelMarker
+        ? '''
+DELETEFIX_CANCEL_FILE=$qCancelMarker
+DELETEFIX_WAS_CANCELLED=0
+'''
+        : '''
+DELETEFIX_CANCEL_FILE=
+DELETEFIX_WAS_CANCELLED=0
+''';
+    final String? pidFile = pidFilePath?.trim();
+    final bool usePidFile = pidFile != null && pidFile.isNotEmpty;
+    final String qPidFile = usePidFile ? _shellQuote(pidFile) : '';
+    final String pidInit = usePidFile
+        ? '''
+DELETEFIX_PID_FILE=$qPidFile
+printf '%s\\n' "\$\$" > "\$DELETEFIX_PID_FILE"
+'''
+        : 'DELETEFIX_PID_FILE=\n';
     final String sentinelInit = useSentinel
         ? '''
 DELETEFIX_SENTINEL=$qSentinel
@@ -314,7 +338,9 @@ rm -f "\$DELETEFIX_SENTINEL"
         : '';
     final String sentinelFooter = useSentinel
         ? '''
-if [[ \$DELETEFIX_STATUS -eq 0 ]]; then
+if [[ \$DELETEFIX_WAS_CANCELLED -eq 1 ]]; then
+  echo "cancelled" > "\$DELETEFIX_SENTINEL"
+elif [[ \$DELETEFIX_STATUS -eq 0 ]]; then
   echo ""
   echo "✓ $successKoMessage"
   echo "success" > "\$DELETEFIX_SENTINEL"
@@ -351,6 +377,15 @@ fi
   fi''');
     }
 
+    if (useCancelMarker) {
+      if (pyTrapList.isNotEmpty) pyTrapList.write(' ');
+      pyTrapList.write('"\$DELETEFIX_CANCEL_FILE"');
+    }
+    if (usePidFile) {
+      if (pyTrapList.isNotEmpty) pyTrapList.write(' ');
+      pyTrapList.write('"\$DELETEFIX_PID_FILE"');
+    }
+
     final String setInsideRunner = bodyRunsWithSetE ? '  set -e\n' : '';
 
     return '''$preamble$setOptions
@@ -358,6 +393,8 @@ fi
 DELETEFIX_PROJECT_ROOT=$qRoot
 DELETEFIX_LOG=$qLog
 DELETEFIX_SWIFT_SOURCE_ERR=1
+$cancelInit
+$pidInit
 $sentinelInit
 ${pyBlocks.toString().trimRight()}
 
@@ -394,10 +431,19 @@ ${IosEntitlementProvisioningFix.bashManualStepsReportSnippet}
 ${ReceiveSharingIntentExtensionFix.bashReportSnippet}
 ${IosCoredeviceTunnelWarmup.bashInstallFailureReportSnippet}
 # First attempt — tee output to both the user's Terminal and the log.
-deletefix_run_build 2>&1 | _df_tee_ts_pipe "\$DELETEFIX_LOG"
-DELETEFIX_STATUS=\${PIPESTATUS[0]}
+if [[ -n \$DELETEFIX_CANCEL_FILE && -e \$DELETEFIX_CANCEL_FILE ]]; then
+  DELETEFIX_WAS_CANCELLED=1
+  DELETEFIX_STATUS=130
+else
+  deletefix_run_build 2>&1 | _df_tee_ts_pipe "\$DELETEFIX_LOG"
+  DELETEFIX_STATUS=\${PIPESTATUS[0]}
+fi
 
-if [[ \$DELETEFIX_STATUS -ne 0 ]] && deletefix_recover_install_success_exit; then
+if [[ -n \$DELETEFIX_CANCEL_FILE && -e \$DELETEFIX_CANCEL_FILE ]]; then
+  DELETEFIX_WAS_CANCELLED=1
+  DELETEFIX_STATUS=130
+  echo "▌ Delete Fix · 취소를 받아 이 작업을 종료합니다."
+elif [[ \$DELETEFIX_STATUS -ne 0 ]] && deletefix_recover_install_success_exit; then
   DELETEFIX_STATUS=0
 elif [[ \$DELETEFIX_STATUS -ne 0 ]]; then
   echo ""
@@ -442,11 +488,18 @@ elif [[ \$DELETEFIX_STATUS -ne 0 ]]; then
   fi
 fi
 
+if [[ -n \$DELETEFIX_CANCEL_FILE && -e \$DELETEFIX_CANCEL_FILE ]]; then
+  DELETEFIX_WAS_CANCELLED=1
+  DELETEFIX_STATUS=130
+fi
+
 $completionHook
 $sentinelFooter
 echo ""
 echo "✓ $scriptKindKo 종료 (exit \$DELETEFIX_STATUS)"
-read -r -p "Enter 키로 Terminal 창을 닫을 수 있어요…" _ || true
+if [[ \$DELETEFIX_WAS_CANCELLED -eq 0 && \$DELETEFIX_STATUS -eq 0 ]]; then
+  read -r -p "Enter 키로 Terminal 창을 닫을 수 있어요…" _ || true
+fi
 exit \$DELETEFIX_STATUS
 ''';
   }

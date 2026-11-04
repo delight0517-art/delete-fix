@@ -187,6 +187,8 @@ class ExternalTerminalRunner {
         '${projectName}__dfRun_${DateTime.now().microsecondsSinceEpoch}';
     final String scriptPath = _scriptPath(runStem);
     final String sentinelPath = _sentinelPath(runStem);
+    final String cancelPath = '${_cacheDir()}/term_build_$runStem.cancel';
+    final String pidFilePath = '${_cacheDir()}/term_build_$runStem.pid';
     final String logPath = logPathFor(runStem);
     final String metaPath = '${_cacheDir()}/term_build_$runStem.meta.json';
 
@@ -227,6 +229,11 @@ $siblingNote
 ${sanitizedBody.trimRight()}
 ''';
 
+    final File cancelMarker = File(cancelPath);
+    if (await cancelMarker.exists()) await cancelMarker.delete();
+    final File pidFile = File(pidFilePath);
+    if (await pidFile.exists()) await pidFile.delete();
+
     var script = GeneratedTerminalScriptValidator.healBeforeTerminalWrite(
       TerminalAutofixWrapper.compose(
         preamble: TerminalScriptHeader.bashPreamble(
@@ -243,6 +250,8 @@ ${sanitizedBody.trimRight()}
         scriptKindKo: 'iPhone 빌드·설치 (external Terminal)',
         bodyRunsWithSetE: true,
         sentinelPath: sentinelPath,
+        cancelPath: cancelPath,
+        pidFilePath: pidFilePath,
         completionHook: IosBuildInstallHistory.terminalFinishBlock(
           attemptId: attemptId,
           projectRoot: projectRoot,
@@ -385,6 +394,8 @@ exit 1
       projectName: projectName,
       scriptPath: scriptPath,
       sentinelPath: sentinelPath,
+      cancelPath: cancelPath,
+      pidFilePath: pidFilePath,
       logPath: logPath,
       metaPath: metaPath,
       routePlan: routePlan,
@@ -412,6 +423,8 @@ class ExternalTerminalJob {
     required this.projectName,
     required this.scriptPath,
     required this.sentinelPath,
+    required this.cancelPath,
+    required this.pidFilePath,
     required this.logPath,
     this.metaPath,
     this.routePlan,
@@ -422,6 +435,8 @@ class ExternalTerminalJob {
   final String projectName;
   final String scriptPath;
   final String sentinelPath;
+  final String cancelPath;
+  final String pidFilePath;
   final String logPath;
   final String? metaPath;
   final BuildRoutePlan? routePlan;
@@ -429,6 +444,93 @@ class ExternalTerminalJob {
   final DateTime? startedAt;
 
   int _readOffset = 0;
+
+  Future<void> requestCancel() async {
+    final File sentinel = File(sentinelPath);
+    if (await sentinel.exists()) return;
+    final File cancelMarker = File(cancelPath);
+    if (!await cancelMarker.exists()) {
+      await cancelMarker.writeAsString('cancel requested\n');
+    }
+
+    final File pidFile = File(pidFilePath);
+    if (!await pidFile.exists()) return;
+    final int? rootPid = int.tryParse((await pidFile.readAsString()).trim());
+    if (rootPid == null || rootPid <= 1) return;
+    final ProcessResult processList = await Process.run(
+      '/bin/ps',
+      <String>['-axo', 'pid=,ppid=,lstart=,command='],
+    );
+    if (processList.exitCode != 0) return;
+    final Map<int, ({int parent, String startedAt, String command})>
+        processes = <int, ({int parent, String startedAt, String command})>{};
+    for (final String line in processList.stdout.toString().split('\n')) {
+      final RegExpMatch? match = RegExp(
+        r'^\s*(\d+)\s+(\d+)\s+(\w+\s+\w+\s+\d+\s+[\d:]+\s+\d{4})\s+(.*)$',
+      ).firstMatch(line);
+      if (match == null) continue;
+      final int? pid = int.tryParse(match.group(1)!);
+      final int? parent = int.tryParse(match.group(2)!);
+      if (pid == null || parent == null) continue;
+      processes[pid] = (
+        parent: parent,
+        startedAt: match.group(3)!,
+        command: match.group(4)!,
+      );
+    }
+    final ({int parent, String startedAt, String command})? root =
+        processes[rootPid];
+    if (root == null || !root.command.contains(scriptPath)) return;
+
+    final List<int> processTree = <int>[];
+    void collect(int parentPid) {
+      for (final MapEntry<int,
+              ({int parent, String startedAt, String command})> entry
+          in processes.entries) {
+        if (entry.value.parent == parentPid) collect(entry.key);
+      }
+      if (processes.containsKey(parentPid)) processTree.add(parentPid);
+    }
+
+    collect(rootPid);
+    processTree.remove(rootPid);
+    if (processTree.isEmpty) return;
+    for (final int pid in processTree) {
+      if (await _processMatches(pid, processes[pid]!)) {
+        await Process.run('/bin/kill', <String>['-TERM', '$pid']);
+      }
+    }
+    for (int attempt = 0; attempt < 8; attempt++) {
+      final List<int> alive = <int>[];
+      for (final int pid in processTree) {
+        if (await _processMatches(pid, processes[pid]!)) alive.add(pid);
+      }
+      if (alive.isEmpty) return;
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    for (final int pid in processTree) {
+      if (await _processMatches(pid, processes[pid]!)) {
+        await Process.run('/bin/kill', <String>['-KILL', '$pid']);
+      }
+    }
+  }
+
+  Future<bool> _processMatches(
+    int pid,
+    ({int parent, String startedAt, String command}) expected,
+  ) async {
+    final ProcessResult result = await Process.run(
+      '/bin/ps',
+      <String>['-p', '$pid', '-o', 'lstart=,command='],
+    );
+    if (result.exitCode != 0) return false;
+    final RegExpMatch? match = RegExp(
+      r'^\s*(\w+\s+\w+\s+\d+\s+[\d:]+\s+\d{4})\s+(.*)$',
+    ).firstMatch(result.stdout.toString().trimRight());
+    return match != null &&
+        match.group(1) == expected.startedAt &&
+        match.group(2) == expected.command;
+  }
 
   /// New lines appended to [logPath] since the last call.
   Future<List<String>> readNewLogLines() async {
@@ -472,6 +574,9 @@ class ExternalTerminalJob {
       return (isDone: true, succeeded: true);
     }
     if (result == 'failed') {
+      return (isDone: true, succeeded: false);
+    }
+    if (result == 'cancelled') {
       return (isDone: true, succeeded: false);
     }
     return (isDone: false, succeeded: false);

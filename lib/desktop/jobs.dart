@@ -145,6 +145,7 @@ class Job extends ChangeNotifier {
   IosNativeDepTier? _iosNativeDepTier;
   bool _installQueueWait = false;
   bool _externalTerminalActive = false;
+  Future<void> Function()? _externalTerminalCancelHandler;
   String _externalTerminalPhase = 'Terminal 준비 중…';
   int _terminalDonePercent = 0;
   int _terminalRemainingPercent = 100;
@@ -407,6 +408,10 @@ class Job extends ChangeNotifier {
     }
   }
 
+  void bindExternalTerminalCancelHandler(Future<void> Function()? handler) {
+    _externalTerminalCancelHandler = handler;
+  }
+
   void appendLine(String line, {bool fromChild = false}) {
     final String stored = fromChild
         ? line
@@ -593,9 +598,17 @@ class Job extends ChangeNotifier {
     if (!isRunning) return;
     if (_externalTerminalActive) {
       appendLine(
-        '▌ 작업 창 연결 해제 — **Terminal.app 빌드는 계속** 실행 중입니다 '
-        '(취소 ≠ Terminal 중단). 로그는 Terminal 창 또는 캐시 term_build_*.log',
+        '▌ Terminal 작업에 정상 중단을 요청합니다. 이 작업의 빌드 프로세스만 정리합니다.',
       );
+      final Future<void> Function()? cancelTerminal =
+          _externalTerminalCancelHandler;
+      if (cancelTerminal != null) {
+        unawaited(
+          Future<void>.sync(cancelTerminal).catchError((Object _) {
+            appendLine('⚠ Terminal 정상 종료 요청을 기록하지 못했어요. Terminal 창을 확인해 주세요.');
+          }),
+        );
+      }
     }
     _cancelled = true;
     _installQueueWait = false;

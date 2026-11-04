@@ -418,6 +418,7 @@ class ExternalTerminalInstallQueue extends ChangeNotifier {
     );
 
     if (job.wasCancelled) {
+      await ext?.requestCancel();
       job.setExternalTerminalMonitor(active: false);
       return;
     }
@@ -456,6 +457,7 @@ class ExternalTerminalInstallQueue extends ChangeNotifier {
     }
 
     final ExternalTerminalJob terminalJob = ext;
+    job.bindExternalTerminalCancelHandler(terminalJob.requestCancel);
     Future<void> mirrorTick(ExternalTerminalTick tick) async {
       if (job.wasCancelled) return;
       ExternalTerminalLogMirror.mirrorLines(
@@ -467,22 +469,41 @@ class ExternalTerminalInstallQueue extends ChangeNotifier {
       );
     }
 
-    succeeded = await terminalJob.watchUntilDone(
-      initialTimeout: budget.terminalAppWaitBudget,
-      interval: lightHandoff
-          ? const Duration(seconds: 5)
-          : const Duration(milliseconds: 1500),
-      onTick: (ExternalTerminalTick tick) {
-        unawaited(mirrorTick(tick));
-      },
-      onExtend: job.appendLine,
-    );
+    try {
+      succeeded = await terminalJob.watchUntilDone(
+        initialTimeout: budget.terminalAppWaitBudget,
+        interval: lightHandoff
+            ? const Duration(seconds: 5)
+            : const Duration(milliseconds: 1500),
+        onTick: (ExternalTerminalTick tick) {
+          unawaited(mirrorTick(tick));
+        },
+        onExtend: job.appendLine,
+      );
+    } finally {
+      job.bindExternalTerminalCancelHandler(null);
+    }
 
     job.setExternalTerminalMonitor(active: false);
 
     if (job.wasCancelled) return;
 
     if (!succeeded) {
+      final ({bool isDone, bool succeeded}) terminalResult =
+          await terminalJob.pollSentinel();
+      if (!terminalResult.isDone) {
+        try {
+          await terminalJob.requestCancel();
+          job.appendLine(
+            '▌ 앱의 Terminal 대기 시간이 끝나 실행 여부를 확인할 수 없어 '
+            '해당 Terminal 스크립트에 정상 종료를 요청했어요.',
+          );
+        } catch (_) {
+          job.appendLine(
+            '⚠ Terminal 종료 요청을 기록하지 못했어요. 실행 상태를 확인해야 합니다.',
+          );
+        }
+      }
       final String fullLogEarly = await ext.readFullLog();
       final String joinedEarly = fullLogEarly.isNotEmpty
           ? fullLogEarly

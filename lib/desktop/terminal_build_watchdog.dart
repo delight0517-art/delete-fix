@@ -112,11 +112,59 @@ _df_watchdog_compile_active() {
 }
 
 _df_watchdog_kill_build_procs() {
-  echo "▌ Delete Fix self-heal · xcodebuild/swift-frontend 정리 중…"
-  /usr/bin/killall -TERM xcodebuild 2>/dev/null || true
-  /usr/bin/killall -TERM swift-frontend 2>/dev/null || true
-  /bin/sleep 2
-  /usr/bin/killall -9 xcodebuild swift-frontend 2>/dev/null || true
+  echo "▌ Delete Fix watchdog · 현재 Terminal 빌드 프로세스 트리 정리 중…"
+  _df_watchdog_stop_process_tree "\$1" 2
+}
+
+_df_watchdog_collect_process_tree() {
+  local _root="\$1" _expected_parent="\${2:-}" _child _record _parent _start _month _day _time _year _command
+  _record=\$(/usr/bin/ps -p "\$_root" -o ppid=,lstart=,command= 2>/dev/null) || return
+  read -r _parent _start _month _day _time _year _command <<< "\$_record"
+  [ -n "\$_parent" ] || return
+  if [ -n "\$_expected_parent" ] && [ "\$_parent" != "\$_expected_parent" ]; then return; fi
+  while IFS= read -r _child; do
+    [ -n "\$_child" ] || continue
+    _df_watchdog_collect_process_tree "\$_child" "\$_root"
+  done < <(/usr/bin/pgrep -P "\$_root" 2>/dev/null || true)
+  DF_WATCHDOG_TREE+=("\$_root")
+  DF_WATCHDOG_IDENTITIES+=("\$_start \$_month \$_day \$_time \$_year \$_command")
+}
+
+_df_watchdog_process_matches() {
+  local _pid="\$1" _expected="\$2" _record _parent _start _month _day _time _year _command
+  _record=\$(/usr/bin/ps -p "\$_pid" -o ppid=,lstart=,command= 2>/dev/null) || return 1
+  read -r _parent _start _month _day _time _year _command <<< "\$_record"
+  [ "\$_start \$_month \$_day \$_time \$_year \$_command" = "\$_expected" ]
+}
+
+_df_watchdog_stop_process_tree() {
+  local _root="\$1" _grace="\${2:-2}" _pid _remaining _index
+  local -a DF_WATCHDOG_TREE=() DF_WATCHDOG_IDENTITIES=()
+  _df_watchdog_collect_process_tree "\$_root"
+  for _index in "\${!DF_WATCHDOG_TREE[@]}"; do
+    _pid="\${DF_WATCHDOG_TREE[\$_index]}"
+    if _df_watchdog_process_matches "\$_pid" "\${DF_WATCHDOG_IDENTITIES[\$_index]}"; then
+      /bin/kill -TERM "\$_pid" 2>/dev/null || true
+    fi
+  done
+  _remaining="\$_grace"
+  while [ "\$_remaining" -gt 0 ]; do
+    local _alive=0
+    for _index in "\${!DF_WATCHDOG_TREE[@]}"; do
+      _pid="\${DF_WATCHDOG_TREE[\$_index]}"
+      if _df_watchdog_process_matches "\$_pid" "\${DF_WATCHDOG_IDENTITIES[\$_index]}"; then _alive=1; fi
+    done
+    [ "\$_alive" -eq 1 ] || break
+    /bin/sleep 1
+    \$_remaining=\$((\$_remaining - 1))
+  done
+  for _index in "\${!DF_WATCHDOG_TREE[@]}"; do
+    _pid="\${DF_WATCHDOG_TREE[\$_index]}"
+    if _df_watchdog_process_matches "\$_pid" "\${DF_WATCHDOG_IDENTITIES[\$_index]}"; then
+      echo "▌ 정상 종료에 응답하지 않은 해당 작업 PID \$_pid 에만 SIGKILL을 보냅니다."
+      /bin/kill -KILL "\$_pid" 2>/dev/null || true
+    fi
+  done
 }
 
 # Usage: df_run_with_build_watchdog LABEL LIVENESS_NEEDLE LOG_FILE -- command...
@@ -130,6 +178,7 @@ df_run_with_build_watchdog() {
   local _first_hb="\${DELETEFIX_WATCHDOG_FIRST_HB:-$firstHeartbeatSeconds}"
   local _hb="\${DELETEFIX_WATCHDOG_HEARTBEAT:-$heartbeatSeconds}"
   local _tick="\${DELETEFIX_WATCHDOG_TICK:-$tickSeconds}"
+  if [ -n "\${DELETEFIX_CANCEL_FILE:-}" ]; then _tick=2; fi
   if [ "\${DELETEFIX_WATCHDOG_APPEND:-0}" = "1" ]; then
     /usr/bin/touch "\$_log"
   else
@@ -143,6 +192,12 @@ df_run_with_build_watchdog() {
   _did_first=0
   while /bin/kill -0 "\$_pid" 2>/dev/null; do
     /bin/sleep "\$_tick"
+    if [ -n "\${DELETEFIX_CANCEL_FILE:-}" ] && [ -e "\$DELETEFIX_CANCEL_FILE" ]; then
+      echo "▌ Delete Fix · 취소 신호 수신 — 빌드 중인 Terminal 작업만 정상 종료합니다."
+      _df_watchdog_stop_process_tree "\$_pid" 8
+      wait "\$_pid" 2>/dev/null || true
+      return 130
+    fi
     _now=\$(/bin/date +%s)
     _mtime=\$(/usr/bin/stat -f %m "\$_log" 2>/dev/null || echo "\$_last_out")
     if [ "\$_mtime" -gt "\$_last_out" ]; then _last_out=\$_mtime; fi
@@ -161,8 +216,7 @@ df_run_with_build_watchdog() {
       echo "▌ Delete Fix watchdog · hang 감지 (\${_silent}초 출력 없음 + 이 빌드 컴파일 CPU 거의 없음)"
       echo "▌ \$_label — 빌드를 중단하고 꼬인 프로세스를 정리합니다"
       echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-      /bin/kill -TERM "\$_pid" 2>/dev/null || true
-      _df_watchdog_kill_build_procs
+      _df_watchdog_kill_build_procs "\$_pid"
       wait "\$_pid" 2>/dev/null || true
       echo "▌ 다음: 활동 모니터에서 swift-frontend 확인 후 「Terminal에서 빌드」 재실행"
       return $exitHangKilled
@@ -173,8 +227,7 @@ df_run_with_build_watchdog() {
       echo "▌ Delete Fix watchdog · 컴파일러 hang 의심 (\${_silent}초 출력 없음, CPU는 동작 중)"
       echo "▌ \$_label — 강제 종료합니다 (Swift 타입 체크 무한 대기 등)"
       echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-      /bin/kill -TERM "\$_pid" 2>/dev/null || true
-      _df_watchdog_kill_build_procs
+      _df_watchdog_kill_build_procs "\$_pid"
       wait "\$_pid" 2>/dev/null || true
       return $exitHangKilled
     fi
