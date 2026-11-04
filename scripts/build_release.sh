@@ -19,6 +19,7 @@
 #   --no-notarize  local build/install without a notarization submission
 #   --zip       (also produce build/Delete-Fix.zip for distribution)
 #   --no-install (build only; do not replace the installed app)
+#   --no-open   install the verified bundle but defer launch until a separate check
 #
 # Env: DELETE_FIX_BUILD_FULL_CLEAN=1  same as --full-clean
 #
@@ -156,6 +157,7 @@ SIGN_IDENTITY="$MAC_DEVELOPER_IDENTITY"
 DO_NOTARIZE=0
 DO_ZIP=0
 INSTALL_APP=1
+OPEN_APP=1
 FULL_CLEAN=0
 
 while [[ $# -gt 0 ]]; do
@@ -169,6 +171,7 @@ while [[ $# -gt 0 ]]; do
     --no-notarize) DO_NOTARIZE=0; shift ;;
     --zip)       DO_ZIP=1; shift ;;
     --no-install) INSTALL_APP=0; shift ;;
+    --no-open)   OPEN_APP=0; shift ;;
     *) echo "unknown flag: $1" >&2; exit 1 ;;
   esac
 done
@@ -368,8 +371,12 @@ fi
 
 if [[ "$INSTALL_APP" == "1" ]]; then
 	  echo "✓ Installed: $APP_DST"
-  echo "▶︎ opening Delete Fix…"
-  open "$APP_DST"
+	  if [[ "$OPEN_APP" == "1" ]]; then
+	    echo "▶︎ opening Delete Fix…"
+	    open "$APP_DST"
+	  else
+	    echo "▌ Launch deferred until the installed bundle is verified."
+	  fi
 else
 	  echo "✓ Build ready: $APP_SRC"
 fi
