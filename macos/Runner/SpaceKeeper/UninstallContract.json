@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "bundleId": "dev.rogan.deletefix",
+  "teamId": "V3J8MR637G",
+  "components": [
+    {
+      "kind": "userData",
+      "identifier": "application-support",
+      "path": "Library/Application Support/dev.rogan.deletefix",
+      "cleanupPolicy": "delete-after-confirmation"
+    },
+    {
+      "kind": "userData",
+      "identifier": "app-cache",
+      "path": "Library/Caches/dev.rogan.deletefix",
+      "cleanupPolicy": "preserve"
+    },
+    {
+      "kind": "userData",
+      "identifier": "preferences",
+      "path": "Library/Preferences/dev.rogan.deletefix.plist",
+      "cleanupPolicy": "delete-after-confirmation"
+    }
+  ]
+}

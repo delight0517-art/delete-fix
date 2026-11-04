@@ -156,6 +156,11 @@
 - [ ] 읽기 전용 검색/선택 동작이 빌드·설치 작업을 시작하지 않도록 보장한다. 실제 기기 설치는 최신 기기 인벤토리 확인 후 사용자가 명시적으로 요청한 경우에만 별도 단계로 진행하고, Xcode 서명·프로비저닝 실패와 기기 연결 대기 등을 AI 채팅에 구분해 설명한다.
 - [x] 프로젝트 탐색 같은 일반 대화에서는 별도의 iOS 설치 의도 분류 API를 호출하지 않고, 설치·업데이트·영구 설치 설정 및 대기 중인 설치 확인/제외 응답만 분류한다. `test/ai_ios_candidate_references_test.dart`와 `test/project_discovery_snapshot_test.dart`로 분기와 검색 스냅샷의 읽기 전용 동작을 검증했다.
 - [ ] 설치된 앱의 실제 AI 대화 응답과 스캔 결과 안내는 아직 실행하지 않았다. 유료 모델 요청 없이 설치 화면에서의 실제 응답 동작까지 확인할 수 있을 때 별도로 검증한다.
+
+### 2026-11-04 — Space Keeper uninstall contract
+
+- [x] macOS Release 번들 리소스에 서명되는 `macos/Runner/SpaceKeeper/UninstallContract.json`을 추가하고 Xcode Resources phase에 연결했다. 앱 전용 Application Support 폴더와 bundle-ID Preferences plist는 최종 사용자 확인 뒤 휴지통으로 보낼 대상으로 선언하고, active 빌드 로그·래퍼·lock 파일이 섞인 Caches 폴더는 보존한다. 소스만 변경했으며 빌드·설치·제거는 아직 하지 않았다.
+- [ ] Keychain에 저장되는 로그인 정보와 선택 설치형 `dev.rogan.deletefix.install-queue` LaunchAgent는 이 계약이 처리하지 않는다. 현재 Mac에서 LaunchAgent plist와 launchd 서비스를 찾지 못했다. 완전한 제거 검증에는 Keychain의 정확한 앱 소유 항목 처리와 외부 source 경로를 가리키는 LaunchAgent 정리가 별도 지원되어야 한다.
 - [ ] 같은 Xcode 서명 오류가 난 뒤 자동 대체 경로가 반복 실행되지 않게 하고, 작업이 실패·취소로 끝나면 연결된 Terminal 래퍼/스크립트 프로세스도 정상 종료되는지 검증한다. 2026-11-04 실제 RiseSync 작업에서 동일한 프로파일/계정 오류로 세 작업이 순차 실행됐고, UI가 실패/취소로 표시한 스크립트 세 개가 남아 있어 이번 작업에서 정상 종료 신호로 정리했다.
   - [x] 소스 반영: 실패·취소 시 해당 Terminal 작업 트리만 정리하고, Xcode 계정 누락 시 자동 수리 재시도·대체 경로·같은 배치 후속 설치를 멈춘다. 커밋 `647e1fc`, `0bee5c1`; Dart 분석 통과(기존 info 1건).
   - [x] 생성된 Terminal 셸을 실제로 실행하는 격리 테스트: Xcode 계정 누락 시 빌드 본문 1회만 실행하고 실패 sentinel 기록, 실행 중 취소 시 하위 프로세스를 종료하고 `cancelled` sentinel 기록. `flutter test test/terminal_build_watchdog_test.dart` 통과(30개).
