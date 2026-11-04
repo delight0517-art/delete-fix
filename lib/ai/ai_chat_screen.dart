@@ -457,9 +457,14 @@ class _AiChatScreenState extends State<AiChatScreen> {
           : '';
       final String lower = lowerText;
       final bool hadPendingInstallRequest = _iosInstallRequestPending;
-      final Map<String, dynamic>? aiIntent = await _classifyIosInstallIntent(
-        text,
-      );
+      final Map<String, dynamic>? aiIntent =
+          shouldClassifyIosInstallIntent(
+            text,
+            hasPendingInstallRequest: hadPendingInstallRequest,
+            hasCandidates: _iosCandidateMap.isNotEmpty,
+          )
+          ? await _classifyIosInstallIntent(text)
+          : null;
       final bool asksIosInstall =
           (aiIntent?['install'] == true && aiIntent?['iphone'] == true) ||
           isPhoneAppUpdateRequest(lower) ||

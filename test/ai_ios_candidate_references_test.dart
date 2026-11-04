@@ -23,6 +23,55 @@ void main() {
     },
   );
 
+  test(
+    'skips iPhone intent classification for project discovery questions',
+    () {
+      expect(
+        shouldClassifyIosInstallIntent('예전 프로젝트가 목록에 안 보여요'),
+        isFalse,
+      );
+      expect(
+        shouldClassifyIosInstallIntent('앱과 소스가 연결되지 않아요'),
+        isFalse,
+      );
+      expect(
+        shouldClassifyIosInstallIntent(
+          "My app's source is not linked to a project",
+        ),
+        isFalse,
+      );
+    },
+  );
+
+  test('classifies install-related turns and pending candidate replies', () {
+    expect(
+      shouldClassifyIosInstallIntent('내 휴대폰에 없는 앱 설치해줘'),
+      isTrue,
+    );
+    expect(
+      shouldClassifyIosInstallIntent(
+        'The app is missing from my phone; install it',
+      ),
+      isTrue,
+    );
+    expect(
+      shouldClassifyIosInstallIntent('앞으로 내 폰에 없으면 연결될 때 설치해줘'),
+      isTrue,
+    );
+    expect(
+      shouldClassifyIosInstallIntent('네', hasPendingInstallRequest: true),
+      isTrue,
+    );
+    expect(
+      shouldClassifyIosInstallIntent('앱 2번은 제외해줘', hasCandidates: true),
+      isTrue,
+    );
+    expect(
+      shouldClassifyIosInstallIntent('안드로이드폰에 앱 설치해줘'),
+      isFalse,
+    );
+  });
+
   test('maps explicit numbered app exclusions to current project roots', () {
     final List<Map<String, String>> candidates = <Map<String, String>>[
       <String, String>{'projectRoot': '/apps/one'},

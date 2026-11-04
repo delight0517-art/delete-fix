@@ -58,6 +58,77 @@ bool isPhoneAppInstallRequest(String request, {bool hasCandidates = false}) {
           lower.contains('install'));
 }
 
+/// Avoids a separate intent-classification request for unrelated chat.
+/// Keep this broader than the deterministic install matcher so natural-language
+/// phone requests can still be classified, and keep pending-list replies live.
+bool shouldClassifyIosInstallIntent(
+  String request, {
+  bool hasPendingInstallRequest = false,
+  bool hasCandidates = false,
+}) {
+  if (hasPendingInstallRequest) return true;
+
+  final String lower = request.toLowerCase();
+  if (lower.contains('android') ||
+      lower.contains('안드로이드') ||
+      lower.contains('갤럭시')) {
+    return false;
+  }
+
+  if (isPhoneAppInstallRequest(lower, hasCandidates: hasCandidates) ||
+      isPhoneAppUpdateRequest(lower) ||
+      isPersistentIosInstallPreferenceRequest(lower)) {
+    return true;
+  }
+
+  final bool hasPhoneContext = <String>[
+    '아이폰',
+    'iphone',
+    'ios',
+    '핸드폰',
+    '휴대폰',
+    '폰',
+    'phone',
+    'mobile',
+  ].any(lower.contains);
+  final bool hasInstallAction = <String>[
+    '설치',
+    '깔',
+    'install',
+    'update',
+    '업데이트',
+    '추가',
+    'add',
+    'download',
+    '다운로드',
+    '넣어',
+    '받아',
+    '올려',
+    '가져',
+    'put',
+    'upload',
+    'push',
+    'sideload',
+    '앞으로',
+    '항상',
+    '연결하면',
+    '연결되면',
+  ].any(lower.contains);
+  final bool hasCandidateAction = hasCandidates &&
+      <String>[
+        '제외',
+        '빼줘',
+        '빼 줘',
+        '설치하지',
+        '깔지 말',
+        'exclude',
+        'skip',
+        'install',
+        '설치',
+      ].any(lower.contains);
+  return (hasPhoneContext && hasInstallAction) || hasCandidateAction;
+}
+
 bool isPhoneAppUpdateRequest(String request) {
   final String lower = request.toLowerCase();
   if (lower.contains('android') ||
