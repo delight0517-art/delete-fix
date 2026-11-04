@@ -132,7 +132,7 @@
 ### 2026-11-02 — Per-workload scan timing diagnostics
 
 - [x] Integrated fixed-label aggregate scan/fingerprint timing into the bounded local runtime activity sample. Labels exclude paths, names, and account data.
-- [ ] Focused test execution and installed runtime JSONL readback remain pending; this source-only commit is not runtime proof.
+- [x] `flutter test test/runtime_activity_monitor_test.dart` 통과(7/7). 설치 앱 `1.2.0+2611041843`의 `/Users/rogan/Library/Logs/Delete Fix/runtime-activity-2026-11-04.jsonl`에서 `project-scan`, `mac-app-scan`, `scan-fingerprint`의 고정 라벨별 count/total/max 누적 기록을 readback했다. 설치 런타임 계측 확인 완료.
 
 ### 2026-09-25 — 무선 연결 상태 오표시 수정
 
