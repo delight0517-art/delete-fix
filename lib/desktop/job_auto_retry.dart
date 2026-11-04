@@ -83,6 +83,7 @@ class JobAutoRetry {
   }
 
   static bool _shouldSkipAutoRetry(String logText, JobRetrySpec spec) {
+    if (failureLogLooksLikeIosNoXcodeAccount(logText)) return true;
     if (spec.kind == JobRetryKind.androidApkExport) {
       if (failureLogLooksLikeAndroidApkGradleNotProduced(logText)) {
         return true;

@@ -260,6 +260,7 @@ class ExternalTerminalInstallQueue extends ChangeNotifier {
       job.bindProjectRoot(req.projectRoot);
       TerminalJobCommands.ensureCopyTerminalAction(job);
       await _runWithOptionalSiblingPatch(job, req);
+      _stopPendingJobsForMissingXcodeAccount(job);
     } finally {
       if (_active?.jobId == req.jobId) {
         _active = null;
@@ -275,6 +276,35 @@ class ExternalTerminalInstallQueue extends ChangeNotifier {
     _pending.removeWhere((TerminalInstallRequest r) => r.jobId == jobId);
     if (_active?.jobId == jobId) {
       // Active Terminal cannot be stopped from here — user closes Terminal window.
+    }
+    notifyListeners();
+  }
+
+  void _stopPendingJobsForMissingXcodeAccount(
+    Job failedJob, {
+    String? logText,
+  }) {
+    final String failureLog = logText ?? failedJob.log.join('\n');
+    if (!failureLogLooksLikeIosNoXcodeAccount(failureLog) || _pending.isEmpty) {
+      return;
+    }
+    final List<TerminalInstallRequest> blocked =
+        List<TerminalInstallRequest>.from(_pending);
+    _pending.clear();
+    failedJob.appendLine(
+      '▌ Xcode 계정이 필요한 오류라 대기 중인 iPhone 설치를 자동 시작하지 않습니다. '
+      '계정을 확인한 뒤 각 앱을 다시 선택해 주세요.',
+    );
+    for (final TerminalInstallRequest request in blocked) {
+      final Job? blockedJob = _job(request.jobId);
+      if (blockedJob == null || blockedJob.wasCancelled) continue;
+      blockedJob.autoRetryAllowed = false;
+      blockedJob.setInstallQueueWait(false);
+      blockedJob.appendLine(
+        '▌ 앞선 설치에서 Xcode 계정 오류가 확인되어 자동 실행을 건너뛰었습니다. '
+        'Xcode → Settings → Accounts를 확인한 뒤 수동으로 다시 시도하세요.',
+      );
+      blockedJob.finishFailed();
     }
     notifyListeners();
   }
@@ -311,6 +341,7 @@ class ExternalTerminalInstallQueue extends ChangeNotifier {
         );
 
         await _runWithOptionalSiblingPatch(job, req);
+        _stopPendingJobsForMissingXcodeAccount(job);
 
         _active = null;
         notifyListeners();
@@ -627,7 +658,16 @@ class ExternalTerminalInstallQueue extends ChangeNotifier {
       );
 
       var recovered = false;
-      if (ext.routePlan != null) {
+      if (failureLogLooksLikeIosNoXcodeAccount(fullLogForRoute)) {
+        _stopPendingJobsForMissingXcodeAccount(
+          job,
+          logText: fullLogForRoute,
+        );
+        job.appendLine(
+          '▌ Xcode 계정이 없어 대체 경로를 반복하지 않았습니다. '
+          '계정을 확인한 뒤 다시 시도하세요.',
+        );
+      } else if (ext.routePlan != null) {
         for (final BuildRouteCandidate fallback in ext.routePlan!.fallbacks) {
           if (job.wasCancelled) break;
           if (fallback.id == ext.buildRouteId) continue;

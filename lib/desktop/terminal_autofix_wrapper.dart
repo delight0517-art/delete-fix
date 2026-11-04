@@ -109,6 +109,17 @@ deletefix_report_dart_error() {
 }
 ''';
 
+  static const String xcodeAccountRequiredGuard = r'''
+deletefix_report_xcode_account_required() {
+  if /usr/bin/grep -aqF 'No Accounts: Add a new account' "$DELETEFIX_LOG" 2>/dev/null; then
+    echo "▌ Xcode 개발자 계정이 없어 같은 빌드를 자동 반복하지 않습니다."
+    echo "▌ Xcode → Settings → Accounts에서 로그인한 뒤 Delete Fix에서 다시 시도하세요."
+    return 0
+  fi
+  return 1
+}
+''';
+
   /// Bash `deletefix_report_swift_scope_error` function: detects Swift
   /// `Cannot find 'Type' in scope` compiler failures and prints a focused
   /// checklist. This is a source-level app error (missing target membership /
@@ -423,6 +434,7 @@ ${pyTryList.toString().trimRight()}
   return \$deletefix_autofix_any_ok
 }
 $dartCompileErrorReportSnippet
+$xcodeAccountRequiredGuard
 $swiftScopeErrorReportSnippet
 $swiftSourceErrorReportSnippet
 $commaPathDefineFlagReportSnippet
@@ -453,7 +465,9 @@ elif [[ \$DELETEFIX_STATUS -ne 0 ]]; then
     echo "▌ 로그: \$DELETEFIX_LOG"
   else
     echo "▌ ─── Delete Fix · 빌드 실패 자동 진단 (exit \$DELETEFIX_STATUS) ───"
-    if deletefix_try_autofix; then
+    if deletefix_report_xcode_account_required; then
+      : # Apple account setup requires an owner action; alternate build routes cannot add it.
+    elif deletefix_try_autofix; then
       echo "▌ ↻ Delete Fix · 자동 수리 적용 — 빌드를 한 번 더 시도합니다"
       echo ""
       deletefix_run_build 2>&1 | _df_tee_ts_pipe -a "\$DELETEFIX_LOG"
