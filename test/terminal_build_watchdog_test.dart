@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:app_delete_assistant/desktop/project_build_fast_path.dart';
 import 'package:app_delete_assistant/desktop/native_ios_terminal_orchestrator.dart';
 import 'package:app_delete_assistant/desktop/native_apple_build.dart';
+import 'package:app_delete_assistant/desktop/external_terminal_runner.dart';
 import 'package:app_delete_assistant/desktop/terminal_autofix_wrapper.dart';
 import 'package:app_delete_assistant/desktop/failure_patterns.dart';
 import 'package:app_delete_assistant/desktop/terminal_build_watchdog.dart';
@@ -425,4 +426,110 @@ _DF_XC_SPEED="-parallelizeTargets YES COMPILER_INDEX_STORE_ENABLE=NO -jobs 8"
     expect(script, contains('deletefix_report_swift_scope_error'));
     expect(script, contains('deletefix_run_build'));
   });
+
+  test('generated wrapper stops after a missing Xcode account error', () async {
+    final Directory temp = await Directory.systemTemp.createTemp(
+      'deletefix-terminal-account-guard-',
+    );
+    try {
+      final String attemptsPath = '${temp.path}/attempts.txt';
+      final String logPath = '${temp.path}/terminal.log';
+      final String sentinelPath = '${temp.path}/result';
+      final String scriptPath = '${temp.path}/terminal.sh';
+      final String script = TerminalAutofixWrapper.compose(
+        preamble: TerminalScriptHeader.bashPreamble(scriptKind: 'test'),
+        setOptions: 'set -uo pipefail',
+        body: '''
+echo 'Error (Xcode): No Accounts: Add a new account in Accounts settings.'
+echo attempt >> "$attemptsPath"
+exit 72
+''',
+        projectRoot: temp.path,
+        logPath: logPath,
+        scriptKindKo: 'test',
+        sentinelPath: sentinelPath,
+      );
+      await File(scriptPath).writeAsString(script);
+
+      final ProcessResult result = await Process.run(
+        '/bin/bash',
+        <String>[scriptPath],
+      );
+
+      expect(result.exitCode, 72);
+      expect(await File(attemptsPath).readAsLines(), <String>['attempt']);
+      expect(await File(sentinelPath).readAsString(), 'failed\n');
+      expect(result.stdout, contains('같은 빌드를 자동 반복하지 않습니다'));
+    } finally {
+      await temp.delete(recursive: true);
+    }
+  });
+
+  test(
+    'cancelling generated wrapper stops its child process and records cancellation',
+    () async {
+      final Directory temp = await Directory.systemTemp.createTemp(
+        'deletefix-terminal-cancel-',
+      );
+      Process? process;
+      bool processExited = false;
+      try {
+        final String logPath = '${temp.path}/terminal.log';
+        final String sentinelPath = '${temp.path}/result';
+        final String cancelPath = '${temp.path}/cancel';
+        final String pidFilePath = '${temp.path}/root.pid';
+        final String scriptPath = '${temp.path}/terminal.sh';
+        final String startedPath = '${temp.path}/child-started';
+        final String script = TerminalAutofixWrapper.compose(
+          preamble: TerminalScriptHeader.bashPreamble(scriptKind: 'test'),
+          setOptions: 'set -uo pipefail',
+          body: '''
+  touch "$startedPath"
+  /bin/sleep 4
+  ''',
+          projectRoot: temp.path,
+          logPath: logPath,
+          scriptKindKo: 'test',
+          sentinelPath: sentinelPath,
+          cancelPath: cancelPath,
+          pidFilePath: pidFilePath,
+        );
+        await File(scriptPath).writeAsString(script);
+
+        process = await Process.start('/bin/bash', <String>[scriptPath]);
+        final DateTime deadline = DateTime.now().add(const Duration(seconds: 3));
+        while (!await File(startedPath).exists() &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        expect(await File(startedPath).exists(), isTrue);
+
+        final ExternalTerminalJob job = ExternalTerminalJob(
+          projectName: 'fixture',
+          scriptPath: scriptPath,
+          sentinelPath: sentinelPath,
+          cancelPath: cancelPath,
+          pidFilePath: pidFilePath,
+          logPath: logPath,
+        );
+        final Stopwatch elapsed = Stopwatch()..start();
+        await job.requestCancel();
+        final int exitCode = await process.exitCode.timeout(
+          const Duration(seconds: 6),
+        );
+        processExited = true;
+        elapsed.stop();
+
+        expect(exitCode, isNot(0));
+        expect(elapsed.elapsed, lessThan(const Duration(seconds: 3)));
+        expect(await File(sentinelPath).readAsString(), 'cancelled\n');
+      } finally {
+        if (process != null && !processExited) {
+          // The four-second fixture child ends naturally if cancellation fails.
+          await process.exitCode.timeout(const Duration(seconds: 6));
+        }
+        await temp.delete(recursive: true);
+      }
+    },
+  );
 }
