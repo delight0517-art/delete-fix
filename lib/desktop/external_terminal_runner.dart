@@ -423,8 +423,8 @@ class ExternalTerminalJob {
     required this.projectName,
     required this.scriptPath,
     required this.sentinelPath,
-    required this.cancelPath,
-    required this.pidFilePath,
+    this.cancelPath,
+    this.pidFilePath,
     required this.logPath,
     this.metaPath,
     this.routePlan,
@@ -435,8 +435,8 @@ class ExternalTerminalJob {
   final String projectName;
   final String scriptPath;
   final String sentinelPath;
-  final String cancelPath;
-  final String pidFilePath;
+  final String? cancelPath;
+  final String? pidFilePath;
   final String logPath;
   final String? metaPath;
   final BuildRoutePlan? routePlan;
@@ -448,12 +448,15 @@ class ExternalTerminalJob {
   Future<void> requestCancel() async {
     final File sentinel = File(sentinelPath);
     if (await sentinel.exists()) return;
-    final File cancelMarker = File(cancelPath);
+    final String? cancellationFilePath = cancelPath;
+    final String? processIdFilePath = pidFilePath;
+    if (cancellationFilePath == null || processIdFilePath == null) return;
+    final File cancelMarker = File(cancellationFilePath);
     if (!await cancelMarker.exists()) {
       await cancelMarker.writeAsString('cancel requested\n');
     }
 
-    final File pidFile = File(pidFilePath);
+    final File pidFile = File(processIdFilePath);
     if (!await pidFile.exists()) return;
     final int? rootPid = int.tryParse((await pidFile.readAsString()).trim());
     if (rootPid == null || rootPid <= 1) return;
