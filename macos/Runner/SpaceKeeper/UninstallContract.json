@@ -20,6 +20,12 @@
       "identifier": "preferences",
       "path": "Library/Preferences/dev.rogan.deletefix.plist",
       "cleanupPolicy": "delete-after-confirmation"
+    },
+    {
+      "kind": "launchAgent",
+      "identifier": "dev.rogan.deletefix.install-queue",
+      "path": "Library/LaunchAgents/dev.rogan.deletefix.install-queue.plist",
+      "cleanupPolicy": "review-only"
     }
   ]
 }

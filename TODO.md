@@ -160,7 +160,7 @@
 ### 2026-11-04 — Space Keeper uninstall contract
 
 - [x] macOS Release 번들 리소스에 서명되는 `macos/Runner/SpaceKeeper/UninstallContract.json`을 추가하고 Xcode Resources phase에 연결했다. 앱 전용 Application Support 폴더와 bundle-ID Preferences plist는 최종 사용자 확인 뒤 휴지통으로 보낼 대상으로 선언하고, active 빌드 로그·래퍼·lock 파일이 섞인 Caches 폴더는 보존한다. 소스만 변경했으며 빌드·설치·제거는 아직 하지 않았다.
-- [ ] Keychain에 저장되는 로그인 정보와 선택 설치형 `dev.rogan.deletefix.install-queue` LaunchAgent는 이 계약이 처리하지 않는다. 현재 Mac에서 LaunchAgent plist와 launchd 서비스를 찾지 못했다. 완전한 제거 검증에는 Keychain의 정확한 앱 소유 항목 처리와 외부 source 경로를 가리키는 LaunchAgent 정리가 별도 지원되어야 한다.
+- [ ] Keychain 저장 로그인 정보와 선택 설치형 `dev.rogan.deletefix.install-queue` LaunchAgent를 완전히 제거하는 범위는 미완료다. 현재 소스 검색에서는 `flutter_secure_storage` 플러그인 등록만 있고 앱 코드 사용은 찾지 못했다. 선택형 LaunchAgent는 서명 계약에 `review-only`로 선언했다. Space Keeper는 정확한 plist와 launchd 상태가 모두 없을 때만 앱 제거를 허용하며, plist가 있거나 상태를 확인할 수 없으면 보존한다. 현재 Mac에서는 plist와 launchd 서비스가 없다. Keychain 소유 항목과 재설치/설치판 계약 readback은 별도 검증 전까지 완료로 표시하지 않는다.
 - [ ] 같은 Xcode 서명 오류가 난 뒤 자동 대체 경로가 반복 실행되지 않게 하고, 작업이 실패·취소로 끝나면 연결된 Terminal 래퍼/스크립트 프로세스도 정상 종료되는지 검증한다. 2026-11-04 실제 RiseSync 작업에서 동일한 프로파일/계정 오류로 세 작업이 순차 실행됐고, UI가 실패/취소로 표시한 스크립트 세 개가 남아 있어 이번 작업에서 정상 종료 신호로 정리했다.
   - [x] 소스 반영: 실패·취소 시 해당 Terminal 작업 트리만 정리하고, Xcode 계정 누락 시 자동 수리 재시도·대체 경로·같은 배치 후속 설치를 멈춘다. 커밋 `647e1fc`, `0bee5c1`; Dart 분석 통과(기존 info 1건).
   - [x] 생성된 Terminal 셸을 실제로 실행하는 격리 테스트: Xcode 계정 누락 시 빌드 본문 1회만 실행하고 실패 sentinel 기록, 실행 중 취소 시 하위 프로세스를 종료하고 `cancelled` sentinel 기록. `flutter test test/terminal_build_watchdog_test.dart` 통과(30개).
