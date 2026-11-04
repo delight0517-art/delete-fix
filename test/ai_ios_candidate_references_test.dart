@@ -13,6 +13,10 @@ void main() {
         isPhoneAppInstallRequest('내 핸드폰에 안깔려 있는 앱 있으면 자동으로 좀 깔아줄래?'),
         isTrue,
       );
+      const String genericPhoneRequest =
+          '핸드폰에 안 깔려 있는 앱이 있으면 자동으로 깔아줄래?';
+      expect(isPhoneAppInstallRequest(genericPhoneRequest), isTrue);
+      expect(shouldClassifyIosInstallIntent(genericPhoneRequest), isTrue);
       expect(isPhoneAppInstallRequest('휴대폰에 없는 앱 설치해줘'), isTrue);
       expect(isPhoneAppInstallRequest('안드로이드폰에 없는 앱 설치해줘'), isFalse);
       expect(
