@@ -83,6 +83,7 @@ import 'desktop/linked_scripts.dart';
 import 'desktop/mac_apps.dart';
 import 'desktop/mac_apps_tab.dart';
 import 'desktop/project_build_health_sheet.dart';
+import 'desktop/project_discovery_snapshot.dart';
 import 'desktop/mac_app_launcher_screen.dart';
 import 'desktop/mac_app_store.dart';
 import 'desktop/mac_diagnostics.dart';
@@ -3949,6 +3950,46 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
               .map((MacApp e) => e.toJson())
               .toList(),
           'scanning': MacAppStore.instance.scanning,
+        },
+        getProjectDiscoverySnapshot: (String query) async {
+          final Map<String, Object?> snapshot =
+              await ProjectDiscoverySnapshot.read(query);
+          final String q = query.trim().toLowerCase();
+          final bool deviceConnected = _selectedDeviceId != null &&
+              _devices.any((d) => d.identifier == _selectedDeviceId);
+          final List<Map<String, Object?>> iphoneMatches = <Map<String, Object?>>[];
+          if (deviceConnected) {
+            for (final InstalledIosApp app in _apps) {
+              final FlutterProject? project = _projectFor(app);
+              if (project == null) continue;
+              final bool queryMatches = q.isEmpty || <String>[
+                app.name,
+                app.bundleIdentifier,
+                project.productName,
+                project.packageName,
+                project.rootPath.split(Platform.pathSeparator).last,
+              ].any((String value) =>
+                  value.isNotEmpty && q.contains(value.toLowerCase()));
+              if (!queryMatches && snapshot['namedProjectMatchCount'] != 0) {
+                continue;
+              }
+              iphoneMatches.add(<String, Object?>{
+                'app': app.name,
+                'bundleId': app.bundleIdentifier,
+                'project': project.productName,
+                'projectRoot': project.rootPath,
+                'match': 'iOS bundle ID',
+              });
+            }
+          }
+          snapshot['iphoneInventory'] = <String, Object?>{
+            'connected': deviceConnected,
+            'installedAppCount': deviceConnected ? _apps.length : null,
+          };
+          snapshot['matchedIphoneAppCount'] = iphoneMatches.length;
+          snapshot['iphoneAppMatches'] =
+              iphoneMatches.take(12).toList(growable: false);
+          return snapshot;
         },
         launchMacAtPath: (String bundlePath) async {
           await launchMacApp(bundlePath);

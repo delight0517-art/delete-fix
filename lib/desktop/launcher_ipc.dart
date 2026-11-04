@@ -71,6 +71,10 @@ class LauncherIpc {
           return null;
         case 'getMacSnapshot':
           return b.buildMacSnapshot();
+        case 'getProjectDiscoverySnapshot':
+          final Object? raw =
+              (call.arguments as Map<dynamic, dynamic>?)?['query'];
+          return b.getProjectDiscoverySnapshot(raw?.toString() ?? '');
         case 'macLaunch':
           final String path = (call.arguments as Map<dynamic, dynamic>)['bundlePath'] as String;
           await b.launchMacAtPath(path);
@@ -130,6 +134,7 @@ class LauncherIpcMainBindings {
     required this.uninstallIosByBundleId,
     required this.openInspectorIosByBundleId,
     required this.buildMacSnapshot,
+    required this.getProjectDiscoverySnapshot,
     required this.launchMacAtPath,
     required this.revealMacPath,
     required this.buildShortcutsSnapshot,
@@ -155,6 +160,8 @@ class LauncherIpcMainBindings {
   final Future<void> Function(String bundleId) openInspectorIosByBundleId;
 
   final Future<Map<String, dynamic>> Function() buildMacSnapshot;
+  final Future<Map<String, Object?>> Function(String query)
+      getProjectDiscoverySnapshot;
 
   final Future<void> Function(String bundlePath) launchMacAtPath;
   final Future<void> Function(String bundlePath) revealMacPath;
@@ -251,6 +258,14 @@ class LauncherIpcClient {
 
   Future<Map<String, dynamic>> getMacSnapshot() async {
     final Object? raw = await LauncherIpc.channel.invokeMethod<Object?>('getMacSnapshot');
+    return Map<String, dynamic>.from(raw! as Map<dynamic, dynamic>);
+  }
+
+  Future<Map<String, dynamic>> getProjectDiscoverySnapshot(String query) async {
+    final Object? raw = await LauncherIpc.channel.invokeMethod<Object?>(
+      'getProjectDiscoverySnapshot',
+      <String, Object?>{'query': query},
+    );
     return Map<String, dynamic>.from(raw! as Map<dynamic, dynamic>);
   }
 
