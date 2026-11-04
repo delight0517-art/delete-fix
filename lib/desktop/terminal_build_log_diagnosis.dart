@@ -19,6 +19,7 @@ class TerminalBuildLogDiagnosis {
 enum TerminalBuildLogKind {
   terminalScriptSed,
   terminalEarlyExit,
+  iosInstallBundleIdMismatch,
   luxOrFlutterPath,
   commaPathDefineFlag,
   codeSigning,
@@ -35,6 +36,18 @@ enum TerminalBuildLogKind {
 
 TerminalBuildLogDiagnosis? diagnoseTerminalBuildLog(String logText) {
   if (logText.trim().isEmpty) return null;
+
+  if (failureLogLooksLikeIosInstallBundleIdMismatch(logText)) {
+    return const TerminalBuildLogDiagnosis(
+      kind: TerminalBuildLogKind.iosInstallBundleIdMismatch,
+      headlineKo: '설치 캐시의 앱 ID 불일치 · 전체 재빌드 복구',
+      detailKo:
+          'install-only가 대상과 다른 번들 ID의 캐시 앱을 선택했어요. '
+          'Delete Fix는 이 경우 자동으로 Xcode 전체 빌드·설치를 한 번 다시 시도합니다. '
+          '같은 로그를 복사해 붙일 필요는 없습니다.',
+      playbookTag: 'ios_install_bundle_id_mismatch',
+    );
+  }
 
   if (failureLogLooksLikeIosProfileCertificateMismatch(logText)) {
     return const TerminalBuildLogDiagnosis(

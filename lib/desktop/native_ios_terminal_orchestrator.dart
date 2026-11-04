@@ -311,8 +311,16 @@ _df_native_rotate_derived_data() {
 _df_native_select_derived_data
 echo "▌ DerivedData root: \$_DF_DD_ROOT"
 echo "▌ DerivedData active: \$_DF_DD_RUN"
+DF_TARGET_BUNDLE=${_shellQuote(bundleIdentifier)}
 APP=""
 _DF_XC_EXIT=0
+if [ "\${PO_SKIP_NATIVE_BUILD:-0}" = "1" ] && [ -n "\${PO_NATIVE_INSTALL_APP:-}" ]; then
+  _DF_CACHED_BUNDLE="\$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "\$PO_NATIVE_INSTALL_APP/Info.plist" 2>/dev/null || true)"
+  if [ "\$_DF_CACHED_BUNDLE" != "\$DF_TARGET_BUNDLE" ]; then
+    echo "▌ Delete Fix self-heal · install-only 캐시 번들 ID 불일치 (\${_DF_CACHED_BUNDLE:-읽기 실패} ≠ \$DF_TARGET_BUNDLE) → xcodebuild 전체 재실행"
+    PO_SKIP_NATIVE_BUILD=0
+  fi
+fi
 if [ "\${PO_SKIP_NATIVE_BUILD:-0}" = "1" ] && [ -n "\${PO_NATIVE_INSTALL_APP:-}" ]; then
   echo ""
   echo "▌ pipeline skip · xcodebuild 생략 — 최근 .app install-only"
@@ -426,7 +434,6 @@ fi
 echo "▌ 빌드 결과: \$APP"
 echo ""
 DF_DEVICE_ID=$qDev
-DF_TARGET_BUNDLE=${_shellQuote(bundleIdentifier)}
 ${IosInstallVersionFloor.bashHelperBlock()}
 _df_ios_install_version_floor "\$APP" "\$DF_DEVICE_ID" "\$DF_TARGET_BUNDLE" || exit 1
 DF_INSTALL_LOG="\$(mktemp -t df_native_install.XXXXXX)"
@@ -458,6 +465,5 @@ ${IosManualTerminalRecipe.launchInstalledBlock(qDev: qDev, targetBundle: bundleI
 ''';
   }
 
-  static String _shellQuote(String s) =>
-      "'${s.replaceAll("'", "'\\''")}'";
+  static String _shellQuote(String s) => "'${s.replaceAll("'", "'\\''")}'";
 }

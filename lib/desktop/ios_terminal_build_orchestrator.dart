@@ -278,6 +278,17 @@ class IosTerminalBuildOrchestrator {
 
   /// After Terminal fails, classify log and whether in-app reinstall can help.
   static TerminalBuildRecoveryAdvice recoveryAdviceForLog(String logText) {
+    if (failureLogLooksLikeIosInstallBundleIdMismatch(logText)) {
+      return TerminalBuildRecoveryAdvice(
+        diagnosis: diagnoseTerminalBuildLog(logText),
+        suggestInAppRebuild: true,
+        headlineKo: '캐시 앱 번들 ID 불일치 · 전체 재빌드 복구',
+        detailKo:
+            '최근 .app의 CFBundleIdentifier가 설치 대상과 다릅니다. '
+            '해당 캐시 설치를 중단하고 앱 안의 네이티브 Xcode 전체 빌드·설치로 '
+            '한 번 복구합니다.',
+      );
+    }
     final TerminalBuildLogDiagnosis? dx = diagnoseTerminalBuildLog(logText);
     final bool commaPath =
         failureLogLooksLikeImproperlyFormattedDefineFlag(logText);

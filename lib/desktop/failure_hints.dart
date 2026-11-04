@@ -1033,9 +1033,7 @@ class FailureHints {
         '`./tool/agent_build_dispatch.sh iphone-hot-reload <iPhone-UDID>` '
         '세션으로 연결한 뒤 터미널에서 `r`을 눌러 반영하세요.',
       );
-      job.appendLine(
-        '▌ 편집과 핫리로드를 끝내고 소스를 커밋한 다음에만 Profile 설치를 사용하세요.',
-      );
+      job.appendLine('▌ 편집과 핫리로드를 끝내고 소스를 커밋한 다음에만 Profile 설치를 사용하세요.');
       return;
     }
     if (rel.contains('install-device-native')) {
@@ -2642,7 +2640,22 @@ class FailureHints {
       _attachXcodeBuildDbLockedActions(job);
     }
 
-    if (failureLogLooksLikeXcodebuildUnknownBuildActionYes(joined)) {
+    if (failureLogLooksLikeIosInstallBundleIdMismatch(joined)) {
+      job.appendLine('');
+      job.appendLine('▌ ─── Delete Fix 자동 복구 · 캐시 앱 번들 ID 불일치 ───');
+      job.appendLine(
+        '▌ install-only가 대상과 다른 CFBundleIdentifier의 .app을 선택했어요. '
+        '이 실행은 설치를 중단했고, 자동 재시도가 켜져 있으면 앱 내 Xcode 전체 '
+        '빌드·설치를 한 번 실행합니다.',
+      );
+      job.appendLine(
+        '▌ 이 원인은 기존 Unknown build action YES 안내와 다릅니다. '
+        'Terminal 전체 로그를 복사해 붙일 필요가 없습니다.',
+      );
+    }
+
+    if (failureLogLooksLikeXcodebuildUnknownBuildActionYes(joined) &&
+        !failureLogLooksLikeIosInstallBundleIdMismatch(joined)) {
       job.appendLine('');
       job.appendLine(
         '▌ ─── Delete Fix · xcodebuild `Unknown build action YES` ───',

@@ -105,6 +105,8 @@ abstract final class SelfHealCatalog {
   static const int genIosPipelineSkipOptimizer = 2606250000;
   /// Ten-pack build/install speed skips (flutter install-only, profile, …).
   static const int genIosBuildSpeedPack10 = 2606250020;
+  /// Verify the cached app bundle ID before install-only; mismatch falls back to Xcode.
+  static const int genIosInstallOnlyBundleIdGuard = 2611050000;
   /// Install timeout floor — ignore sub-60s upgrade installs; native build.db retry.
   static const int genIosInstallTimeoutFloorNativeDbRetry = 2606250110;
   /// Native XcodeGen blueprint: xcodegen + generic/platform=iOS + devicectl split.
@@ -407,7 +409,7 @@ abstract final class SelfHealCatalog {
       exclusionGroup: SelfHealExclusionGroup.iosInstall,
       priority: 67,
       generatorCapability: IosPipelineSkipOptimizer.capability,
-      fixedSinceBuild: genIosBuildSpeedPack10,
+      fixedSinceBuild: genIosInstallOnlyBundleIdGuard,
       mutatesPbxproj: false,
     ),
     SelfHealRemedySpec(

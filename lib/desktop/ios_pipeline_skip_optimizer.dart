@@ -68,7 +68,7 @@ abstract final class IosPipelineSkipOptimizer {
     final bool skipPreserveBackup = !preserveEnabled;
 
     final NativeInstallOnlyHint? installOnly =
-        nativeOnly ? await _nativeInstallOnlyHint(root, profile) : null;
+        nativeOnly ? await _nativeInstallOnlyHint(root, bundleId, profile) : null;
     final bool skipNativeBuild = installOnly?.eligible == true;
 
     final FlutterInstallOnlyHint? flutterOnly = nativeOnly
@@ -377,6 +377,7 @@ abstract final class IosPipelineSkipOptimizer {
 
   static Future<NativeInstallOnlyHint?> _nativeInstallOnlyHint(
     String projectRoot,
+    String bundleId,
     BuildFastPathProfile? profile,
   ) async {
     if (profile == null || profile.successCount < 1) {
@@ -417,6 +418,17 @@ abstract final class IosPipelineSkipOptimizer {
       return const NativeInstallOnlyHint(
         eligible: false,
         reasonKo: 'active 아래 .app 없음',
+      );
+    }
+
+    final String? cachedBundleId = await readIosAppBundleIdentifier(newestApp);
+    if (cachedBundleId != bundleId.trim()) {
+      return NativeInstallOnlyHint(
+        eligible: false,
+        reasonKo: cachedBundleId == null
+            ? '최근 .app 번들 ID 확인 실패 — 전체 재빌드'
+            : '캐시 .app 번들 ID 불일치 ($cachedBundleId) — 전체 재빌드',
+        appPath: newestApp,
       );
     }
 

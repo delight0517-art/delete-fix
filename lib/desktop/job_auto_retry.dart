@@ -18,6 +18,9 @@ class JobAutoRetry {
   /// Per project+kind attempt count (survives new [Job] instances).
   static final Map<String, int> _attemptsByLedgerKey = <String, int>{};
 
+  /// One cause-changing recovery may exceed the generic retry cap.
+  static final Set<String> _bundleMismatchRepairAttempted = <String>{};
+
   static String _ledgerKey(JobRetrySpec spec) =>
       '${spec.kind.name}|${spec.projectRoot}';
 
@@ -32,18 +35,30 @@ class JobAutoRetry {
 
     final int max = await BuildRoutingPrefs.getAutoRetryMaxAttempts();
     final String ledgerKey = _ledgerKey(spec);
+    final String repairKey = spec.projectRoot;
     final int prior = _attemptsByLedgerKey[ledgerKey] ?? 0;
+    final String logText = job.log.join('\n');
+    final bool bundleMismatchRepair =
+        failureLogLooksLikeIosInstallBundleIdMismatch(logText);
 
-    if (prior >= max) {
+    if (bundleMismatchRepair &&
+        _bundleMismatchRepairAttempted.contains(repairKey)) {
       job.appendLine(
-        '▌ **자동 재시도 중지** — 같은 작업을 이미 $max번 시도했어요. '
-        '같은 Gradle/APK 오류면 설정을 고친 뒤 **다시 시도** 버튼만 누르세요.',
+        '▌ **자동 복구 중지** — 번들 ID 불일치 전체 재빌드는 이미 1회 실행했어요. '
+        '같은 원인의 반복 설치를 막습니다.',
       );
       return;
     }
 
-    final String logText = job.log.join('\n');
-    if (_shouldSkipAutoRetry(logText, spec)) {
+    if (prior >= max && !bundleMismatchRepair) {
+      job.appendLine(
+        '▌ **자동 재시도 중지** — 같은 작업을 이미 $max번 시도했어요. '
+        '로그의 실제 오류 원인을 확인한 뒤 필요한 복구 경로를 선택하세요.',
+      );
+      return;
+    }
+
+    if (!bundleMismatchRepair && _shouldSkipAutoRetry(logText, spec)) {
       job.appendLine(
         '▌ **자동 재시도 안 함** — 이 오류는 같은 명령을 반복해도 '
         '거의 같아요. 로그·Android 설정을 고친 뒤 수동 **다시 시도**만 쓰세요.',
@@ -55,19 +70,32 @@ class JobAutoRetry {
     final int next = prior + 1;
     _attemptsByLedgerKey[ledgerKey] = next;
     job.autoRetryCount = next;
+    if (bundleMismatchRepair) _bundleMismatchRepairAttempted.add(repairKey);
 
-    final int delaySec =
-        (BuildRoutingPrefs.autoRetryDelaySeconds * next).clamp(10, 120);
+    final int delaySec = (BuildRoutingPrefs.autoRetryDelaySeconds * next).clamp(
+      10,
+      120,
+    );
     job.appendLine(
-      '▌ **자동 재시도** $next/$max (마지막) — ${delaySec}초 후 '
-      '「${effective.buttonLabel}」 · ${effective.subtitleHint}',
+      bundleMismatchRepair
+          ? '▌ **자동 원인 복구** — install-only 캐시 앱의 번들 ID가 달라 '
+                '전체 빌드가 필요합니다. ${delaySec}초 후 앱 내 Xcode 빌드·설치를 1회 실행합니다.'
+          : '▌ **자동 재시도** $next/$max (마지막) — ${delaySec}초 후 '
+                '「${effective.buttonLabel}」 · ${effective.subtitleHint}',
     );
 
     _inFlight.add(job.id);
     unawaited(() async {
       try {
         await Future<void>.delayed(Duration(seconds: delaySec));
-        if (!JobRetryHub.hasHandler || !job.autoRetryAllowed || job.wasCancelled) return;
+        if (!JobRetryHub.hasHandler ||
+            !job.autoRetryAllowed ||
+            job.wasCancelled) {
+          if (bundleMismatchRepair) {
+            _bundleMismatchRepairAttempted.remove(repairKey);
+          }
+          return;
+        }
         await JobRetryHub.run(effective);
       } catch (e, st) {
         debugPrint('JobAutoRetry: $e\n$st');
@@ -79,7 +107,9 @@ class JobAutoRetry {
 
   /// Call when a job succeeds to reset the ledger for that project.
   static void clearLedgerFor(JobRetrySpec spec) {
-    _attemptsByLedgerKey.remove(_ledgerKey(spec));
+    final String key = _ledgerKey(spec);
+    _attemptsByLedgerKey.remove(key);
+    _bundleMismatchRepairAttempted.remove(spec.projectRoot);
   }
 
   static bool _shouldSkipAutoRetry(String logText, JobRetrySpec spec) {
@@ -119,6 +149,8 @@ class JobAutoRetry {
       wirelessDeploy: spec.wirelessDeploy,
       siblingBundleSuffix: spec.siblingBundleSuffix,
       busyIosBundleId: spec.busyIosBundleId,
+      productNameGuess: spec.productNameGuess,
+      nativeIos: spec.nativeIos,
     );
   }
 }

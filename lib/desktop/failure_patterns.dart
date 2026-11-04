@@ -574,6 +574,14 @@ bool failureLogLooksLikeXcodebuildUnknownBuildActionYes(String logText) {
       (t.contains("'YES'") || t.contains('YES'));
 }
 
+/// Native install-only fast path selected a cached `.app` for another target.
+bool failureLogLooksLikeIosInstallBundleIdMismatch(String logText) {
+  final String t = logText.toLowerCase();
+  return t.contains('delete fix version guard') &&
+      t.contains('빌드 번들 id가 대상과 다름') &&
+      t.contains('install-only');
+}
+
 /// DerivedData / XCBuildData corruption during `flutter build ios`.
 bool failureLogLooksLikeXcodeDerivedDataCorruption(String logText) {
   final String t = logText;
