@@ -10,7 +10,7 @@ Future<String?> readFlutterIosRunnerBundleId(String projectRoot) async {
 /// Suffix on the **last** bundle-id segment (e.g. `IsleDeviceActivityMonitor`).
 final RegExp _extensionLastSegmentSuffixRe = RegExp(
   r'(Extension|Service|Widget|Monitor|Report|ContentBlocker|Blocker|'
-  r'Notification|Share|DeviceActivity|dnsproxy|Appex|Tests|UITests)$',
+  r'Notification|Share|DeviceActivity|ScreenTime|dnsproxy|Appex|Tests|UITests)$',
   caseSensitive: false,
 );
 

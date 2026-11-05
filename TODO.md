@@ -103,6 +103,7 @@
 
 - [ ] **Error Handling & Edge Cases:** iOS VPN 서명 실패, adb 미연결, Terminal 조기 종료, jetsam(RAM 부족) 시 스낵바·작업 로그·자동 복구 레지스트리 메시지가 맞는지  
   - [x] 2026-11-05: install-only가 다른 번들 ID의 캐시 `.app`을 고르는 경우 전체 Xcode 빌드로 자동 복구하고, 실패 로그도 해당 원인으로 분류하도록 소스 수정. 사용자 빌드와 기기 설치 확인은 대기.
+  - [x] 2026-11-05: `ScreenTime` 확장 접미사를 메인 앱으로 오인하던 번들 분류를 수정하고 host/extension 조합 회귀 테스트 7개 통과. 설치는 새 Delete Fix 빌드와 iPhone readback 전까지 미확인.
   - *쉬운 말:* 실패해도 “왜?”가 보이게
 
 - [ ] **UI/UX Aesthetics:** Android/iPhone 탭 **배포 2버튼** 레이아웃이 좁은 창에서도 깨지지 않는지, “더 보기”로 고급 옵션 숨김 유지  
@@ -167,6 +168,7 @@
   - [x] 생성된 Terminal 셸을 실제로 실행하는 격리 테스트: Xcode 계정 누락 시 빌드 본문 1회만 실행하고 실패 sentinel 기록, 실행 중 취소 시 하위 프로세스를 종료하고 `cancelled` sentinel 기록. `flutter test test/terminal_build_watchdog_test.dart` 통과(30개).
   - [ ] 설치 앱 UI에서 실제 실패/취소 여정 및 queued job 차단을 확인한다. 현재 Xcode의 `No Accounts`는 소유자 로그인 조치가 필요한 상태이므로 실제 iPhone 빌드는 재시도하지 않는다.
 - [ ] **Only Chat 기반 빌드·설치 복구 연결** — Delete Fix가 실패 로그와 현재 프로젝트·기기 상태를 Only Chat에 최소 범위로 전달해, 단순 재시도 대신 원인을 분류하고 해결 가능한 문제는 승인된 안전한 수정으로 복구한 뒤 결과를 검증한다. 예: Apple 계정 미로그인, 현재 인증서가 빠진 프로파일, `group.com.rogan.risesync` App Groups 권한 누락, Delete Fix와 `devicectl` 사이의 기기 상태 불일치. 계정 로그인·팀 권한처럼 소유자의 조치가 필요한 경우에는 정확한 다음 단계를 안내하고 멈춘다. 같은 오류를 자동 반복하지 않고, 원인 해결이 확인된 뒤에만 제한된 재빌드 1회를 수행하며 빌드·설치·기기 readback을 각각 확인한다. 자격 증명·토큰은 모델에 보내지 않고 로그의 비밀값과 개인 데이터를 제거한다.
+  - 2026-11-05 확인: Only Chat 현재 소스에는 명시적 `workspaceDir`/write-approval API가 있으나 변경사항이 미커밋이고 실행 중인 서버는 2026-11-04 시작, 기본 작업공간도 Only Chat 저장소다. Delete Fix로 요청을 보내지 않았고, 서버가 해당 작업공간을 보장하는 갱신된 런타임 전까지 연결은 미완료.
 
 ### 2026-11-05 — 일반 휴대폰 앱 설치 요청 분류
 

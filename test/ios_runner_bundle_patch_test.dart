@@ -25,6 +25,13 @@ void main() {
       );
     });
 
+    test('Screen Time extension suffix is not the installable host app', () {
+      expect(
+        bundleIdLooksLikeExtensionTarget('com.rogan.pomodorocage.screentime'),
+        isTrue,
+      );
+    });
+
     test('Isle appex suffixes', () {
       expect(
         bundleIdLooksLikeExtensionTarget(
@@ -67,6 +74,18 @@ PRODUCT_BUNDLE_IDENTIFIER = com.isle.app.isle.dev.dfbeta22.IsleSafariContentBloc
       expect(
         resolveMainAppBundleIdFromPbxText(text),
         'com.isle.app.isle.dev.dfbeta22',
+      );
+    });
+
+    test('picks host app over Screen Time and widget extensions', () {
+      const text = '''
+PRODUCT_BUNDLE_IDENTIFIER = com.rogan.pomodorocage;
+PRODUCT_BUNDLE_IDENTIFIER = com.rogan.pomodorocage.screentime;
+PRODUCT_BUNDLE_IDENTIFIER = com.rogan.pomodorocage.widget;
+''';
+      expect(
+        resolveMainAppBundleIdFromPbxText(text),
+        'com.rogan.pomodorocage',
       );
     });
   });
