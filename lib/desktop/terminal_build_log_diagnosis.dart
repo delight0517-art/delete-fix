@@ -24,6 +24,7 @@ enum TerminalBuildLogKind {
   commaPathDefineFlag,
   codeSigning,
   networkExtensionSigning,
+  deviceConnectionWait,
   macIosPlatformMismatch,
   provisioningTeam,
   cocoapods,
@@ -284,6 +285,18 @@ TerminalBuildLogDiagnosis? diagnoseTerminalBuildLog(String logText) {
       headlineKo: '코드 서명 / 프로비저닝',
       detailKo: '별도 앱 번들 ID 는 Apple 개발자 포털·Xcode 서명 프로필에 등록되어 있어야 합니다.',
       playbookTag: 'terminal_signing',
+    );
+  }
+
+  if (failureLogLooksLikeXcodebuildDeviceBusyConnecting(logText)) {
+    return const TerminalBuildLogDiagnosis(
+      kind: TerminalBuildLogKind.deviceConnectionWait,
+      headlineKo: 'iPhone 연결 또는 빌드 대상 확인 필요',
+      detailKo:
+          'Xcode가 iPhone 연결을 기다렸거나 iOS 빌드 대상을 찾지 못했습니다. '
+          '이 로그는 Apple 계정·코드 서명·프로비저닝 실패를 뜻하지 않습니다. '
+          '선택된 iPhone의 연결·신뢰·잠금 상태와 빌드 대상을 확인한 뒤 다시 시도하세요.',
+      playbookTag: 'terminal_device_connection_wait',
     );
   }
 

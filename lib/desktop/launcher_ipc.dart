@@ -27,9 +27,11 @@ class LauncherIpc {
         case 'getIosInstallCandidates':
           return b.getIosInstallCandidates();
         case 'installIosCandidates':
-          final List<dynamic> roots =
-              (call.arguments as Map<dynamic, dynamic>)['roots'] as List<dynamic>;
-          return b.installIosCandidates(roots.cast<String>());
+          final Map<dynamic, dynamic> args =
+              call.arguments as Map<dynamic, dynamic>;
+          final List<dynamic> roots = args['roots'] as List<dynamic>;
+          final String deviceId = args['deviceId'] as String? ?? '';
+          return b.installIosCandidates(roots.cast<String>(), deviceId);
         case 'excludeIosProjects':
           final List<dynamic> roots =
               (call.arguments as Map<dynamic, dynamic>)['roots'] as List<dynamic>;
@@ -145,7 +147,10 @@ class LauncherIpcMainBindings {
 
   final Future<Map<String, dynamic>> Function() buildIosSnapshot;
   final Future<Map<String, dynamic>> Function() getIosInstallCandidates;
-  final Future<Map<String, dynamic>> Function(List<String> roots)
+  final Future<Map<String, dynamic>> Function(
+    List<String> roots,
+    String expectedDeviceId,
+  )
       installIosCandidates;
   final Future<void> Function(List<String> roots) excludeIosProjects;
   final Future<void> Function() openDeployBacklog;
@@ -192,10 +197,13 @@ class LauncherIpcClient {
     return Map<String, dynamic>.from(raw! as Map<dynamic, dynamic>);
   }
 
-  Future<Map<String, dynamic>> installIosCandidates(List<String> roots) async {
+  Future<Map<String, dynamic>> installIosCandidates(
+    List<String> roots, {
+    required String expectedDeviceId,
+  }) async {
     final Object? raw = await LauncherIpc.channel.invokeMethod<Object?>(
       'installIosCandidates',
-      <String, Object?>{'roots': roots},
+      <String, Object?>{'roots': roots, 'deviceId': expectedDeviceId},
     );
     return Map<String, dynamic>.from(raw! as Map<dynamic, dynamic>);
   }

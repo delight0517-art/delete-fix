@@ -3839,19 +3839,67 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
                 .toList(),
           };
         },
-        installIosCandidates: (List<String> roots) async {
+        installIosCandidates:
+            (List<String> roots, String expectedDeviceId) async {
           final String? deviceId = _selectedDeviceId;
           if (deviceId == null ||
-              !_devices.any((_IosDevice d) => d.identifier == deviceId)) {
+              deviceId != expectedDeviceId ||
+              !_devices.any((_IosDevice d) => d.identifier == deviceId) ||
+              _deviceLink.deviceId != deviceId ||
+              !_deviceLink.isConnected) {
             return <String, dynamic>{
               'started': false,
-              'message': '선택된 iPhone 기기가 연결되어 있지 않습니다.',
+              'message': '확인한 iPhone이 현재 선택된 기기와 다르거나 연결을 확인하지 못했습니다. 설치를 시작하지 않았습니다.',
             };
           }
+
+          // Re-read the physical device after the chat's confirmation dialog.
+          // The inventory shown in chat can become stale while the user decides.
+          late final List<InstalledIosApp> freshInstalledApps;
+          try {
+            freshInstalledApps = await _fetchInstalledAppsForDevice(deviceId);
+          } catch (_) {
+            return <String, dynamic>{
+              'started': false,
+              'message':
+                  'iPhone의 최신 설치 앱 목록을 다시 읽지 못했습니다. 연결·잠금 상태를 확인한 뒤 다시 시도해 주세요. 설치는 시작하지 않았습니다.',
+            };
+          }
+          if (!mounted ||
+              _selectedDeviceId != deviceId ||
+              !_devices.any((_IosDevice d) => d.identifier == deviceId) ||
+              _deviceLink.deviceId != deviceId ||
+              !_deviceLink.isConnected ||
+              freshInstalledApps.isEmpty) {
+            return <String, dynamic>{
+              'started': false,
+              'message':
+                  'iPhone 연결 또는 최신 앱 목록을 확인하지 못했습니다. 설치를 시작하지 않았습니다.',
+            };
+          }
+          setState(() {
+            _apps = freshInstalledApps;
+            _appsAt = DateTime.now();
+            _appsInventoryOk = true;
+            _appsInventoryDeviceId = deviceId;
+            _appsLoadError = null;
+          });
           await UnifiedScanCoordinator.instance.refresh(
             refreshDeployBacklog: true,
-            iphoneApps: _apps,
+            iphoneApps: freshInstalledApps,
           );
+          if (!mounted ||
+              _selectedDeviceId != deviceId ||
+              _deviceLink.deviceId != deviceId ||
+              !_deviceLink.isConnected ||
+              !_appsInventoryOk ||
+              _appsInventoryDeviceId != deviceId) {
+            return <String, dynamic>{
+              'started': false,
+              'message':
+                  '확인 중 iPhone 연결 또는 앱 목록이 바뀌어 설치를 시작하지 않았습니다. 목록을 다시 확인해 주세요.',
+            };
+          }
           final Set<String> requested = roots.toSet();
           final List<DeployBacklogEntry> selected = DeployBacklogService
               .instance

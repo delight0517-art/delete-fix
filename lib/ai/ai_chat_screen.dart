@@ -728,6 +728,10 @@ class _AiChatScreenState extends State<AiChatScreen> {
           bool openedInstallList = false;
           Map<String, dynamic>? installResult;
           if (shouldOpenInstallList) {
+            final String expectedDeviceId =
+                snapshot['deviceId']?.toString() ?? '';
+            final String expectedDeviceName =
+                snapshot['device']?.toString() ?? '확인된 iPhone';
             if (!mounted) return;
             final List<Map<String, String>> selectedApps = _iosCandidateMap
                 .where(
@@ -741,13 +745,15 @@ class _AiChatScreenState extends State<AiChatScreen> {
                   builder: (BuildContext dialogContext) => AlertDialog(
                     title: const Text('iPhone 앱 설치/업데이트 확인'),
                     content: Text(
-                      selectedApps
-                          .map(
-                            (app) => app['action'] == 'update'
-                                ? '${app['name']} · ${app['installedVersion']} → ${app['version']} 업데이트'
-                                : '${app['name']} · ${app['version']} 설치',
-                          )
-                          .join('\n'),
+                      <String>[
+                        '대상 iPhone: $expectedDeviceName',
+                        '',
+                        ...selectedApps.map(
+                          (app) => app['action'] == 'update'
+                              ? '${app['name']} · ${app['installedVersion']} → ${app['version']} 업데이트'
+                              : '${app['name']} · ${app['version']} 설치',
+                        ),
+                      ].join('\n'),
                     ),
                     actions: <Widget>[
                       TextButton(
@@ -763,8 +769,15 @@ class _AiChatScreenState extends State<AiChatScreen> {
                 ) ??
                 false;
             if (confirmed && mounted) {
-              installResult = await LauncherIpcClient.instance
-                  .installIosCandidates(selectedRoots);
+              installResult = expectedDeviceId.isEmpty
+                  ? <String, dynamic>{
+                      'started': false,
+                      'message': '확인 대상 iPhone을 식별하지 못해 설치를 시작하지 않았습니다.',
+                    }
+                  : await LauncherIpcClient.instance.installIosCandidates(
+                      selectedRoots,
+                      expectedDeviceId: expectedDeviceId,
+                    );
               openedInstallList = true;
             }
             _iosInstallRequestPending = false;

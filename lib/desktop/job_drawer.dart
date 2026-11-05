@@ -15,6 +15,7 @@ import 'job_retry.dart';
 import 'jobs.dart';
 import 'silent_log.dart';
 import 'terminal_job_commands.dart';
+import 'terminal_build_log_diagnosis.dart';
 import 'terminal_log_timestamps.dart';
 import 'verified_clipboard.dart';
 import 'website_dev_browser_launcher.dart';
@@ -2179,6 +2180,9 @@ class _LogToolbar extends StatelessWidget {
 String buildAgentPrompt(Job job) {
   final tail = _tailLog(job.log, maxLines: 120);
   final hints = _detectKnownIssues(job.log);
+  final TerminalBuildLogDiagnosis? diagnosis = diagnoseTerminalBuildLog(
+    job.log.join('\n'),
+  );
   final status = switch (job.status) {
     JobStatus.running => '진행 중',
     JobStatus.success => '성공',
@@ -2204,6 +2208,36 @@ String buildAgentPrompt(Job job) {
     ..writeln('- 머신: $platform')
     ..writeln('- 호스트 앱: Delete Fix (Flutter macOS 데스크톱)')
     ..writeln('- Cursor 라이브 컨텍스트: ${AgentLiveContext.globalMarkdownPath}');
+
+  const Set<TerminalBuildLogKind> iosInstallDiagnosisKinds = <
+    TerminalBuildLogKind
+  >{
+    TerminalBuildLogKind.codeSigning,
+    TerminalBuildLogKind.networkExtensionSigning,
+    TerminalBuildLogKind.deviceConnectionWait,
+    TerminalBuildLogKind.provisioningTeam,
+  };
+  if (diagnosis != null &&
+      iosInstallDiagnosisKinds.contains(diagnosis.kind)) {
+    buf
+      ..writeln()
+      ..writeln('## Delete Fix 로그 분류 (규칙 기반 참고)')
+      ..writeln('- ${diagnosis.headlineKo}')
+      ..writeln('- ${diagnosis.detailKo}');
+  }
+
+  if (diagnosis != null &&
+      iosInstallDiagnosisKinds.contains(diagnosis.kind)) {
+    buf
+      ..writeln()
+      ..writeln('## 설치 안전 경계')
+      ..writeln(
+        '- 후보 조회·검색은 설치를 시작하지 않습니다. 실제 iPhone 설치는 현재 기기 연결과 최신 설치 앱 목록을 다시 확인하고, 사용자의 명시적 설치 확인을 받은 뒤에만 진행합니다.',
+      )
+      ..writeln(
+        '- iPhone 연결 대기/빌드 대상 오류와 Apple 계정·팀·서명·프로비저닝 오류를 구분하세요. 한 종류의 오류를 다른 종류로 진단하거나 같은 빌드·설치를 자동 반복하지 마세요.',
+      );
+  }
 
   if (job.canonicalProjectRoot != null) {
     buf.writeln('- 프로젝트 루트: ${job.canonicalProjectRoot}');
