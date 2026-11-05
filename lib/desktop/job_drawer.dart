@@ -13,6 +13,7 @@ import 'job_log_paths.dart';
 import 'job_repair_and_retry.dart';
 import 'job_retry.dart';
 import 'jobs.dart';
+import 'only_chat_failure_diagnostic.dart';
 import 'silent_log.dart';
 import 'terminal_job_commands.dart';
 import 'terminal_build_log_diagnosis.dart';
@@ -1206,6 +1207,7 @@ class _LogViewState extends State<_LogView> {
   final ScrollController _ctrl = ScrollController();
   final PageStorageBucket _scrollBucket = PageStorageBucket();
   bool _repairing = false;
+  bool _onlyChatDiagnosing = false;
 
   @override
   void initState() {
@@ -1280,6 +1282,100 @@ class _LogViewState extends State<_LogView> {
     }
   }
 
+  Future<void> _requestOnlyChatDiagnosis() async {
+    if (_onlyChatDiagnosing) return;
+    setState(() => _onlyChatDiagnosing = true);
+    try {
+      final OnlyChatFailureDiagnosis diagnosis =
+          await OnlyChatFailureDiagnostic.run(widget.job);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext context) => AlertDialog(
+          title: const Text('Only Chat · 실패 원인 진단'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    'Qwen2.5 3B · 이 Mac에서 실행 · 읽기 전용',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.teal.shade800,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  _OnlyChatDiagnosisSection(
+                    title: '요약',
+                    child: SelectableText(diagnosis.summary),
+                  ),
+                  _OnlyChatDiagnosisSection(
+                    title: '원인',
+                    child: SelectableText(diagnosis.rootCause),
+                  ),
+                  if (diagnosis.evidence.isNotEmpty)
+                    _OnlyChatDiagnosisSection(
+                      title: '확인 근거',
+                      child: _OnlyChatDiagnosisList(diagnosis.evidence),
+                    ),
+                  if (diagnosis.nextSteps.isNotEmpty)
+                    _OnlyChatDiagnosisSection(
+                      title: '다음 단계',
+                      child: _OnlyChatDiagnosisList(diagnosis.nextSteps),
+                    ),
+                  if (diagnosis.ownerActionRequired &&
+                      diagnosis.ownerAction != null)
+                    _OnlyChatDiagnosisSection(
+                      title: '소유자 조치 필요',
+                      child: SelectableText(diagnosis.ownerAction!),
+                    ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '확신도 ${(diagnosis.confidence * 100).round()}% · 이 진단은 파일 수정·명령 실행·빌드·설치·재시도를 하지 않았습니다.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.blueGrey.shade700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('닫기'),
+            ),
+          ],
+        ),
+      );
+    } on OnlyChatDiagnosticException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.message),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Only Chat 진단을 완료하지 못했습니다. 자동 재시도는 하지 않았습니다.'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 5),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _onlyChatDiagnosing = false);
+    }
+  }
+
   Future<void> _repairAndDownload() async {
     if (_repairing) return;
     setState(() => _repairing = true);
@@ -1326,6 +1422,13 @@ class _LogViewState extends State<_LogView> {
               onOpenInAppAi: widget.job.log.isEmpty
                   ? null
                   : () => _openInAppAi(context),
+              onOnlyChatDiagnosis:
+                  widget.job.status == JobStatus.failed &&
+                      widget.job.canonicalProjectRoot != null &&
+                      widget.job.log.isNotEmpty
+                  ? () => unawaited(_requestOnlyChatDiagnosis())
+                  : null,
+              onlyChatDiagnosisRunning: _onlyChatDiagnosing,
               onLaunchMacApp:
                   widget.job.status == JobStatus.success && macLaunch != null
                   ? () async {
@@ -1941,6 +2044,51 @@ List<_MergedLogTapSpan> _mergeLogLineTapSpans(String line) {
   return out;
 }
 
+class _OnlyChatDiagnosisSection extends StatelessWidget {
+  const _OnlyChatDiagnosisSection({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 4),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _OnlyChatDiagnosisList extends StatelessWidget {
+  const _OnlyChatDiagnosisList(this.items);
+
+  final List<String> items;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: items
+          .map(
+            (String item) => Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: SelectableText('• $item'),
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+}
+
 /// Toolbar above the dark log area. Hosts the two big asks from real-world
 /// use: "give me the whole console" and "give me a prompt I can paste into
 /// Cursor / ChatGPT to fix this exact failure".
@@ -1951,6 +2099,8 @@ class _LogToolbar extends StatelessWidget {
     required this.onCopyPrompt,
     this.onCopyTerminal,
     this.onOpenInAppAi,
+    this.onOnlyChatDiagnosis,
+    this.onlyChatDiagnosisRunning = false,
     this.onLaunchMacApp,
     this.onRevealInFinder,
     this.onOpenWebsiteDev,
@@ -1961,6 +2111,8 @@ class _LogToolbar extends StatelessWidget {
   final VoidCallback? onCopyPrompt;
   final VoidCallback? onCopyTerminal;
   final VoidCallback? onOpenInAppAi;
+  final VoidCallback? onOnlyChatDiagnosis;
+  final bool onlyChatDiagnosisRunning;
   final VoidCallback? onLaunchMacApp;
   final VoidCallback? onRevealInFinder;
   final VoidCallback? onOpenWebsiteDev;
@@ -2155,6 +2307,39 @@ class _LogToolbar extends StatelessWidget {
                   textStyle: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+            if (onOnlyChatDiagnosis != null) ...<Widget>[
+              const SizedBox(width: 4),
+              Tooltip(
+                message:
+                    '선택한 실패 로그 일부와 프로젝트 경로를 로컬 Only Chat에 전달합니다. 파일 읽기만 허용하며 수정·명령 실행은 하지 않습니다.',
+                child: OutlinedButton.icon(
+                  onPressed: onlyChatDiagnosisRunning
+                      ? null
+                      : onOnlyChatDiagnosis,
+                  icon: onlyChatDiagnosisRunning
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.hub_outlined, size: 16),
+                  label: Text(
+                    onlyChatDiagnosisRunning ? '진단 중…' : 'Only Chat 진단',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.teal.shade900,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
               ),
