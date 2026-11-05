@@ -1603,7 +1603,7 @@ class _LogViewState extends State<_LogView> {
                                 )
                               : const Icon(Icons.build_circle_outlined),
                           label: Text(
-                            _repairing ? '오류를 고치는 중…' : '오류를 고치고 다시 다운로드',
+                            _repairing ? '오류를 고치는 중…' : '안전 복구 후 다시 빌드·설치',
                           ),
                           style: FilledButton.styleFrom(
                             backgroundColor: Colors.teal.shade700,
@@ -1613,6 +1613,15 @@ class _LogViewState extends State<_LogView> {
                               fontWeight: FontWeight.w800,
                             ),
                           ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        '등록된 안전 수정이 성공한 경우에만 새 빌드·설치 작업을 시작합니다. 인식된 수정이 없으면 같은 작업을 반복하지 않아요.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.teal.shade900,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                       const SizedBox(height: 10),

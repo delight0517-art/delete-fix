@@ -69,7 +69,13 @@ abstract final class JobRepairAndRetry {
             autoRetry: () async {},
           );
     if (outcomes.isEmpty) {
-      job.appendLine('▌ 등록된 수정 규칙은 없지만, 이 작업은 안전하게 재시도할 수 있습니다.');
+      job.appendLine(
+        '▌ 등록된 안전 수정이 없어 다시 빌드·설치하지 않았어요. 같은 오류를 자동으로 반복하지 않았습니다.',
+      );
+      job.appendLine(
+        '▌ Only Chat 진단으로 원인을 확인하거나, 동일 설정 재시도는 위의 빨간 버튼에서 직접 선택하세요.',
+      );
+      return;
     }
     final bool needsUserAction = outcomes.any(
       (BuildAutoFixOutcome outcome) => outcome.reason == 'requires_user_action',
@@ -97,10 +103,6 @@ abstract final class JobRepairAndRetry {
     if (fixed) {
       job.appendLine('✓ 안전 복구를 적용했습니다.');
     }
-    if (outcomes.isEmpty) {
-      job.appendLine('▌ 자동 수정은 적용되지 않았어요. 비치명 오류이므로 기존 작업을 다시 시도합니다.');
-    }
-
     job.appendLine('▌ 같은 작업을 다시 시작합니다. 다운로드/설치 완료는 새 작업 결과에서 확인하세요.');
     unawaited(JobRetryHub.run(retry));
   }

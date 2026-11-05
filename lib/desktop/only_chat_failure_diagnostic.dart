@@ -19,6 +19,12 @@ abstract final class OnlyChatFailureDiagnostic {
     port: 8899,
     path: '/api/turn',
   );
+  static final Uri _statusUri = Uri(
+    scheme: 'http',
+    host: '127.0.0.1',
+    port: 8899,
+    path: '/api/admin-manager/status',
+  );
   static const String _model = 'qwen2.5:3b';
   static const String _modelTierId = 'ollama-local-qwen25-3b';
   static const Duration _connectTimeout = Duration(seconds: 8);
@@ -76,6 +82,7 @@ abstract final class OnlyChatFailureDiagnostic {
 
     final http.Client client = http.Client();
     try {
+      await _checkChatRespondCapability(client);
       final http.Request request = http.Request('POST', _turnUri)
         ..headers.addAll(<String, String>{
           HttpHeaders.acceptHeader: 'text/event-stream',
@@ -185,6 +192,61 @@ abstract final class OnlyChatFailureDiagnostic {
       );
     } finally {
       client.close();
+    }
+  }
+
+  static Future<void> _checkChatRespondCapability(http.Client client) async {
+    try {
+      final http.Response response = await client
+          .get(
+            _statusUri,
+            headers: <String, String>{
+              HttpHeaders.acceptHeader: 'application/json',
+            },
+          )
+          .timeout(_connectTimeout);
+      if (response.statusCode != HttpStatus.ok) return;
+      final Object? decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) return;
+      final Object? rawCapabilities = decoded['capabilities'];
+      final Object? rawModules = decoded['modules'];
+      if (rawCapabilities is! List<Object?>) return;
+      Map<String, dynamic>? chat;
+      for (final Object? capability in rawCapabilities) {
+        if (capability is Map<String, dynamic> &&
+            capability['id'] == 'chat.respond') {
+          chat = capability;
+          break;
+        }
+      }
+      final Object? rawState = chat?['state'];
+      if (rawState is! String || rawState == 'available') return;
+      final List<String> staleModules = rawModules is List<Object?>
+          ? rawModules
+                .whereType<Map<String, dynamic>>()
+                .where((Map<String, dynamic> row) => row['state'] == 'stale')
+                .map((Map<String, dynamic> row) => row['id'])
+                .whereType<String>()
+                .take(4)
+                .toList(growable: false)
+          : const <String>[];
+      final String staleDetail = staleModules.isEmpty
+          ? ''
+          : ' 오래된 모듈: ${staleModules.join(', ')}.';
+      throw OnlyChatDiagnosticException(
+        'chat_respond_unavailable',
+        'Only Chat 상태 API는 응답하지만 채팅 응답 기능은 $rawState입니다.$staleDetail AI Router가 원인인지는 이 상태만으로 확인되지 않았습니다.',
+      );
+    } on OnlyChatDiagnosticException {
+      rethrow;
+    } on TimeoutException {
+      // Continue to the actual turn request; it reports the connection failure.
+    } on SocketException {
+      // Continue to the actual turn request; it reports the connection failure.
+    } on FormatException {
+      // Older Only Chat versions may not expose the structured status payload.
+    } catch (_) {
+      // Status is advisory; the turn request remains the source of truth.
     }
   }
 
