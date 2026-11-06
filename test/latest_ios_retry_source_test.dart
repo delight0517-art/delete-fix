@@ -209,6 +209,42 @@ void main() {
     }
   });
 
+  test('persisted retry intent cannot replay a previous Terminal command', () {
+    final JobRetrySpec spec = JobRetrySpec(
+      kind: JobRetryKind.terminalInstall,
+      projectRoot: '/current-project',
+      bundleId: 'com.test.app',
+      deviceId: 'device-1',
+    );
+    final Map<String, Object?> serialized = spec.toJson();
+
+    expect(
+      serialized.keys,
+      unorderedEquals(<String>[
+        'kind',
+        'projectRoot',
+        'bundleId',
+        'deviceId',
+        'deviceDisplayName',
+        'wirelessDeploy',
+        'siblingBundleSuffix',
+        'busyIosBundleId',
+        'installPath',
+        'productNameGuess',
+        'nativeIos',
+      ]),
+    );
+
+    final JobRetrySpec restored = JobRetrySpec.fromJson(<String, dynamic>{
+      ...serialized,
+      'terminalCommand': 'flutter build ios --release && old-install.sh',
+      'scriptPath': '/tmp/previous-terminal-job.sh',
+    })!;
+
+    expect(restored.toJson(), serialized);
+    expect(restored.retryDescriptionKo, contains('실패 당시 Terminal 명령'));
+  });
+
   test(
     'build retries and artifact reinstall state their distinct behavior',
     () {
