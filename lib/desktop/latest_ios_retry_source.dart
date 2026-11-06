@@ -1,38 +1,144 @@
+import 'dart:io';
+
 import 'models.dart';
 import 'job_retry.dart';
 
-/// Resolve the one freshest discovered project for a bundle.
-/// Returns null for missing or tied candidates so retry never guesses.
-FlutterProject? latestIosRetrySource(
+/// Resolve the one freshest discovered project for a bundle by source-file
+/// modification time. `FlutterProject.lastModified` tracks the discovery
+/// marker (usually pubspec.yaml), which can stay old while app code changes.
+/// Returns null for missing, unreadable, or tied candidates so retry never
+/// falls back to a stale terminal working directory.
+Future<FlutterProject?> latestIosRetrySource(
   Iterable<FlutterProject> projects,
   String bundleId,
-) {
+) async {
   final matches = projects
       .where((FlutterProject project) => project.matchesBundleId(bundleId))
       .toList(growable: false);
   if (matches.isEmpty) return null;
-  final latest = matches
-      .map((FlutterProject project) => project.lastModified)
+
+  final List<(FlutterProject, DateTime)> versions =
+      <(FlutterProject, DateTime)>[];
+  for (final FlutterProject project in matches) {
+    final DateTime? modified = await _latestSourceFileModification(
+      project.rootPath,
+    );
+    if (modified == null) return null;
+    versions.add((project, modified));
+  }
+  final DateTime latest = versions
+      .map((entry) => entry.$2)
       .reduce((a, b) => a.isAfter(b) ? a : b);
-  final freshest = matches
-      .where((FlutterProject project) => project.lastModified == latest)
+  final List<FlutterProject> freshest = versions
+      .where((entry) => entry.$2 == latest)
+      .map((entry) => entry.$1)
       .toList(growable: false);
   return freshest.length == 1 ? freshest.single : null;
 }
 
+const Set<String> _generatedDirectories = <String>{
+  '.dart_tool',
+  '.git',
+  '.gradle',
+  '.symlinks',
+  'build',
+  'coverage',
+  'DerivedData',
+  'node_modules',
+  'Pods',
+};
+
+const Set<String> _sourceExtensions = <String>{
+  '.c',
+  '.cc',
+  '.cpp',
+  '.dart',
+  '.entitlements',
+  '.gradle',
+  '.h',
+  '.hpp',
+  '.html',
+  '.java',
+  '.js',
+  '.json',
+  '.jsx',
+  '.kt',
+  '.m',
+  '.mm',
+  '.plist',
+  '.pbxproj',
+  '.py',
+  '.rs',
+  '.sh',
+  '.swift',
+  '.toml',
+  '.ts',
+  '.tsx',
+  '.xcconfig',
+  '.xml',
+  '.yaml',
+  '.yml',
+};
+
+Future<DateTime?> _latestSourceFileModification(String rootPath) async {
+  final Directory root = Directory(rootPath);
+  if (!await root.exists()) return null;
+
+  DateTime? latest;
+  final List<Directory> pending = <Directory>[root];
+  try {
+    while (pending.isNotEmpty) {
+      final Directory directory = pending.removeLast();
+      await for (final FileSystemEntity entity in directory.list(
+        followLinks: false,
+      )) {
+        final String name = entity.uri.pathSegments.lastWhere(
+          (String segment) => segment.isNotEmpty,
+          orElse: () => '',
+        );
+        if (entity is Directory) {
+          if (!_generatedDirectories.contains(name) && !name.startsWith('.')) {
+            pending.add(entity);
+          }
+          continue;
+        }
+        if (entity is! File) continue;
+        final String fileName = entity.uri.pathSegments.last;
+        final int dot = fileName.lastIndexOf('.');
+        final String extension = dot < 0
+            ? ''
+            : fileName.substring(dot).toLowerCase();
+        if (!_sourceExtensions.contains(extension) &&
+            fileName != 'Podfile' &&
+            fileName != 'pubspec') {
+          continue;
+        }
+        final DateTime modified = await entity.lastModified();
+        if (latest == null || modified.isAfter(latest)) latest = modified;
+      }
+    }
+  } on FileSystemException {
+    return null;
+  }
+  return latest;
+}
+
 /// Rebind an iOS retry to the current source snapshot. Non-iOS jobs are
 /// returned unchanged; missing or ambiguous iOS candidates refuse the retry.
-JobRetrySpec? rebindIosRetryToLatestSource(
+Future<JobRetrySpec?> rebindIosRetryToLatestSource(
   JobRetrySpec spec,
   Iterable<FlutterProject> projects,
-) {
+) async {
   if (spec.kind != JobRetryKind.iosReinstall &&
       spec.kind != JobRetryKind.terminalInstall) {
     return spec;
   }
   final String? bundleId = spec.bundleId;
   if (bundleId == null || bundleId.isEmpty) return null;
-  final FlutterProject? project = latestIosRetrySource(projects, bundleId);
+  final FlutterProject? project = await latestIosRetrySource(
+    projects,
+    bundleId,
+  );
   if (project == null) return null;
   return JobRetrySpec(
     kind: spec.kind,

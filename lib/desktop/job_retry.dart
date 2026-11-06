@@ -40,16 +40,16 @@ class JobRetrySpec {
   final bool nativeIos;
 
   String get buttonLabel => switch (kind) {
-        JobRetryKind.iosReinstall =>
-          siblingBundleSuffix != null && siblingBundleSuffix!.isNotEmpty
-              ? '별도 앱 다시 재설치'
-              : '다시 재설치',
-        JobRetryKind.terminalInstall => 'Terminal에서 다시 빌드·설치',
-        JobRetryKind.androidApkExport => 'APK 다시 만들기 (카톡용)',
-        JobRetryKind.androidAabExport => 'Play Store AAB 다시 만들기',
-        JobRetryKind.macRebuild => 'Mac 다시 빌드',
-        JobRetryKind.installFromPath => '다시 설치',
-      };
+    JobRetryKind.iosReinstall =>
+      siblingBundleSuffix != null && siblingBundleSuffix!.isNotEmpty
+          ? '최신 코드로 별도 앱 다시 빌드·설치'
+          : '최신 코드로 다시 빌드·설치',
+    JobRetryKind.terminalInstall => '최신 코드로 다시 빌드·설치',
+    JobRetryKind.androidApkExport => 'APK 다시 만들기 (카톡용)',
+    JobRetryKind.androidAabExport => 'Play Store AAB 다시 만들기',
+    JobRetryKind.macRebuild => 'Mac 다시 빌드',
+    JobRetryKind.installFromPath => '다시 설치',
+  };
 
   String get subtitleHint => projectRoot.split('/').last;
 

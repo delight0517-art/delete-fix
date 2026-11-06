@@ -1,63 +1,199 @@
+import 'dart:io';
+
 import 'package:app_delete_assistant/desktop/latest_ios_retry_source.dart';
 import 'package:app_delete_assistant/desktop/models.dart';
 import 'package:app_delete_assistant/desktop/job_retry.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-FlutterProject project(String path, DateTime modified, {String bundle = 'com.test.app'}) =>
-    FlutterProject(
-      packageName: path,
-      rootPath: path,
-      iosBundleIds: <String>[bundle],
-      macosBundleIds: const <String>[],
-      recentMacAppPath: null,
-      lastModified: modified,
-    );
+FlutterProject project(
+  String path,
+  DateTime markerModified, {
+  String bundle = 'com.test.app',
+}) => FlutterProject(
+  packageName: path,
+  rootPath: path,
+  iosBundleIds: <String>[bundle],
+  macosBundleIds: const <String>[],
+  recentMacAppPath: null,
+  lastModified: markerModified,
+);
+
+Future<T> withSourceRoots<T>(Future<T> Function(Directory root) run) async {
+  final Directory root = await Directory.systemTemp.createTemp(
+    'deletefix-latest-source-',
+  );
+  try {
+    return await run(root);
+  } finally {
+    if (await root.exists()) await root.delete(recursive: true);
+  }
+}
+
+Future<void> writeSourceFile(
+  String root,
+  String relativePath,
+  DateTime modified,
+) async {
+  final File file = File('$root/$relativePath');
+  await file.parent.create(recursive: true);
+  await file.writeAsString('// source fixture');
+  await file.setLastModified(modified);
+}
 
 void main() {
-  test('selects newest matching bundle source', () {
-    final old = project('/old', DateTime(2026, 1));
-    final newest = project('/new', DateTime(2026, 2));
-    expect(latestIosRetrySource(<FlutterProject>[old, newest], 'com.test.app'), newest);
+  test('selects newest code even when its project marker is older', () async {
+    await withSourceRoots((Directory root) async {
+      final String oldRoot = '${root.path}/old-checkout';
+      final String newRoot = '${root.path}/latest-checkout';
+      await writeSourceFile(oldRoot, 'pubspec.yaml', DateTime(2026, 3));
+      await writeSourceFile(oldRoot, 'lib/main.dart', DateTime(2026, 4));
+      await writeSourceFile(newRoot, 'pubspec.yaml', DateTime(2026, 1));
+      await writeSourceFile(newRoot, 'lib/main.dart', DateTime(2026, 5));
+
+      final FlutterProject old = project(oldRoot, DateTime(2026, 3));
+      final FlutterProject latest = project(newRoot, DateTime(2026, 1));
+      expect(
+        await latestIosRetrySource(<FlutterProject>[
+          old,
+          latest,
+        ], 'com.test.app'),
+        latest,
+      );
+    });
   });
 
-  test('returns null for missing or tied candidates', () {
-    expect(latestIosRetrySource(<FlutterProject>[], 'com.test.app'), isNull);
-    final time = DateTime(2026, 2);
+  test(
+    'returns null for missing, unreadable, or tied source candidates',
+    () async {
+      expect(
+        await latestIosRetrySource(<FlutterProject>[], 'com.test.app'),
+        isNull,
+      );
+      await withSourceRoots((Directory root) async {
+        final DateTime modified = DateTime(2026, 5);
+        final String firstRoot = '${root.path}/first';
+        final String secondRoot = '${root.path}/second';
+        await writeSourceFile(firstRoot, 'lib/main.dart', modified);
+        await writeSourceFile(secondRoot, 'lib/main.dart', modified);
+        expect(
+          await latestIosRetrySource(<FlutterProject>[
+            project(firstRoot, DateTime(2026, 3)),
+            project(secondRoot, DateTime(2026, 4)),
+          ], 'com.test.app'),
+          isNull,
+        );
+        expect(
+          await latestIosRetrySource(<FlutterProject>[
+            project('${root.path}/missing', DateTime(2026, 6)),
+          ], 'com.test.app'),
+          isNull,
+        );
+      });
+    },
+  );
+
+  test(
+    'ignores newer generated build files when comparing source versions',
+    () async {
+      await withSourceRoots((Directory root) async {
+        final String oldRoot = '${root.path}/old-checkout';
+        final String newRoot = '${root.path}/latest-checkout';
+        await writeSourceFile(oldRoot, 'lib/main.dart', DateTime(2026, 3));
+        await writeSourceFile(
+          oldRoot,
+          'build/generated.dart',
+          DateTime(2026, 6),
+        );
+        await writeSourceFile(newRoot, 'lib/main.dart', DateTime(2026, 4));
+        final FlutterProject latest = project(newRoot, DateTime(2026, 1));
+        expect(
+          await latestIosRetrySource(<FlutterProject>[
+            project(oldRoot, DateTime(2026, 5)),
+            latest,
+          ], 'com.test.app'),
+          latest,
+        );
+      });
+    },
+  );
+
+  test(
+    'both iOS retry routes rebind the saved stale path to latest source',
+    () async {
+      await withSourceRoots((Directory root) async {
+        final String olderRoot = '${root.path}/old-checkout';
+        final String latestRoot = '${root.path}/latest-checkout';
+        await writeSourceFile(olderRoot, 'lib/main.dart', DateTime(2026, 4));
+        await writeSourceFile(latestRoot, 'lib/main.dart', DateTime(2026, 5));
+        final List<FlutterProject> projects = <FlutterProject>[
+          project(olderRoot, DateTime(2026, 1)),
+          project(latestRoot, DateTime(2026, 2)),
+        ];
+
+        for (final JobRetryKind kind in <JobRetryKind>[
+          JobRetryKind.iosReinstall,
+          JobRetryKind.terminalInstall,
+        ]) {
+          final JobRetrySpec? rebound = await rebindIosRetryToLatestSource(
+            JobRetrySpec(
+              kind: kind,
+              projectRoot: '/stale-terminal-path',
+              bundleId: 'com.test.app',
+            ),
+            projects,
+          );
+          expect(rebound?.projectRoot, latestRoot);
+          expect(rebound?.kind, kind);
+        }
+      });
+    },
+  );
+
+  test('iOS retry refuses missing bundle and tied latest sources', () async {
+    final JobRetrySpec spec = JobRetrySpec(
+      kind: JobRetryKind.terminalInstall,
+      projectRoot: '/stale',
+      bundleId: 'com.test.app',
+    );
     expect(
-      latestIosRetrySource(<FlutterProject>[project('/a', time), project('/b', time)], 'com.test.app'),
+      await rebindIosRetryToLatestSource(spec, <FlutterProject>[]),
+      isNull,
+    );
+    await withSourceRoots((Directory root) async {
+      final DateTime modified = DateTime(2026, 5);
+      final String firstRoot = '${root.path}/first';
+      final String secondRoot = '${root.path}/second';
+      await writeSourceFile(firstRoot, 'lib/main.dart', modified);
+      await writeSourceFile(secondRoot, 'lib/main.dart', modified);
+      expect(
+        await rebindIosRetryToLatestSource(spec, <FlutterProject>[
+          project(firstRoot, DateTime(2026, 3)),
+          project(secondRoot, DateTime(2026, 4)),
+        ]),
+        isNull,
+      );
+    });
+    expect(
+      await rebindIosRetryToLatestSource(
+        JobRetrySpec(kind: JobRetryKind.iosReinstall, projectRoot: '/stale'),
+        <FlutterProject>[project('/stale', DateTime(2026, 1))],
+      ),
       isNull,
     );
   });
-  test('both iOS retry routes rebind the saved stale path to latest source', () {
-  final older = project('/old-checkout', DateTime(2026, 1));
-  final latest = project('/latest-checkout', DateTime(2026, 2));
-  for (final kind in <JobRetryKind>[
-    JobRetryKind.iosReinstall,
-    JobRetryKind.terminalInstall,
-  ]) {
-    final rebound = rebindIosRetryToLatestSource(
-      JobRetrySpec(kind: kind, projectRoot: '/stale-terminal-path', bundleId: 'com.test.app'),
-      <FlutterProject>[older, latest],
-    );
-    expect(rebound?.projectRoot, '/latest-checkout');
-    expect(rebound?.kind, kind);
-  }
-  });
 
-  test('iOS retry refuses missing bundle and tied latest sources', () {
-  final spec = JobRetrySpec(
-    kind: JobRetryKind.terminalInstall,
-    projectRoot: '/stale',
-    bundleId: 'com.test.app',
-  );
-  expect(rebindIosRetryToLatestSource(spec, <FlutterProject>[]), isNull);
-  final time = DateTime(2026, 2);
-  expect(
-    rebindIosRetryToLatestSource(
-      spec,
-      <FlutterProject>[project('/a', time), project('/b', time)],
-    ),
-    isNull,
-  );
+  test('iOS retry labels describe rebuilding from latest source', () {
+    for (final JobRetryKind kind in <JobRetryKind>[
+      JobRetryKind.iosReinstall,
+      JobRetryKind.terminalInstall,
+    ]) {
+      final String label = JobRetrySpec(
+        kind: kind,
+        projectRoot: '/old',
+        bundleId: 'com.test.app',
+      ).buttonLabel;
+      expect(label, contains('최신 코드'));
+      expect(label, contains('빌드'));
+    }
   });
 }

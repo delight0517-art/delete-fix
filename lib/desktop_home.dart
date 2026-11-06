@@ -1194,9 +1194,12 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       // currently registered source for this bundle, never a stale terminal
       // working directory.
       JobRetrySpec effectiveSpec = spec;
-      if ((spec.kind == JobRetryKind.iosReinstall ||
-              spec.kind == JobRetryKind.terminalInstall) &&
-          (spec.bundleId?.isNotEmpty ?? false)) {
+      if (spec.kind == JobRetryKind.iosReinstall ||
+          spec.kind == JobRetryKind.terminalInstall) {
+        if (spec.bundleId?.isNotEmpty != true) {
+          _showSnack('최신 소스를 확인할 번들 ID가 없어 재시도를 중단했어요.', isError: true);
+          return;
+        }
         final DateTime? previousScan = ProjectStore.instance.scannedAt;
         await ProjectStore.instance.rescan();
         if (!mounted) return;
@@ -1205,7 +1208,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
           _showSnack('프로젝트 최신 소스를 새로 확인하지 못해 재시도를 중단했어요.', isError: true);
           return;
         }
-        final JobRetrySpec? rebound = rebindIosRetryToLatestSource(
+        final JobRetrySpec? rebound = await rebindIosRetryToLatestSource(
           spec,
           ProjectStore.instance.projects,
         );

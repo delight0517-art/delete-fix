@@ -1578,7 +1578,12 @@ class _LogViewState extends State<_LogView> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '같은 프로젝트·같은 설정으로 바로 다시 시도합니다.',
+                        widget.job.retrySpec!.kind ==
+                                    JobRetryKind.iosReinstall ||
+                                widget.job.retrySpec!.kind ==
+                                    JobRetryKind.terminalInstall
+                            ? '등록된 프로젝트를 다시 검색해 가장 최근 코드로 빌드한 뒤 설치합니다.'
+                            : '같은 프로젝트와 설정으로 다시 시도합니다.',
                         style: TextStyle(
                           fontSize: 12,
                           color: Colors.red.shade900,
