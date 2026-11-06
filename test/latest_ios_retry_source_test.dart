@@ -9,6 +9,8 @@ FlutterProject project(
   String path,
   DateTime markerModified, {
   String bundle = 'com.test.app',
+  ProjectKind kind = ProjectKind.flutter,
+  String? productName,
 }) => FlutterProject(
   packageName: path,
   rootPath: path,
@@ -16,6 +18,8 @@ FlutterProject project(
   macosBundleIds: const <String>[],
   recentMacAppPath: null,
   lastModified: markerModified,
+  kind: kind,
+  productName: productName,
 );
 
 Future<T> withSourceRoots<T>(Future<T> Function(Directory root) run) async {
@@ -181,6 +185,84 @@ void main() {
       isNull,
     );
   });
+
+  test(
+    'iOS retry derives build route and product from latest project',
+    () async {
+      await withSourceRoots((Directory root) async {
+        final String flutterRoot = '${root.path}/latest-flutter';
+        await writeSourceFile(flutterRoot, 'lib/main.dart', DateTime(2026, 5));
+        final JobRetrySpec? flutterRetry = await rebindIosRetryToLatestSource(
+          JobRetrySpec(
+            kind: JobRetryKind.iosReinstall,
+            projectRoot: '/stale-native-project',
+            bundleId: 'com.test.app',
+            nativeIos: true,
+            productNameGuess: 'Stale Product',
+          ),
+          <FlutterProject>[project(flutterRoot, DateTime(2026, 4))],
+        );
+        expect(flutterRetry?.projectRoot, flutterRoot);
+        expect(flutterRetry?.nativeIos, isFalse);
+        expect(flutterRetry?.productNameGuess, isNull);
+
+        final String nativeRoot = '${root.path}/latest-native';
+        await writeSourceFile(
+          nativeRoot,
+          'App.xcodeproj/project.pbxproj',
+          DateTime(2026, 6),
+        );
+        final JobRetrySpec? nativeRetry = await rebindIosRetryToLatestSource(
+          JobRetrySpec(
+            kind: JobRetryKind.iosReinstall,
+            projectRoot: '/stale-flutter-project',
+            bundleId: 'com.test.app',
+            nativeIos: false,
+            productNameGuess: 'Stale Product',
+          ),
+          <FlutterProject>[
+            project(
+              nativeRoot,
+              DateTime(2026, 4),
+              kind: ProjectKind.xcode,
+              productName: 'Latest Product',
+            ),
+          ],
+        );
+        expect(nativeRetry?.projectRoot, nativeRoot);
+        expect(nativeRetry?.nativeIos, isTrue);
+        expect(nativeRetry?.productNameGuess, 'Latest Product');
+      });
+    },
+  );
+
+  test(
+    'iOS retry refuses a latest source without a supported app route',
+    () async {
+      await withSourceRoots((Directory root) async {
+        final String sourceRoot = '${root.path}/latest-package';
+        await writeSourceFile(
+          sourceRoot,
+          'Sources/App.swift',
+          DateTime(2026, 5),
+        );
+        expect(
+          await rebindIosRetryToLatestSource(
+            JobRetrySpec(
+              kind: JobRetryKind.iosReinstall,
+              projectRoot: '/stale',
+              bundleId: 'com.test.app',
+              nativeIos: true,
+            ),
+            <FlutterProject>[
+              project(sourceRoot, DateTime(2026, 4), kind: ProjectKind.swiftPm),
+            ],
+          ),
+          isNull,
+        );
+      });
+    },
+  );
 
   test('iOS retry labels describe rebuilding from latest source', () {
     for (final JobRetryKind kind in <JobRetryKind>[

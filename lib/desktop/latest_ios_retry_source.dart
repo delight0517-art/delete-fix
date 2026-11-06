@@ -140,6 +140,14 @@ Future<JobRetrySpec?> rebindIosRetryToLatestSource(
     bundleId,
   );
   if (project == null) return null;
+  final bool? nativeIos = switch (project.kind) {
+    ProjectKind.xcode || ProjectKind.xcworkspace => true,
+    ProjectKind.flutter => false,
+    // A Swift package or unknown project is not an installable iOS app
+    // source by itself. Refuse instead of inheriting a stale route flag.
+    ProjectKind.swiftPm || ProjectKind.unknown => null,
+  };
+  if (nativeIos == null) return null;
   return JobRetrySpec(
     kind: spec.kind,
     projectRoot: project.rootPath,
@@ -150,7 +158,7 @@ Future<JobRetrySpec?> rebindIosRetryToLatestSource(
     siblingBundleSuffix: spec.siblingBundleSuffix,
     busyIosBundleId: spec.busyIosBundleId,
     installPath: spec.installPath,
-    productNameGuess: spec.productNameGuess,
-    nativeIos: spec.nativeIos,
+    productNameGuess: nativeIos ? project.productName : null,
+    nativeIos: nativeIos,
   );
 }

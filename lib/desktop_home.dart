@@ -1231,10 +1231,12 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
             deviceDisplayName:
                 spec.deviceDisplayName ?? _iphoneDisplayNameForSelection(),
           );
-          final bool ok = spec.nativeIos
+          final bool ok = effectiveSpec.nativeIos
               ? await pipeline.rebuildNativeIosAndInstall(
                   projectRoot: effectiveSpec.projectRoot,
-                  productNameGuess: spec.productNameGuess ?? spec.subtitleHint,
+                  productNameGuess:
+                      effectiveSpec.productNameGuess ??
+                      effectiveSpec.subtitleHint,
                   bundleIdGuess: spec.bundleId,
                   launchAfter: true,
                   siblingBundleSuffix: spec.siblingBundleSuffix,
