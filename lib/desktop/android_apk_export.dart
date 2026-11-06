@@ -82,7 +82,11 @@ Future<AndroidApkExportResult> buildAndExportAndroidApkForKakao({
   TerminalJobCommands.ensureCopyTerminalAction(job);
 
   job.setRetrySpec(
-    JobRetrySpec(kind: JobRetryKind.androidApkExport, projectRoot: projectRoot),
+    JobRetrySpec(
+      kind: JobRetryKind.androidApkExport,
+      projectRoot: projectRoot,
+      bundleId: await readAndroidApplicationId(projectRoot),
+    ),
   );
 
   final AndroidApkBuildRoute route = await resolveAndroidApkBuildRoute(

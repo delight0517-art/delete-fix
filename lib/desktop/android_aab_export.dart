@@ -84,7 +84,11 @@ Future<AndroidAabExportResult> buildAndExportAndroidAabForPlayStore({
   TerminalJobCommands.ensureCopyTerminalAction(job);
 
   job.setRetrySpec(
-    JobRetrySpec(kind: JobRetryKind.androidAabExport, projectRoot: projectRoot),
+    JobRetrySpec(
+      kind: JobRetryKind.androidAabExport,
+      projectRoot: projectRoot,
+      bundleId: await readAndroidApplicationId(projectRoot),
+    ),
   );
 
   final AndroidApkBuildRoute route = await resolveAndroidApkBuildRoute(

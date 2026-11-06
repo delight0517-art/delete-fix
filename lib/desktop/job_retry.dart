@@ -13,8 +13,9 @@ enum JobRetryKind {
 /// A retry intent and its target identity, never a saved shell command.
 ///
 /// Build retries create a new app-managed build from the selected project
-/// source. iOS retries are rebound to the freshest discovered matching source
-/// before dispatch. [installFromPath] is intentionally different: it installs
+/// source. Source-build retries are rebound to the freshest discovered
+/// matching source before dispatch. [installFromPath] is intentionally
+/// different: it installs
 /// the same user-selected artifact again and does not claim to rebuild source.
 class JobRetrySpec {
   const JobRetrySpec({

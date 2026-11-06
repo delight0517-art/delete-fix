@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:app_delete_assistant/desktop/latest_ios_retry_source.dart';
+import 'package:app_delete_assistant/desktop/android_project.dart';
 import 'package:app_delete_assistant/desktop/models.dart';
 import 'package:app_delete_assistant/desktop/job_retry.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -352,6 +353,91 @@ void main() {
       ).retryDescriptionKo;
       expect(installDescription, contains('다시 설치합니다'));
       expect(installDescription, contains('새 소스 빌드는 수행하지 않습니다'));
+    },
+  );
+
+  test(
+    'Android retries rebind by applicationId to the freshest source',
+    () async {
+      await withSourceRoots((Directory root) async {
+        final String oldRoot = '${root.path}/old-android';
+        final String latestRoot = '${root.path}/latest-android';
+        for (final String projectRoot in <String>[oldRoot, latestRoot]) {
+          final File gradle = File('$projectRoot/android/app/build.gradle');
+          await gradle.parent.create(recursive: true);
+          await gradle.writeAsString(
+            "defaultConfig { applicationId 'com.test.android' }",
+          );
+          await gradle.setLastModified(DateTime(2026, 2));
+        }
+        await writeSourceFile(oldRoot, 'lib/main.dart', DateTime(2026, 4));
+        await writeSourceFile(latestRoot, 'lib/main.dart', DateTime(2026, 5));
+        final JobRetrySpec saved = JobRetrySpec(
+          kind: JobRetryKind.androidApkExport,
+          projectRoot: oldRoot,
+          bundleId: 'com.test.android',
+        );
+        expect(await readAndroidApplicationId(oldRoot), 'com.test.android');
+
+        final JobRetrySpec? rebound = await rebindBuildRetryToLatestSource(
+          saved,
+          <FlutterProject>[
+            project(oldRoot, DateTime(2026, 1)),
+            project(latestRoot, DateTime(2026, 2)),
+          ],
+        );
+        expect(rebound?.projectRoot, latestRoot);
+        expect(rebound?.bundleId, 'com.test.android');
+      });
+    },
+  );
+
+  test(
+    'macOS retries rebind by bundle ID and refuse tied source clones',
+    () async {
+      await withSourceRoots((Directory root) async {
+        final String oldRoot = '${root.path}/old-mac';
+        final String latestRoot = '${root.path}/latest-mac';
+        await writeSourceFile(
+          oldRoot,
+          'macos/Runner/AppDelegate.swift',
+          DateTime(2026, 4),
+        );
+        await writeSourceFile(
+          latestRoot,
+          'macos/Runner/AppDelegate.swift',
+          DateTime(2026, 5),
+        );
+        FlutterProject macProject(String path) => FlutterProject(
+          packageName: path,
+          rootPath: path,
+          iosBundleIds: const <String>[],
+          macosBundleIds: const <String>['com.test.mac'],
+          recentMacAppPath: null,
+          lastModified: DateTime(2026, 1),
+        );
+        final JobRetrySpec saved = JobRetrySpec(
+          kind: JobRetryKind.macRebuild,
+          projectRoot: oldRoot,
+          bundleId: 'com.test.mac',
+        );
+
+        final List<FlutterProject> candidates = <FlutterProject>[
+          macProject(oldRoot),
+          macProject(latestRoot),
+        ];
+        expect(
+          (await rebindBuildRetryToLatestSource(
+            saved,
+            candidates,
+          ))?.projectRoot,
+          latestRoot,
+        );
+
+        await writeSourceFile(oldRoot, 'lib/main.dart', DateTime(2026, 5));
+        await writeSourceFile(latestRoot, 'lib/main.dart', DateTime(2026, 5));
+        expect(await rebindBuildRetryToLatestSource(saved, candidates), isNull);
+      });
     },
   );
 }

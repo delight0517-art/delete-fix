@@ -1195,9 +1195,11 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       // currently registered source for this bundle, never a stale terminal
       // working directory.
       JobRetrySpec effectiveSpec = spec;
-      if (spec.kind == JobRetryKind.iosReinstall ||
-          spec.kind == JobRetryKind.terminalInstall) {
-        if (spec.bundleId?.isNotEmpty != true) {
+      final bool sourceBuildRetry = spec.kind != JobRetryKind.installFromPath;
+      if (sourceBuildRetry) {
+        if ((spec.kind == JobRetryKind.iosReinstall ||
+                spec.kind == JobRetryKind.terminalInstall) &&
+            spec.bundleId?.isNotEmpty != true) {
           _showSnack('최신 소스를 확인할 번들 ID가 없어 재시도를 중단했어요.', isError: true);
           return;
         }
@@ -1209,10 +1211,17 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
           _showSnack('프로젝트 최신 소스를 새로 확인하지 못해 재시도를 중단했어요.', isError: true);
           return;
         }
-        final JobRetrySpec? rebound = await rebindIosRetryToLatestSource(
-          spec,
-          ProjectStore.instance.projects,
-        );
+        final JobRetrySpec? rebound =
+            spec.kind == JobRetryKind.iosReinstall ||
+                spec.kind == JobRetryKind.terminalInstall
+            ? await rebindIosRetryToLatestSource(
+                spec,
+                ProjectStore.instance.projects,
+              )
+            : await rebindBuildRetryToLatestSource(
+                spec,
+                ProjectStore.instance.projects,
+              );
         if (rebound == null) {
           _showSnack('최신 등록 소스를 찾지 못해 재시도를 중단했어요.', isError: true);
           return;
@@ -1266,15 +1275,17 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
           );
           break;
         case JobRetryKind.androidApkExport:
-          await buildAndExportAndroidApkForKakao(projectRoot: spec.projectRoot);
+          await buildAndExportAndroidApkForKakao(
+            projectRoot: effectiveSpec.projectRoot,
+          );
           break;
         case JobRetryKind.androidAabExport:
           await buildAndExportAndroidAabForPlayStore(
-            projectRoot: spec.projectRoot,
+            projectRoot: effectiveSpec.projectRoot,
           );
           break;
         case JobRetryKind.macRebuild:
-          await rebuildMacReleaseOnly(projectRoot: spec.projectRoot);
+          await rebuildMacReleaseOnly(projectRoot: effectiveSpec.projectRoot);
           break;
         case JobRetryKind.installFromPath:
           final String? deviceId = spec.deviceId ?? _selectedDeviceId;
@@ -3873,8 +3884,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
                 .toList(),
           };
         },
-        installIosCandidates:
-            (List<String> roots, String expectedDeviceId) async {
+        installIosCandidates: (List<String> roots, String expectedDeviceId) async {
           final String? deviceId = _selectedDeviceId;
           if (deviceId == null ||
               deviceId != expectedDeviceId ||
@@ -3883,7 +3893,8 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
               !_deviceLink.isConnected) {
             return <String, dynamic>{
               'started': false,
-              'message': '확인한 iPhone이 현재 선택된 기기와 다르거나 연결을 확인하지 못했습니다. 설치를 시작하지 않았습니다.',
+              'message':
+                  '확인한 iPhone이 현재 선택된 기기와 다르거나 연결을 확인하지 못했습니다. 설치를 시작하지 않았습니다.',
             };
           }
 
@@ -3907,8 +3918,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
               freshInstalledApps.isEmpty) {
             return <String, dynamic>{
               'started': false,
-              'message':
-                  'iPhone 연결 또는 최신 앱 목록을 확인하지 못했습니다. 설치를 시작하지 않았습니다.',
+              'message': 'iPhone 연결 또는 최신 앱 목록을 확인하지 못했습니다. 설치를 시작하지 않았습니다.',
             };
           }
           setState(() {
@@ -4037,21 +4047,27 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
           final Map<String, Object?> snapshot =
               await ProjectDiscoverySnapshot.read(query);
           final String q = query.trim().toLowerCase();
-          final bool deviceConnected = _selectedDeviceId != null &&
+          final bool deviceConnected =
+              _selectedDeviceId != null &&
               _devices.any((d) => d.identifier == _selectedDeviceId);
-          final List<Map<String, Object?>> iphoneMatches = <Map<String, Object?>>[];
+          final List<Map<String, Object?>> iphoneMatches =
+              <Map<String, Object?>>[];
           if (deviceConnected) {
             for (final InstalledIosApp app in _apps) {
               final FlutterProject? project = _projectFor(app);
               if (project == null) continue;
-              final bool queryMatches = q.isEmpty || <String>[
-                app.name,
-                app.bundleIdentifier,
-                project.productName,
-                project.packageName,
-                project.rootPath.split(Platform.pathSeparator).last,
-              ].any((String value) =>
-                  value.isNotEmpty && q.contains(value.toLowerCase()));
+              final bool queryMatches =
+                  q.isEmpty ||
+                  <String>[
+                    app.name,
+                    app.bundleIdentifier,
+                    project.productName,
+                    project.packageName,
+                    project.rootPath.split(Platform.pathSeparator).last,
+                  ].any(
+                    (String value) =>
+                        value.isNotEmpty && q.contains(value.toLowerCase()),
+                  );
               if (!queryMatches && snapshot['namedProjectMatchCount'] != 0) {
                 continue;
               }
@@ -4069,8 +4085,9 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
             'installedAppCount': deviceConnected ? _apps.length : null,
           };
           snapshot['matchedIphoneAppCount'] = iphoneMatches.length;
-          snapshot['iphoneAppMatches'] =
-              iphoneMatches.take(12).toList(growable: false);
+          snapshot['iphoneAppMatches'] = iphoneMatches
+              .take(12)
+              .toList(growable: false);
           return snapshot;
         },
         launchMacAtPath: (String bundlePath) async {

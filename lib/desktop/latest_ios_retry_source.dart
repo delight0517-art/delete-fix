@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'android_project.dart';
 import 'models.dart';
 import 'job_retry.dart';
 
@@ -162,3 +163,91 @@ Future<JobRetrySpec?> rebindIosRetryToLatestSource(
     nativeIos: nativeIos,
   );
 }
+
+/// Rebind Android and macOS source-build retries by stable app identity.
+/// Legacy failed-job records may not contain a bundle ID, so derive it from
+/// their saved project only when that exact project is still discovered.
+Future<JobRetrySpec?> rebindBuildRetryToLatestSource(
+  JobRetrySpec spec,
+  Iterable<FlutterProject> projects,
+) async {
+  if (spec.kind != JobRetryKind.androidApkExport &&
+      spec.kind != JobRetryKind.androidAabExport &&
+      spec.kind != JobRetryKind.macRebuild) {
+    return spec;
+  }
+
+  final List<FlutterProject> candidates = projects.toList(growable: false);
+  String? identity = spec.bundleId?.trim();
+  if (identity == null || identity.isEmpty) {
+    if (spec.kind == JobRetryKind.macRebuild) {
+      final List<String> ids = candidates
+          .where((FlutterProject p) => _samePath(p.rootPath, spec.projectRoot))
+          .expand((FlutterProject p) => p.macosBundleIds)
+          .toSet()
+          .toList(growable: false);
+      if (ids.length != 1) return null;
+      identity = ids.single;
+    } else {
+      try {
+        identity = await readAndroidApplicationId(spec.projectRoot);
+      } on FileSystemException {
+        return null;
+      }
+    }
+  }
+  if (identity == null || identity.isEmpty) return null;
+
+  final Iterable<FlutterProject> matching = spec.kind == JobRetryKind.macRebuild
+      ? candidates.where((FlutterProject p) => p.matchesMacBundleId(identity!))
+      : candidates.where((FlutterProject p) => p.kind == ProjectKind.flutter);
+  final List<FlutterProject> projectsWithIdentity = <FlutterProject>[];
+  for (final FlutterProject project in matching) {
+    if (spec.kind != JobRetryKind.macRebuild) {
+      try {
+        if (await readAndroidApplicationId(project.rootPath) != identity) {
+          continue;
+        }
+      } on FileSystemException {
+        return null;
+      }
+    }
+    projectsWithIdentity.add(project);
+  }
+  final FlutterProject? latest = await _latestUniqueSource(
+    projectsWithIdentity,
+  );
+  if (latest == null) return null;
+  return JobRetrySpec(
+    kind: spec.kind,
+    projectRoot: latest.rootPath,
+    bundleId: identity,
+  );
+}
+
+Future<FlutterProject?> _latestUniqueSource(
+  Iterable<FlutterProject> projects,
+) async {
+  if (projects.isEmpty) return null;
+  final List<(FlutterProject, DateTime)> versions =
+      <(FlutterProject, DateTime)>[];
+  for (final FlutterProject project in projects) {
+    final DateTime? modified = await _latestSourceFileModification(
+      project.rootPath,
+    );
+    if (modified == null) return null;
+    versions.add((project, modified));
+  }
+  final DateTime latest = versions
+      .map((entry) => entry.$2)
+      .reduce((DateTime a, DateTime b) => a.isAfter(b) ? a : b);
+  final List<FlutterProject> freshest = versions
+      .where((entry) => entry.$2 == latest)
+      .map((entry) => entry.$1)
+      .toList(growable: false);
+  return freshest.length == 1 ? freshest.single : null;
+}
+
+bool _samePath(String a, String b) =>
+    Directory(a).absolute.uri.normalizePath() ==
+    Directory(b).absolute.uri.normalizePath();

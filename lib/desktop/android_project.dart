@@ -127,12 +127,12 @@ Future<String?> readAndroidApplicationId(String projectRoot) async {
     if (!await f.exists()) continue;
     final String text = await f.readAsString();
     final RegExp re = RegExp(
-      r'applicationId\s*[=:]\s*["\x27]([^"\x27]+)["\x27]',
+      r'applicationId(?:\s*[=:]\s*|\s+)["\x27]([^"\x27]+)["\x27]',
     );
     final RegExpMatch? m = re.firstMatch(text);
     if (m != null) return m.group(1)?.trim();
     final RegExp ns = RegExp(
-      r'namespace\s*[=:]\s*["\x27]([^"\x27]+)["\x27]',
+      r'namespace(?:\s*[=:]\s*|\s+)["\x27]([^"\x27]+)["\x27]',
     );
     final RegExpMatch? n = ns.firstMatch(text);
     if (n != null) return n.group(1)?.trim();

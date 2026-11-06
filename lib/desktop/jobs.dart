@@ -66,6 +66,7 @@ import 'job_auto_retry.dart';
 import 'job_retry.dart';
 import 'native_apple_build.dart';
 import 'native_terminal_build_destination.dart';
+import 'services.dart';
 
 /// Status values shown in the job drawer.
 enum JobStatus { running, success, failed, cancelled }
@@ -2880,12 +2881,21 @@ Future<String?> rebuildMacReleaseOnly({
   required String projectRoot,
   String? expectedBundlePath,
 }) async {
+  final FlutterProject? parsedProject = await ProjectScanner(
+    maxDepth: 1,
+  ).tryParseFlutterRoot(projectRoot);
+  final Set<String> macBundleIds =
+      parsedProject?.macosBundleIds.toSet() ?? <String>{};
   final Job job = JobController.instance.add(
     title: 'Mac 재빌드',
     subtitle: projectRoot.split('/').last,
   );
   job.setRetrySpec(
-    JobRetrySpec(kind: JobRetryKind.macRebuild, projectRoot: projectRoot),
+    JobRetrySpec(
+      kind: JobRetryKind.macRebuild,
+      projectRoot: projectRoot,
+      bundleId: macBundleIds.length == 1 ? macBundleIds.single : null,
+    ),
   );
   job.setFailureActions(<JobAction>[
     JobAction(
