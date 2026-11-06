@@ -101,7 +101,10 @@ def enqueue(app, bundle, device):
 
 def connected():
     with tempfile.NamedTemporaryFile(suffix='.json') as output:
-        result = subprocess.run(['xcrun', 'devicectl', 'list', 'devices', '--json-output', output.name], capture_output=True, timeout=30)
+        # devicectl can stall when CoreDevice is refreshing a paired phone.
+        # Give it a bounded device-side timeout too, so callers do not sit for
+        # 30 seconds before the queue watcher can process another event.
+        result = subprocess.run(['xcrun', 'devicectl', 'list', 'devices', '--timeout', '8', '--json-output', output.name], capture_output=True, timeout=12)
         if result.returncode:
             raise RuntimeError('Cannot read device connection state')
         data = json.loads(Path(output.name).read_text())
@@ -119,7 +122,15 @@ def drain():
             rows = read()
         if not any(row['state'] in ('pending', 'blocked') for row in rows.values()):
             return
-        online = connected()
+        try:
+            online = connected()
+        except (RuntimeError, subprocess.TimeoutExpired) as error:
+            # A transient CoreDevice failure must not crash the launch agent or
+            # turn a valid candidate into a failed install. Leave it queued for
+            # the next device event and make the reason visible to CLI callers.
+            reason = 'device connection check timed out' if isinstance(error, subprocess.TimeoutExpired) else str(error)
+            print(f'Install queue remains pending: {reason}')
+            return
         with locked('install-queue.lock'):
             rows = read()
             for row in rows.values():

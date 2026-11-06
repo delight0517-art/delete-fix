@@ -34,6 +34,14 @@ class QueueTest(unittest.TestCase):
             run.assert_not_called()
         self.assertEqual(q.read()['phone:app.example']['state'], 'pending')
 
+    def test_device_probe_timeout_keeps_candidate_queued(self):
+        q.enqueue('/build/App.app', 'app.example', 'phone')
+        with patch.object(q, 'connected', side_effect=q.subprocess.TimeoutExpired('devicectl', 12)), \
+             patch('builtins.print') as output:
+            q.drain()
+        self.assertEqual(q.read()['phone:app.example']['state'], 'pending')
+        output.assert_called_once_with('Install queue remains pending: device connection check timed out')
+
     def test_installed_queue_skips_device_probe(self):
         q.enqueue('/build/App.app', 'app.example', 'phone')
         with q.locked('install-queue.lock'):
