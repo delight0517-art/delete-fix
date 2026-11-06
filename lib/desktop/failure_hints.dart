@@ -12,6 +12,7 @@ import 'developer_problem_guide.dart';
 import 'error_actions.dart';
 import 'failure_playbook.dart';
 import 'failure_patterns.dart';
+import 'signing_failure_notification.dart';
 import 'dart_missing_file_autofix.dart';
 import 'ios_cocoapods_auto_repair.dart';
 import 'ios_cocoapods_prepare.dart';
@@ -2751,6 +2752,11 @@ class FailureHints {
 
     // Keep diagnosis available even when automatic recovery windows are disabled.
     DeveloperProblemGuide.attachToJob(job, joined);
+
+    // Signing failures require a concrete human action that is easy to miss
+    // while a build drawer is in the background. Send one actionable macOS
+    // notification; the job log remains the permission-denied fallback.
+    unawaited(SigningFailureNotification.notifyIfNeeded(job));
 
     // Generalised auto-fix registry — runs *after* the human-readable
     // guidance is appended, so the user always sees both the explanation
