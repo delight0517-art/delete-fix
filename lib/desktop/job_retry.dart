@@ -49,9 +49,9 @@ class JobRetrySpec {
           ? '최신 코드로 별도 앱 다시 빌드·설치'
           : '최신 코드로 다시 빌드·설치',
     JobRetryKind.terminalInstall => '최신 코드로 다시 빌드·설치',
-    JobRetryKind.androidApkExport => 'APK 다시 만들기 (카톡용)',
-    JobRetryKind.androidAabExport => 'Play Store AAB 다시 만들기',
-    JobRetryKind.macRebuild => 'Mac 다시 빌드',
+    JobRetryKind.androidApkExport => '선택 프로젝트 최신 코드로 APK 다시 만들기 (카톡용)',
+    JobRetryKind.androidAabExport => '선택 프로젝트 최신 코드로 Play Store AAB 다시 만들기',
+    JobRetryKind.macRebuild => '선택 프로젝트 최신 코드로 Mac 앱 다시 빌드',
     JobRetryKind.installFromPath => '다시 설치',
   };
 
@@ -61,13 +61,13 @@ class JobRetrySpec {
       '프로젝트를 다시 검색해 최신 등록 소스로 새 빌드·설치를 시작합니다. '
           '실패 당시 Terminal 명령이나 이전 산출물은 재사용하지 않습니다.',
     JobRetryKind.androidApkExport =>
-      '선택한 프로젝트 경로의 현재 소스로 APK를 새로 빌드합니다. '
+      '선택한 프로젝트 경로의 최신 소스 파일로 APK를 새로 빌드합니다. '
           '실패 당시 Terminal 명령이나 이전 APK는 재사용하지 않습니다.',
     JobRetryKind.androidAabExport =>
-      '선택한 프로젝트 경로의 현재 소스로 AAB를 새로 빌드합니다. '
+      '선택한 프로젝트 경로의 최신 소스 파일로 AAB를 새로 빌드합니다. '
           '실패 당시 Terminal 명령이나 이전 AAB는 재사용하지 않습니다.',
     JobRetryKind.macRebuild =>
-      '선택한 프로젝트 경로의 현재 소스로 Mac 앱을 새로 빌드합니다. '
+      '선택한 프로젝트 경로의 최신 소스 파일로 Mac 앱을 새로 빌드합니다. '
           '실패 당시 Terminal 명령이나 이전 앱 산출물은 재사용하지 않습니다.',
     JobRetryKind.installFromPath => '선택한 설치 파일을 다시 설치합니다. 새 소스 빌드는 수행하지 않습니다.',
   };

@@ -217,11 +217,13 @@ void main() {
         JobRetryKind.androidAabExport,
         JobRetryKind.macRebuild,
       ]) {
-        final String description = JobRetrySpec(
+        final JobRetrySpec spec = JobRetrySpec(
           kind: kind,
           projectRoot: '/current-project',
-        ).retryDescriptionKo;
-        expect(description, contains('현재 소스'));
+        );
+        expect(spec.buttonLabel, contains('선택 프로젝트 최신 코드'));
+        final String description = spec.retryDescriptionKo;
+        expect(description, contains('최신 소스 파일'));
         expect(description, contains('재사용하지 않습니다'));
       }
 

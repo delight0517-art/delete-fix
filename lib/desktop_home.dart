@@ -1180,7 +1180,8 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     _showSnack('Android 탭이 켜졌어요 — 상단 왼쪽 「Android」에서 카톡용 APK를 만들 수 있어요.');
   }
 
-  /// Re-runs the same install/build without searching the app list again.
+  /// Uses the app's build/install handlers instead of replaying a saved shell
+  /// command. iOS install retries refresh project discovery before dispatch.
   Future<void> _runJobRetry(JobRetrySpec spec) async {
     if (!mounted) return;
     setState(() => _drawerExpanded = true);
