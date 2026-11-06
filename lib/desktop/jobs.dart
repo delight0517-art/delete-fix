@@ -54,6 +54,7 @@ import 'error_actions.dart';
 import 'app_activity_console.dart';
 import 'crash_session_tracker.dart';
 import 'job_log_persistence.dart';
+import 'job_failed_history.dart';
 import 'job_subprocess_diagnostics.dart';
 import 'job_tracer.dart';
 import 'lag_operation_tracker.dart';
@@ -588,6 +589,15 @@ class Job extends ChangeNotifier {
           '바로 다시 할 수 있어요 (앱 목록에서 다시 찾을 필요 없음).',
         );
         attachPrimaryRetryAction();
+        unawaited(
+          JobFailedHistoryStore.instance.record(
+            id: id,
+            title: title,
+            subtitle: subtitle,
+            failedAt: finishedAt ?? DateTime.now(),
+            retrySpec: _retrySpec!,
+          ),
+        );
         unawaited(JobAutoRetry.scheduleIfEnabled(this));
       }
     }
@@ -947,6 +957,45 @@ class JobController extends ChangeNotifier {
 
   final List<Job> _jobs = <Job>[];
   List<Job> get jobs => List.unmodifiable(_jobs);
+  bool _restoredRetryableFailures = false;
+
+  Future<void> restoreRetryableFailures() async {
+    if (_restoredRetryableFailures) return;
+    _restoredRetryableFailures = true;
+    final List<JobFailedHistoryEntry> entries = await JobFailedHistoryStore
+        .instance
+        .load();
+    if (entries.isEmpty) return;
+    final List<Job> restored = <Job>[];
+    for (final JobFailedHistoryEntry entry in entries) {
+      if (_jobs.any((Job existing) => existing.id == entry.id)) continue;
+      final Job job =
+          Job(id: entry.id, title: entry.title, subtitle: entry.subtitle)
+            ..status = JobStatus.failed
+            ..finishedAt = entry.failedAt
+            .._retrySpec = entry.retrySpec;
+      for (final FailureRecord failure in FailureLogStore.instance.records) {
+        if (failure.id == 'job_${entry.id}') {
+          job.log.addAll(failure.body.split('\n'));
+          break;
+        }
+      }
+      restored.add(job);
+    }
+    if (restored.isEmpty) return;
+    _jobs.addAll(restored);
+    _jobs.sort(
+      (Job a, Job b) =>
+          (b.finishedAt ?? b.startedAt).compareTo(a.finishedAt ?? a.startedAt),
+    );
+    notifyListeners();
+  }
+
+  void attachRestoredRetryActions() {
+    for (final Job job in _jobs) {
+      if (job.status == JobStatus.failed) job.attachPrimaryRetryAction();
+    }
+  }
 
   /// Whether the panel should auto-open. Cleared whenever the user closes it.
   bool _shouldOpen = false;
@@ -1086,7 +1135,14 @@ class JobController extends ChangeNotifier {
   }
 
   void clearFinished() {
+    final List<String> clearedRetryableIds = _jobs
+        .where((Job job) => !job.isRunning && job.retrySpec != null)
+        .map((Job job) => job.id)
+        .toList(growable: false);
     _jobs.removeWhere((Job j) => !j.isRunning);
+    if (clearedRetryableIds.isNotEmpty) {
+      unawaited(JobFailedHistoryStore.instance.removeMany(clearedRetryableIds));
+    }
     notifyListeners();
   }
 }

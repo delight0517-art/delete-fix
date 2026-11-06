@@ -786,6 +786,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     AndroidExportPrefs.instance.addListener(_onAndroidExportPrefsChanged);
     unawaited(AndroidExportPrefs.instance.load());
     JobRetryHub.handler = _runJobRetry;
+    JobController.instance.attachRestoredRetryActions();
     RunningAppsService.instance.start();
     MacStorageHogsSheetHost.register(_openMacStorageHogs);
     if (Platform.isMacOS) {

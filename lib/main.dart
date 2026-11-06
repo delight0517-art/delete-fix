@@ -59,6 +59,7 @@ Future<void> _deleteFixMain(List<String> args) async {
   await LocaleController.instance.load();
   await AppBuildIdentity.instance.ensureLoaded();
   await FailureLogStore.instance.init();
+  await JobController.instance.restoreRetryableFailures();
   await FailurePatternMemory.bootstrap();
   await BuildSolutionMemory.bootstrap();
   await DeployTrackStore.instance.load();

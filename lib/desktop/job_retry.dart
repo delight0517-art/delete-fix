@@ -52,6 +52,55 @@ class JobRetrySpec {
       };
 
   String get subtitleHint => projectRoot.split('/').last;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'kind': kind.name,
+    'projectRoot': projectRoot,
+    'bundleId': bundleId,
+    'deviceId': deviceId,
+    'deviceDisplayName': deviceDisplayName,
+    'wirelessDeploy': wirelessDeploy,
+    'siblingBundleSuffix': siblingBundleSuffix,
+    'busyIosBundleId': busyIosBundleId,
+    'installPath': installPath,
+    'productNameGuess': productNameGuess,
+    'nativeIos': nativeIos,
+  };
+
+  static JobRetrySpec? fromJson(Object? value) {
+    if (value is! Map<String, dynamic>) return null;
+    final Object? rawKind = value['kind'];
+    final Object? rawProjectRoot = value['projectRoot'];
+    if (rawKind is! String || rawProjectRoot is! String) return null;
+    final String kindName = rawKind;
+    final String projectRoot = rawProjectRoot;
+    JobRetryKind? kind;
+    for (final JobRetryKind candidate in JobRetryKind.values) {
+      if (candidate.name == kindName) {
+        kind = candidate;
+        break;
+      }
+    }
+    if (kind == null || projectRoot.trim().isEmpty) return null;
+    String? optionalString(String key) {
+      final Object? raw = value[key];
+      return raw is String ? raw : null;
+    }
+
+    return JobRetrySpec(
+      kind: kind,
+      projectRoot: projectRoot,
+      bundleId: optionalString('bundleId'),
+      deviceId: optionalString('deviceId'),
+      deviceDisplayName: optionalString('deviceDisplayName'),
+      wirelessDeploy: value['wirelessDeploy'] == true,
+      siblingBundleSuffix: optionalString('siblingBundleSuffix'),
+      busyIosBundleId: optionalString('busyIosBundleId'),
+      installPath: optionalString('installPath'),
+      productNameGuess: optionalString('productNameGuess'),
+      nativeIos: value['nativeIos'] == true,
+    );
+  }
 }
 
 typedef JobRetryHandler = Future<void> Function(JobRetrySpec spec);
