@@ -146,7 +146,8 @@
 ### 2026-10-27 — Bonjour 감시 프로세스 종료 정리 (진행 중)
 
 - [x] `DesktopHome.dispose()`에서 기존 `disposeMonitor()`를 호출하도록 연결했고, 대상 Dart 파일 분석과 diff 공백 검사를 통과했다.
-- [ ] macOS 앱 종료 뒤 자식 `dns-sd` 프로세스가 정리되는지 런타임 증거는 아직 없다. `Process.start` 진행 중 dispose되는 경합도 확인되지 않아 완료로 처리하지 않는다.
+- [x] `Process.start`와 `disposeMonitor()`가 경합해 늦게 뜬 `dns-sd` 자식이 남던 경로를 generation 무효화로 수정했다. 지연된 자식 프로세스 종료 회귀 테스트, scoped analyzer가 통과했고 commit `e0c9a8a`에 반영했다.
+- [ ] 설치된 macOS 앱 종료 뒤 실제 `dns-sd` 종료 여부는 격리 UI/runtime 경로에서 확인해야 한다. 현재 SpaceO `host_health_unknown (colorsync_service_transition)`으로 화면을 열지 않았다.
 
 ### 2026-10-27 — Delete Fix AI 채팅 Google Drive 전송 (보류)
 
