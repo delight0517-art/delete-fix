@@ -433,6 +433,19 @@ if [ -z "\$APP" ]; then
 fi
 echo "▌ 빌드 결과: \$APP"
 echo ""
+# A selected Xcode row may point at an embedded extension (for example
+# `com.example.app.screentime`). The built .app is the installable host app;
+# use its identity consistently for version checks, install bookkeeping, and
+# launch when the selected target is one of its extensions.
+DF_BUILT_APP_BUNDLE="\$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "\$APP/Info.plist" 2>/dev/null || true)"
+if [ -n "\$DF_BUILT_APP_BUNDLE" ] && [ "\$DF_TARGET_BUNDLE" != "\$DF_BUILT_APP_BUNDLE" ]; then
+  case "\$DF_TARGET_BUNDLE" in
+    "\$DF_BUILT_APP_BUNDLE."*)
+      echo "▌ Delete Fix · 확장 번들 선택을 호스트 앱으로 보정: \$DF_TARGET_BUNDLE → \$DF_BUILT_APP_BUNDLE"
+      DF_TARGET_BUNDLE="\$DF_BUILT_APP_BUNDLE"
+      ;;
+  esac
+fi
 DF_DEVICE_ID=$qDev
 ${IosInstallVersionFloor.bashHelperBlock()}
 _df_ios_install_version_floor "\$APP" "\$DF_DEVICE_ID" "\$DF_TARGET_BUNDLE" || exit 1
@@ -442,14 +455,14 @@ export DELETEFIX_INSTALL_STALL_SEC="\${DELETEFIX_INSTALL_STALL_SEC:-\${DF_IR_STA
 ${IosCoredeviceTunnelWarmup.bashHelperSnippet}
 ${IosInstallRouteMemory.bashHelperSnippet}
 ${preserveAppData ? '''
-${IosPreserveAppData.helperFunctions(qDev: qDev, qBundle: _shellQuote(bundleIdentifier), enabledByDefault: preserveAppData)}
+${IosPreserveAppData.helperFunctions(qDev: qDev, qBundle: r'"$DF_TARGET_BUNDLE"', enabledByDefault: preserveAppData)}
 _df_preserve_backup_maybe
 ''' : 'echo "▌ Delete Fix · 앱 데이터 백업 끔 — 설치만 진행 (더보기에서 켤 수 있음)"'}
 _df_install_route_execute "\$APP"
 DF_INSTALL_EXIT=\$?
 DF_INSTALLED_BUNDLE="\$(/usr/bin/grep -E '^[[:space:]]*•[[:space:]]*bundleID:' "\$DF_INSTALL_LOG" | head -1 | /usr/bin/awk -F': ' '{print \$2}' | tr -d ' \\r')"
 if [ "\$DF_INSTALL_EXIT" -eq 0 ] && [ -z "\${DF_INSTALLED_BUNDLE:-}" ]; then
-  DF_INSTALLED_BUNDLE=${_shellQuote(bundleIdentifier)}
+  DF_INSTALLED_BUNDLE="\$DF_TARGET_BUNDLE"
 fi
 rm -f "\$DF_INSTALL_LOG"
 if [ "\$DF_INSTALL_EXIT" -ne 0 ]; then
@@ -461,7 +474,7 @@ _df_record_install_route_json
 ${preserveAppData ? '_df_preserve_restore' : ''}
 echo ""
 echo "▌ 실행 (devicectl process launch)"
-${IosManualTerminalRecipe.launchInstalledBlock(qDev: qDev, targetBundle: bundleIdentifier)}
+${IosManualTerminalRecipe.launchInstalledBlock(qDev: qDev, targetBundle: bundleIdentifier, targetBundleFromShell: true)}
 ''';
   }
 

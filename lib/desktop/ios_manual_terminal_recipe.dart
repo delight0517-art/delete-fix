@@ -920,11 +920,7 @@ _df_preserve_restore''';
   }) {
     return '''
 ${_extensionBundleHelperBash()}
-${_postBuildVerifyBlock(
-        qRunnerApp: qRunnerApp,
-        targetBundle: targetBundle,
-        qDev: qDev,
-      )}
+${_postBuildVerifyBlock(qRunnerApp: qRunnerApp, targetBundle: targetBundle, qDev: qDev)}
 echo ""
 echo "▌ --- 설치 A: flutter install ---"
 ${_flutterInstallBlock(flutterQuoted: flutterQuoted, flutterDeviceId: flutterDeviceId)}
@@ -960,15 +956,23 @@ _df_is_extension_bundle() {
   static String launchInstalledBlock({
     required String qDev,
     required String targetBundle,
-  }) => _launchInstalledBlock(qDev: qDev, targetBundle: targetBundle);
+    bool targetBundleFromShell = false,
+  }) => _launchInstalledBlock(
+    qDev: qDev,
+    targetBundle: targetBundle,
+    targetBundleFromShell: targetBundleFromShell,
+  );
 
   /// Launches whatever was actually installed. Retries when the phone is
   /// locked; if install already succeeded, does not fail the whole script.
   static String _launchInstalledBlock({
     required String qDev,
     required String targetBundle,
+    bool targetBundleFromShell = false,
   }) {
-    final String qTarget = _shellSingleQuoted(targetBundle);
+    final String qTarget = targetBundleFromShell
+        ? '"\$DF_TARGET_BUNDLE"'
+        : _shellSingleQuoted(targetBundle);
     return '''
 DF_PLANNED_BUNDLE=$qTarget
 DF_LAUNCH_BUNDLE="\${DF_INSTALLED_BUNDLE:-\$DF_PLANNED_BUNDLE}"

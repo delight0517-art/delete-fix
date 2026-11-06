@@ -55,6 +55,37 @@ void main() {
     expect(install, greaterThan(guard));
   });
 
+  test(
+    'selected extension bundle resolves to the built host for install and launch',
+    () {
+      final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
+        projectRoot: '/tmp/Pomodoro',
+        layout: NativeXcodeLayout(
+          projectPath: '/tmp/Pomodoro/Pomodoro.xcodeproj',
+        ),
+        scheme: 'PomodoroCage',
+        derivedDataPath: '/tmp/Pomodoro/build/DeleteFixNativeDerivedData',
+        coreDeviceUuid: 'DEVICE-UUID',
+        bundleIdentifier: 'com.rogan.pomodorocage.screentime',
+      );
+
+      final int normalize = body.indexOf('DF_BUILT_APP_BUNDLE=');
+      final int guard = body.indexOf(
+        r'_df_ios_install_version_floor "$APP" "$DF_DEVICE_ID" "$DF_TARGET_BUNDLE"',
+      );
+      final int install = body.indexOf(r'_df_install_route_execute "$APP"');
+      final int launch = body.indexOf(r'DF_PLANNED_BUNDLE="$DF_TARGET_BUNDLE"');
+
+      expect(body, contains('com.rogan.pomodorocage.screentime'));
+      expect(body, contains(r'"$DF_BUILT_APP_BUNDLE."*'));
+      expect(body, contains(r'DF_TARGET_BUNDLE="$DF_BUILT_APP_BUNDLE"'));
+      expect(normalize, greaterThanOrEqualTo(0));
+      expect(guard, greaterThan(normalize));
+      expect(install, greaterThan(guard));
+      expect(launch, greaterThan(install));
+    },
+  );
+
   test('compose bash self-heals stale parallelizeTargets YES at runtime', () {
     final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
       projectRoot: '/tmp/MyApp',
@@ -65,36 +96,30 @@ void main() {
       bundleIdentifier: 'com.example.myapp',
     );
     expect(body, contains('_df_xc_speed_sanitize'));
-    expect(
-      body,
-      isNot(contains('_DF_XC_SPEED="-parallelizeTargets YES')),
-    );
+    expect(body, isNot(contains('_DF_XC_SPEED="-parallelizeTargets YES')));
   });
 
-  test(
-    'compose bash forces ENABLE_DEBUG_DYLIB=NO on the Debug fast-path '
-    '(2026-09-13 harugirok "즉시 종료" fix, generalized to every native '
-    'Xcode project Delete Fix builds)',
-    () {
-      final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
-        projectRoot: '/tmp/MyApp',
-        layout: NativeXcodeLayout(projectPath: '/tmp/MyApp/MyApp.xcodeproj'),
-        scheme: 'MyApp',
-        derivedDataPath: '/tmp/MyApp/build/DeleteFixNativeDerivedData',
-        coreDeviceUuid: 'DEVICE-UUID',
-        bundleIdentifier: 'com.example.myapp',
-      );
-      // Only applied inside the Debug-configuration branch of the script —
-      // must sit next to the other Debug-only speed flags, not unconditionally.
-      expect(
-        body,
-        contains(
-          '_DF_XC_SPEED="-parallelizeTargets COMPILER_INDEX_STORE_ENABLE=NO '
-          '-jobs \$_DF_JOBS ENABLE_DEBUG_DYLIB=NO"',
-        ),
-      );
-    },
-  );
+  test('compose bash forces ENABLE_DEBUG_DYLIB=NO on the Debug fast-path '
+      '(2026-09-13 harugirok "즉시 종료" fix, generalized to every native '
+      'Xcode project Delete Fix builds)', () {
+    final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
+      projectRoot: '/tmp/MyApp',
+      layout: NativeXcodeLayout(projectPath: '/tmp/MyApp/MyApp.xcodeproj'),
+      scheme: 'MyApp',
+      derivedDataPath: '/tmp/MyApp/build/DeleteFixNativeDerivedData',
+      coreDeviceUuid: 'DEVICE-UUID',
+      bundleIdentifier: 'com.example.myapp',
+    );
+    // Only applied inside the Debug-configuration branch of the script —
+    // must sit next to the other Debug-only speed flags, not unconditionally.
+    expect(
+      body,
+      contains(
+        '_DF_XC_SPEED="-parallelizeTargets COMPILER_INDEX_STORE_ENABLE=NO '
+        '-jobs \$_DF_JOBS ENABLE_DEBUG_DYLIB=NO"',
+      ),
+    );
+  });
 
   test('compose bash omits preserve by default (faster install path)', () {
     final String body = NativeIosTerminalOrchestrator.composeBashBodyForTest(
