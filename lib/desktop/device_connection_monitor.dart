@@ -39,11 +39,29 @@ enum DeviceLinkStatus {
 
 /// Refreshes connection state after Apple reports a paired-device change.
 class DeviceConnectionMonitor extends ChangeNotifier {
-  DeviceConnectionMonitor._();
+  DeviceConnectionMonitor._({
+    bool? isMacOS,
+    Future<Process> Function()? processStarter,
+  }) : _isMacOS = isMacOS ?? Platform.isMacOS,
+       _processStarter =
+           processStarter ??
+           (() => Process.start('/usr/bin/dns-sd', const <String>[
+             '-B',
+             '_remotepairing._tcp',
+             'local.',
+           ]));
+
+  @visibleForTesting
+  DeviceConnectionMonitor.forTest({
+    required Future<Process> Function() processStarter,
+  }) : this._(isMacOS: true, processStarter: processStarter);
 
   static final DeviceConnectionMonitor instance = DeviceConnectionMonitor._();
 
   static const Duration _eventQuietPeriod = Duration(seconds: 4);
+
+  final bool _isMacOS;
+  final Future<Process> Function() _processStarter;
 
   String? _deviceId;
   String? _deviceName;
@@ -52,8 +70,10 @@ class DeviceConnectionMonitor extends ChangeNotifier {
   Process? _deviceBrowser;
   StreamSubscription<String>? _deviceBrowserOutput;
   Timer? _eventDebounce;
-  bool _browserStarting = false;
-  final StreamController<void> _discoveryEvents = StreamController<void>.broadcast();
+  int _browserLifecycle = 0;
+  int? _browserStartingLifecycle;
+  final StreamController<void> _discoveryEvents =
+      StreamController<void>.broadcast();
   bool _probeBusy = false;
   bool _selfHealActive = false;
   DateTime? _lastConnectedAt;
@@ -95,7 +115,9 @@ class DeviceConnectionMonitor extends ChangeNotifier {
     }
     final bool idChanged = _deviceId != id;
     _deviceId = id;
-    _deviceName = deviceName?.trim().isNotEmpty == true ? deviceName!.trim() : null;
+    _deviceName = deviceName?.trim().isNotEmpty == true
+        ? deviceName!.trim()
+        : null;
     if (idChanged) {
       _status = DeviceLinkStatus.checking;
       _disconnectedSince = null;
@@ -125,7 +147,9 @@ class DeviceConnectionMonitor extends ChangeNotifier {
     final bool tunnelOk = devices.any(
       (({String id, bool tunnelReady}) d) => d.id == id && d.tunnelReady,
     );
-    _applyStatus(tunnelOk ? DeviceLinkStatus.connected : DeviceLinkStatus.disconnected);
+    _applyStatus(
+      tunnelOk ? DeviceLinkStatus.connected : DeviceLinkStatus.disconnected,
+    );
     startDiscovery();
     notifyListeners();
   }
@@ -159,12 +183,15 @@ class DeviceConnectionMonitor extends ChangeNotifier {
   }
 
   void disposeMonitor() {
+    _browserLifecycle++;
+    _browserStartingLifecycle = null;
     _eventDebounce?.cancel();
     _eventDebounce = null;
     _deviceBrowserOutput?.cancel();
     _deviceBrowserOutput = null;
-    _deviceBrowser?.kill();
+    final Process? browser = _deviceBrowser;
     _deviceBrowser = null;
+    browser?.kill();
     _deviceId = null;
     _deviceName = null;
     _status = DeviceLinkStatus.unknown;
@@ -173,26 +200,34 @@ class DeviceConnectionMonitor extends ChangeNotifier {
   }
 
   Future<void> _startDeviceBrowser() async {
-    if (!Platform.isMacOS || _deviceBrowser != null || _browserStarting) return;
-    _browserStarting = true;
+    if (!_isMacOS || _deviceBrowser != null) return;
+    final int lifecycle = _browserLifecycle;
+    if (_browserStartingLifecycle == lifecycle) return;
+    _browserStartingLifecycle = lifecycle;
     try {
-      final Process process = await Process.start(
-        '/usr/bin/dns-sd',
-        const <String>['-B', '_remotepairing._tcp', 'local.'],
-      );
+      final Process process = await _processStarter();
+      if (lifecycle != _browserLifecycle) {
+        process.kill();
+        await process.exitCode;
+        return;
+      }
       _deviceBrowser = process;
       _deviceBrowserOutput = process.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen(_onDeviceBrowserLine, onError: (_) {});
       unawaited(process.stderr.drain<void>());
-      unawaited(process.exitCode.then((_) {
-        if (identical(_deviceBrowser, process)) _deviceBrowser = null;
-      }));
+      unawaited(
+        process.exitCode.then((_) {
+          if (identical(_deviceBrowser, process)) _deviceBrowser = null;
+        }),
+      );
     } catch (_) {
       // Device list refresh still works from the toolbar if Bonjour is unavailable.
     } finally {
-      _browserStarting = false;
+      if (_browserStartingLifecycle == lifecycle) {
+        _browserStartingLifecycle = null;
+      }
     }
   }
 
@@ -219,10 +254,12 @@ class DeviceConnectionMonitor extends ChangeNotifier {
       notifyListeners();
     }
     try {
-      final result = await DevicectlCli.run(
-        const <String>['list', 'devices', '--json-output', '-'],
-        timeout: const Duration(seconds: 18),
-      );
+      final result = await DevicectlCli.run(const <String>[
+        'list',
+        'devices',
+        '--json-output',
+        '-',
+      ], timeout: const Duration(seconds: 18));
       if (id != _deviceId) return;
       if (result.exitCode != 0) return;
 
@@ -256,10 +293,10 @@ class DeviceConnectionMonitor extends ChangeNotifier {
           'device=$_deviceId name=${_deviceName ?? "?"}',
         ),
       );
-    } else if (next == DeviceLinkStatus.disconnected && _disconnectedSince == null) {
+    } else if (next == DeviceLinkStatus.disconnected &&
+        _disconnectedSince == null) {
       _disconnectedSince = DateTime.now();
     }
     _status = next;
   }
-
 }
