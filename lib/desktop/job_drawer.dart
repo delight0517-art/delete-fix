@@ -401,8 +401,8 @@ class _JobsList extends StatelessWidget {
         final _StatusVisual v = _statusVisualFor(j);
         final bool hasIdentityLine = _jobIdentityLine(j).isNotEmpty;
         final String seqSuffix = _seqSuffix(i);
-        return Container(
-          color: isSelected ? Colors.lightBlue.shade50 : null,
+        return Material(
+          color: isSelected ? Colors.lightBlue.shade50 : Colors.transparent,
           child: ListTile(
             dense: true,
             isThreeLine: j.isRunning || hasIdentityLine,
@@ -1409,299 +1409,363 @@ class _LogViewState extends State<_LogView> {
         final String? websiteDevLog = inferWebsiteDevTerminalLogFromJob(
           widget.job.log,
         );
-        return Column(
-          children: <Widget>[
-            _SelectedJobIdentityBar(job: widget.job),
-            _LogToolbar(
-              job: widget.job,
-              onCopyAll: widget.job.log.isEmpty ? null : _copyFullLog,
-              onCopyPrompt: widget.job.log.isEmpty ? null : _copyAgentPrompt,
-              onCopyTerminal: widget.job.canonicalProjectRoot != null
-                  ? () => unawaited(TerminalJobCommands.copyForJob(widget.job))
-                  : null,
-              onOpenInAppAi: widget.job.log.isEmpty
-                  ? null
-                  : () => _openInAppAi(context),
-              onOnlyChatDiagnosis:
-                  widget.job.status == JobStatus.failed &&
-                      widget.job.canonicalProjectRoot != null &&
-                      widget.job.log.isNotEmpty
-                  ? () => unawaited(_requestOnlyChatDiagnosis())
-                  : null,
-              onlyChatDiagnosisRunning: _onlyChatDiagnosing,
-              onLaunchMacApp:
-                  widget.job.status == JobStatus.success && macLaunch != null
-                  ? () async {
-                      await launchHostMacApp(macLaunch);
-                      if (!context.mounted) return;
-                      await showPathActionSnack(context, '앱을 실행했어요');
-                    }
-                  : null,
-              onRevealInFinder: finderTarget != null
-                  ? () async {
-                      await revealPathInFinder(finderTarget);
-                      if (!context.mounted) return;
-                      await showPathActionSnack(context, 'Finder에서 표시했어요');
-                    }
-                  : null,
-              onOpenWebsiteDev:
-                  websiteDevLog != null &&
-                      (widget.job.title == 'Website dev') &&
-                      (widget.job.status == JobStatus.success ||
-                          widget.job.status == JobStatus.running)
-                  ? () async {
-                      final String logPath = websiteDevLog;
-                      try {
-                        final File f = File(logPath);
-                        if (!await f.exists()) {
+        return LayoutBuilder(
+          builder: (BuildContext _, BoxConstraints constraints) {
+            final double footerMaxHeight = (constraints.maxHeight * 0.52).clamp(
+              96.0,
+              320.0,
+            );
+            return Column(
+              children: <Widget>[
+                _SelectedJobIdentityBar(job: widget.job),
+                _LogToolbar(
+                  job: widget.job,
+                  onCopyAll: widget.job.log.isEmpty ? null : _copyFullLog,
+                  onCopyPrompt: widget.job.log.isEmpty
+                      ? null
+                      : _copyAgentPrompt,
+                  onCopyTerminal: widget.job.canonicalProjectRoot != null
+                      ? () => unawaited(
+                          TerminalJobCommands.copyForJob(widget.job),
+                        )
+                      : null,
+                  onOpenInAppAi: widget.job.log.isEmpty
+                      ? null
+                      : () => _openInAppAi(context),
+                  onOnlyChatDiagnosis:
+                      widget.job.status == JobStatus.failed &&
+                          widget.job.canonicalProjectRoot != null &&
+                          widget.job.log.isNotEmpty
+                      ? () => unawaited(_requestOnlyChatDiagnosis())
+                      : null,
+                  onlyChatDiagnosisRunning: _onlyChatDiagnosing,
+                  onLaunchMacApp:
+                      widget.job.status == JobStatus.success &&
+                          macLaunch != null
+                      ? () async {
+                          await launchHostMacApp(macLaunch);
                           if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              behavior: SnackBarBehavior.floating,
-                              content: Text('아직 터미널 로그 파일이 없어요.'),
-                            ),
-                          );
-                          return;
+                          await showPathActionSnack(context, '앱을 실행했어요');
                         }
-                        final String content = await f.readAsString();
-                        final String? url = pickBestUrlFromDevServerLog(
-                          content,
-                        );
-                        if (url == null) {
+                      : null,
+                  onRevealInFinder: finderTarget != null
+                      ? () async {
+                          await revealPathInFinder(finderTarget);
                           if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              behavior: SnackBarBehavior.floating,
-                              duration: const Duration(seconds: 5),
-                              content: const Text(
-                                '로그에 localhost 주소가 아직 없어요 — '
-                                'dev 서버가 Ready 될 때까지 잠시 후 다시 눌러 주세요.',
+                          await showPathActionSnack(context, 'Finder에서 표시했어요');
+                        }
+                      : null,
+                  onOpenWebsiteDev:
+                      websiteDevLog != null &&
+                          (widget.job.title == 'Website dev') &&
+                          (widget.job.status == JobStatus.success ||
+                              widget.job.status == JobStatus.running)
+                      ? () async {
+                          final String logPath = websiteDevLog;
+                          try {
+                            final File f = File(logPath);
+                            if (!await f.exists()) {
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  behavior: SnackBarBehavior.floating,
+                                  content: Text('아직 터미널 로그 파일이 없어요.'),
+                                ),
+                              );
+                              return;
+                            }
+                            final String content = await f.readAsString();
+                            final String? url = pickBestUrlFromDevServerLog(
+                              content,
+                            );
+                            if (url == null) {
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  behavior: SnackBarBehavior.floating,
+                                  duration: const Duration(seconds: 5),
+                                  content: const Text(
+                                    '로그에 localhost 주소가 아직 없어요 — '
+                                    'dev 서버가 Ready 될 때까지 잠시 후 다시 눌러 주세요.',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+                            await openUrlInPreferredBrowser(url);
+                            if (!context.mounted) return;
+                            await showPathActionSnack(
+                              context,
+                              '브라우저에서 열었어요 · $url',
+                            );
+                          } catch (e) {
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                content: Text('열기 실패: $e'),
                               ),
+                            );
+                          }
+                        }
+                      : null,
+                ),
+                Expanded(
+                  child: Container(
+                    color: const Color(0xFF0D1B2A),
+                    padding: const EdgeInsets.all(12),
+                    child: PageStorage(
+                      bucket: _scrollBucket,
+                      child: ListView.builder(
+                        controller: _ctrl,
+                        itemCount: widget.job.log.length,
+                        itemBuilder: (BuildContext _, int i) {
+                          final String line = widget.job.log[i];
+                          final String payload = line.startsWith('│ ')
+                              ? line.substring(2)
+                              : line;
+                          final String core =
+                              TerminalLogTimestamps.stripLeadingPrefix(payload);
+                          Color color = Colors.white;
+                          if (core.startsWith('✓')) color = Colors.greenAccent;
+                          if (core.startsWith('✗')) color = Colors.redAccent;
+                          if (core.startsWith('▶︎') ||
+                              core.startsWith('▶') ||
+                              core.startsWith('▌')) {
+                            color = Colors.lightBlueAccent;
+                          }
+                          return _ClickableLogLine(
+                            key: ValueKey<String>('${widget.job.id}:$i:$line'),
+                            line: line,
+                            style: TextStyle(
+                              color: color,
+                              fontSize: 12,
+                              fontFamily: 'Menlo',
+                              height: 1.3,
                             ),
                           );
-                          return;
-                        }
-                        await openUrlInPreferredBrowser(url);
-                        if (!context.mounted) return;
-                        await showPathActionSnack(
-                          context,
-                          '브라우저에서 열었어요 · $url',
-                        );
-                      } catch (e) {
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            behavior: SnackBarBehavior.floating,
-                            content: Text('열기 실패: $e'),
-                          ),
-                        );
-                      }
-                    }
-                  : null,
-            ),
-            Expanded(
-              child: Container(
-                color: const Color(0xFF0D1B2A),
-                padding: const EdgeInsets.all(12),
-                child: PageStorage(
-                  bucket: _scrollBucket,
-                  child: ListView.builder(
-                    controller: _ctrl,
-                    itemCount: widget.job.log.length,
-                    itemBuilder: (BuildContext _, int i) {
-                      final String line = widget.job.log[i];
-                      final String payload = line.startsWith('│ ')
-                          ? line.substring(2)
-                          : line;
-                      final String core =
-                          TerminalLogTimestamps.stripLeadingPrefix(payload);
-                      Color color = Colors.white;
-                      if (core.startsWith('✓')) color = Colors.greenAccent;
-                      if (core.startsWith('✗')) color = Colors.redAccent;
-                      if (core.startsWith('▶︎') ||
-                          core.startsWith('▶') ||
-                          core.startsWith('▌')) {
-                        color = Colors.lightBlueAccent;
-                      }
-                      return _ClickableLogLine(
-                        key: ValueKey<String>('${widget.job.id}:$i:$line'),
-                        line: line,
-                        style: TextStyle(
-                          color: color,
-                          fontSize: 12,
-                          fontFamily: 'Menlo',
-                          height: 1.3,
-                        ),
-                      );
-                    },
+                        },
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            if (widget.job.developerProblemReport != null)
-              DeveloperProblemGuidePanel(
-                report: widget.job.developerProblemReport!,
-              ),
-            if (widget.job.failureGuide != null)
-              _FailureGuideCard(guide: widget.job.failureGuide!),
-            if (widget.job.canRetry || showFix)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                color: Colors.red.shade50,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    if (widget.job.canRetry) ...<Widget>[
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: () =>
-                              unawaited(JobRetryHub.run(widget.job.retrySpec!)),
-                          icon: const Icon(Icons.refresh_rounded, size: 22),
-                          label: Text(
-                            widget.job.retrySpec!.buttonLabel,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 15,
-                            ),
-                          ),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: Colors.red.shade700,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 14,
-                              horizontal: 16,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        widget.job.retrySpec!.retryDescriptionKo,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.red.shade900,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (showFix) const SizedBox(height: 12),
-                    ],
-                    if (widget.job.status == JobStatus.failed &&
-                        widget.job.canRetry) ...<Widget>[
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: _repairing ? null : _repairAndDownload,
-                          icon: _repairing
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.build_circle_outlined),
-                          label: Text(
-                            _repairing ? '오류를 고치는 중…' : '안전 복구 후 다시 빌드·설치',
-                          ),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: Colors.teal.shade700,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                            textStyle: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        '등록된 안전 수정이 성공한 경우에만 새 빌드·설치 작업을 시작합니다. 인식된 수정이 없으면 같은 작업을 반복하지 않아요.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.teal.shade900,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: () => _openInAppAi(context),
-                          icon: const Icon(
-                            Icons.chat_bubble_outline_rounded,
-                            size: 18,
-                          ),
-                          label: const Text('AI 채팅으로 이 문제 바로 해결하기'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.deepPurple.shade900,
-                            side: BorderSide(
-                              color: Colors.deepPurple.shade300,
-                              width: 1.2,
-                            ),
-                            backgroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 12,
-                              horizontal: 14,
-                            ),
-                            textStyle: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '이 실패의 로그와 프로젝트 진단을 담아 별도 AI 창을 띄웁니다.',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: Colors.deepPurple.shade700,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    if (showFix) ...<Widget>[
-                      Row(
-                        children: <Widget>[
-                          Icon(
-                            Icons.build_rounded,
-                            color: Colors.red.shade700,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '바로 시도해볼 수 있는 것',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: Colors.red.shade900,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: widget.job.failureActions
-                            .where(
-                              (JobAction a) => a.tag != 'job_retry_primary',
-                            )
-                            .map(
-                              (JobAction a) => OutlinedButton.icon(
-                                onPressed: () => SilentLog.run(a.tag, a.run),
-                                icon: const Icon(Icons.bolt_rounded, size: 16),
-                                label: Text(a.label),
+                if (widget.job.canRetry ||
+                    showFix ||
+                    widget.job.developerProblemReport != null ||
+                    widget.job.failureGuide != null)
+                  Flexible(
+                    fit: FlexFit.loose,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: footerMaxHeight),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          children: <Widget>[
+                            if (widget.job.canRetry || showFix)
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
+                                color: Colors.red.shade50,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    if (widget.job.canRetry) ...<Widget>[
+                                      SizedBox(
+                                        width: double.infinity,
+                                        child: FilledButton.icon(
+                                          onPressed: () => unawaited(
+                                            JobRetryHub.run(
+                                              widget.job.retrySpec!,
+                                            ),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.refresh_rounded,
+                                            size: 22,
+                                          ),
+                                          label: Text(
+                                            widget.job.retrySpec!.buttonLabel,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 15,
+                                            ),
+                                          ),
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor:
+                                                Colors.red.shade700,
+                                            foregroundColor: Colors.white,
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 14,
+                                              horizontal: 16,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        widget
+                                            .job
+                                            .retrySpec!
+                                            .retryDescriptionKo,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.red.shade900,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      if (showFix) const SizedBox(height: 12),
+                                    ],
+                                    if (widget.job.status == JobStatus.failed &&
+                                        widget.job.canRetry) ...<Widget>[
+                                      SizedBox(
+                                        width: double.infinity,
+                                        child: FilledButton.icon(
+                                          onPressed: _repairing
+                                              ? null
+                                              : _repairAndDownload,
+                                          icon: _repairing
+                                              ? const SizedBox(
+                                                  width: 18,
+                                                  height: 18,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                        strokeWidth: 2,
+                                                      ),
+                                                )
+                                              : const Icon(
+                                                  Icons.build_circle_outlined,
+                                                ),
+                                          label: Text(
+                                            _repairing
+                                                ? '오류를 고치는 중…'
+                                                : '안전 복구 후 다시 빌드·설치',
+                                          ),
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor:
+                                                Colors.teal.shade700,
+                                            foregroundColor: Colors.white,
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 13,
+                                            ),
+                                            textStyle: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Text(
+                                        '등록된 안전 수정이 성공한 경우에만 새 빌드·설치 작업을 시작합니다. 인식된 수정이 없으면 같은 작업을 반복하지 않아요.',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.teal.shade900,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      SizedBox(
+                                        width: double.infinity,
+                                        child: OutlinedButton.icon(
+                                          onPressed: () =>
+                                              _openInAppAi(context),
+                                          icon: const Icon(
+                                            Icons.chat_bubble_outline_rounded,
+                                            size: 18,
+                                          ),
+                                          label: const Text(
+                                            'AI 채팅으로 이 문제 바로 해결하기',
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor:
+                                                Colors.deepPurple.shade900,
+                                            side: BorderSide(
+                                              color: Colors.deepPurple.shade300,
+                                              width: 1.2,
+                                            ),
+                                            backgroundColor: Colors.white,
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 12,
+                                              horizontal: 14,
+                                            ),
+                                            textStyle: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 14,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        '이 실패의 로그와 프로젝트 진단을 담아 별도 AI 창을 띄웁니다.',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.deepPurple.shade700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                    ],
+                                    if (showFix) ...<Widget>[
+                                      Row(
+                                        children: <Widget>[
+                                          Icon(
+                                            Icons.build_rounded,
+                                            color: Colors.red.shade700,
+                                            size: 18,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            '바로 시도해볼 수 있는 것',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.red.shade900,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: widget.job.failureActions
+                                            .where(
+                                              (JobAction a) =>
+                                                  a.tag != 'job_retry_primary',
+                                            )
+                                            .map(
+                                              (JobAction a) =>
+                                                  OutlinedButton.icon(
+                                                    onPressed: () =>
+                                                        SilentLog.run(
+                                                          a.tag,
+                                                          a.run,
+                                                        ),
+                                                    icon: const Icon(
+                                                      Icons.bolt_rounded,
+                                                      size: 16,
+                                                    ),
+                                                    label: Text(a.label),
+                                                  ),
+                                            )
+                                            .toList(),
+                                      ),
+                                    ],
+                                  ],
+                                ),
                               ),
-                            )
-                            .toList(),
+                            if (widget.job.developerProblemReport != null)
+                              DeveloperProblemGuidePanel(
+                                report: widget.job.developerProblemReport!,
+                              ),
+                            if (widget.job.failureGuide != null)
+                              _FailureGuideCard(
+                                guide: widget.job.failureGuide!,
+                              ),
+                          ],
+                        ),
                       ),
-                    ],
-                  ],
-                ),
-              ),
-          ],
+                    ),
+                  ),
+              ],
+            );
+          },
         );
       },
     );
@@ -2403,16 +2467,14 @@ String buildAgentPrompt(Job job) {
     ..writeln('- 호스트 앱: Delete Fix (Flutter macOS 데스크톱)')
     ..writeln('- Cursor 라이브 컨텍스트: ${AgentLiveContext.globalMarkdownPath}');
 
-  const Set<TerminalBuildLogKind> iosInstallDiagnosisKinds = <
-    TerminalBuildLogKind
-  >{
-    TerminalBuildLogKind.codeSigning,
-    TerminalBuildLogKind.networkExtensionSigning,
-    TerminalBuildLogKind.deviceConnectionWait,
-    TerminalBuildLogKind.provisioningTeam,
-  };
-  if (diagnosis != null &&
-      iosInstallDiagnosisKinds.contains(diagnosis.kind)) {
+  const Set<TerminalBuildLogKind> iosInstallDiagnosisKinds =
+      <TerminalBuildLogKind>{
+        TerminalBuildLogKind.codeSigning,
+        TerminalBuildLogKind.networkExtensionSigning,
+        TerminalBuildLogKind.deviceConnectionWait,
+        TerminalBuildLogKind.provisioningTeam,
+      };
+  if (diagnosis != null && iosInstallDiagnosisKinds.contains(diagnosis.kind)) {
     buf
       ..writeln()
       ..writeln('## Delete Fix 로그 분류 (규칙 기반 참고)')
@@ -2420,8 +2482,7 @@ String buildAgentPrompt(Job job) {
       ..writeln('- ${diagnosis.detailKo}');
   }
 
-  if (diagnosis != null &&
-      iosInstallDiagnosisKinds.contains(diagnosis.kind)) {
+  if (diagnosis != null && iosInstallDiagnosisKinds.contains(diagnosis.kind)) {
     buf
       ..writeln()
       ..writeln('## 설치 안전 경계')
