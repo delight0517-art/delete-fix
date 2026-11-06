@@ -10,8 +10,12 @@ enum JobRetryKind {
   installFromPath,
 }
 
-/// Parameters captured when a job starts — replayed on retry without re-picking
-/// from the iPhone/Mac/Android lists.
+/// A retry intent and its target identity, never a saved shell command.
+///
+/// Build retries create a new app-managed build from the selected project
+/// source. iOS retries are rebound to the freshest discovered matching source
+/// before dispatch. [installFromPath] is intentionally different: it installs
+/// the same user-selected artifact again and does not claim to rebuild source.
 class JobRetrySpec {
   const JobRetrySpec({
     required this.kind,
@@ -49,6 +53,23 @@ class JobRetrySpec {
     JobRetryKind.androidAabExport => 'Play Store AAB 다시 만들기',
     JobRetryKind.macRebuild => 'Mac 다시 빌드',
     JobRetryKind.installFromPath => '다시 설치',
+  };
+
+  /// Explain whether retry builds source or reinstalls a fixed artifact.
+  String get retryDescriptionKo => switch (kind) {
+    JobRetryKind.iosReinstall || JobRetryKind.terminalInstall =>
+      '프로젝트를 다시 검색해 최신 등록 소스로 새 빌드·설치를 시작합니다. '
+          '실패 당시 Terminal 명령이나 이전 산출물은 재사용하지 않습니다.',
+    JobRetryKind.androidApkExport =>
+      '선택한 프로젝트 경로의 현재 소스로 APK를 새로 빌드합니다. '
+          '실패 당시 Terminal 명령이나 이전 APK는 재사용하지 않습니다.',
+    JobRetryKind.androidAabExport =>
+      '선택한 프로젝트 경로의 현재 소스로 AAB를 새로 빌드합니다. '
+          '실패 당시 Terminal 명령이나 이전 AAB는 재사용하지 않습니다.',
+    JobRetryKind.macRebuild =>
+      '선택한 프로젝트 경로의 현재 소스로 Mac 앱을 새로 빌드합니다. '
+          '실패 당시 Terminal 명령이나 이전 앱 산출물은 재사용하지 않습니다.',
+    JobRetryKind.installFromPath => '선택한 설치 파일을 다시 설치합니다. 새 소스 빌드는 수행하지 않습니다.',
   };
 
   String get subtitleHint => projectRoot.split('/').last;

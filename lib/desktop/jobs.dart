@@ -585,8 +585,7 @@ class Job extends ChangeNotifier {
       );
       if (_retrySpec != null) {
         appendLine(
-          '▌ **${_retrySpec!.buttonLabel}** — 아래 버튼으로 같은 작업을 '
-          '바로 다시 할 수 있어요 (앱 목록에서 다시 찾을 필요 없음).',
+          '▌ **${_retrySpec!.buttonLabel}** — ${_retrySpec!.retryDescriptionKo}',
         );
         attachPrimaryRetryAction();
         unawaited(

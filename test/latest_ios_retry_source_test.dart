@@ -195,5 +195,43 @@ void main() {
       expect(label, contains('최신 코드'));
       expect(label, contains('빌드'));
     }
+    for (final JobRetryKind kind in <JobRetryKind>[
+      JobRetryKind.iosReinstall,
+      JobRetryKind.terminalInstall,
+    ]) {
+      final String description = JobRetrySpec(
+        kind: kind,
+        projectRoot: '/stale-terminal-path',
+        bundleId: 'com.test.app',
+      ).retryDescriptionKo;
+      expect(description, contains('최신 등록 소스'));
+      expect(description, contains('재사용하지 않습니다'));
+    }
   });
+
+  test(
+    'build retries and artifact reinstall state their distinct behavior',
+    () {
+      for (final JobRetryKind kind in <JobRetryKind>[
+        JobRetryKind.androidApkExport,
+        JobRetryKind.androidAabExport,
+        JobRetryKind.macRebuild,
+      ]) {
+        final String description = JobRetrySpec(
+          kind: kind,
+          projectRoot: '/current-project',
+        ).retryDescriptionKo;
+        expect(description, contains('현재 소스'));
+        expect(description, contains('재사용하지 않습니다'));
+      }
+
+      final String installDescription = JobRetrySpec(
+        kind: JobRetryKind.installFromPath,
+        projectRoot: '/selected-artifact',
+        installPath: '/selected-artifact/app.ipa',
+      ).retryDescriptionKo;
+      expect(installDescription, contains('다시 설치합니다'));
+      expect(installDescription, contains('새 소스 빌드는 수행하지 않습니다'));
+    },
+  );
 }
