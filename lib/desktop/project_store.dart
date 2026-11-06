@@ -22,6 +22,7 @@ class ProjectStore extends ChangeNotifier {
 
   List<FlutterProject> _projects = const <FlutterProject>[];
   bool _scanning = false;
+  Future<void>? _activeScan;
   bool _scanCancellationRequested = false;
   DateTime? _scannedAt;
 
@@ -42,7 +43,21 @@ class ProjectStore extends ChangeNotifier {
   }
 
   Future<void> rescan() async {
-    if (_scanning) return;
+    final Future<void>? active = _activeScan;
+    if (active != null) {
+      await active;
+      return;
+    }
+    final Future<void> scan = _performRescan();
+    _activeScan = scan;
+    try {
+      await scan;
+    } finally {
+      if (identical(_activeScan, scan)) _activeScan = null;
+    }
+  }
+
+  Future<void> _performRescan() async {
     _scanCancellationRequested = false;
     _scanning = true;
     _currentPath = null;

@@ -97,6 +97,7 @@ import 'desktop/models.dart';
 import 'desktop/native_apple_build.dart';
 import 'desktop/onboarding.dart';
 import 'desktop/project_store.dart';
+import 'desktop/latest_ios_retry_source.dart';
 import 'desktop/recovery_prefs.dart';
 import 'desktop/running_mac_apps.dart';
 import 'desktop/scan_refresh_coordinator.dart';
@@ -1188,6 +1189,32 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       setState(() => _busyBundleIds.add(busyBid));
     }
     try {
+      // A failed job may have captured a path from an old project clone.
+      // Refresh discovery before rebuilding so an explicit retry uses the
+      // currently registered source for this bundle, never a stale terminal
+      // working directory.
+      JobRetrySpec effectiveSpec = spec;
+      if ((spec.kind == JobRetryKind.iosReinstall ||
+              spec.kind == JobRetryKind.terminalInstall) &&
+          (spec.bundleId?.isNotEmpty ?? false)) {
+        final DateTime? previousScan = ProjectStore.instance.scannedAt;
+        await ProjectStore.instance.rescan();
+        if (!mounted) return;
+        if (ProjectStore.instance.scannedAt == null ||
+            ProjectStore.instance.scannedAt == previousScan) {
+          _showSnack('프로젝트 최신 소스를 새로 확인하지 못해 재시도를 중단했어요.', isError: true);
+          return;
+        }
+        final JobRetrySpec? rebound = rebindIosRetryToLatestSource(
+          spec,
+          ProjectStore.instance.projects,
+        );
+        if (rebound == null) {
+          _showSnack('최신 등록 소스를 찾지 못해 재시도를 중단했어요.', isError: true);
+          return;
+        }
+        effectiveSpec = rebound;
+      }
       switch (spec.kind) {
         case JobRetryKind.iosReinstall:
           final String? deviceId = spec.deviceId ?? _selectedDeviceId;
@@ -1202,7 +1229,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
           );
           final bool ok = spec.nativeIos
               ? await pipeline.rebuildNativeIosAndInstall(
-                  projectRoot: spec.projectRoot,
+                  projectRoot: effectiveSpec.projectRoot,
                   productNameGuess: spec.productNameGuess ?? spec.subtitleHint,
                   bundleIdGuess: spec.bundleId,
                   launchAfter: true,
@@ -1210,7 +1237,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
                   wirelessDeploy: spec.wirelessDeploy,
                 )
               : await pipeline.rebuildAndInstall(
-                  projectRoot: spec.projectRoot,
+                  projectRoot: effectiveSpec.projectRoot,
                   bundleId: spec.bundleId ?? '',
                   launchAfter: true,
                   siblingBundleSuffix: spec.siblingBundleSuffix,
@@ -1225,7 +1252,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
             return;
           }
           await ExternalTerminalInstallQueue.enqueue(
-            projectRoot: spec.projectRoot,
+            projectRoot: effectiveSpec.projectRoot,
             deviceId: deviceId,
             bundleId: spec.bundleId ?? '',
             deviceNameHint: spec.deviceDisplayName,
