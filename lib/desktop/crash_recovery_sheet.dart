@@ -9,6 +9,7 @@ import 'build_routing_prefs.dart';
 import 'comma_path_auto_relocate.dart';
 import 'crash_session_tracker.dart';
 import 'external_terminal_install_queue.dart';
+import 'global_error_debugger.dart';
 import 'mac_build_terminal.dart';
 import 'terminal_only_build_policy.dart';
 import 'failure_log_sheet.dart';
@@ -723,7 +724,15 @@ class _CrashRecoveryHostState extends State<CrashRecoveryHost> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => GlobalErrorDebuggerBanner(
+    report: CrashSessionTracker.instance.liveUncaughtError,
+    messengerKey: DeleteFixNavigator.messengerKey,
+    onOpenRecovery: () {
+      final BuildContext? navCtx = DeleteFixNavigator.rootKey.currentContext;
+      if (navCtx != null) unawaited(showFailureLogSheet(navCtx));
+    },
+    child: widget.child,
+  );
 }
 
 /// Prominent diagnosis card at the top of the crash sheet — tells the user

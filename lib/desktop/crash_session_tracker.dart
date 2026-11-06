@@ -9,6 +9,7 @@ import 'failure_patterns.dart';
 import 'internal_error_auto_recovery.dart';
 import 'ios_rebuild_crash_immunity.dart';
 import 'ios_rebuild_survival.dart';
+import 'global_error_debugger.dart';
 import 'job_log_persistence.dart';
 import 'page_storage_scroll_recovery.dart';
 import 'silent_log.dart';
@@ -33,6 +34,12 @@ class CrashSessionTracker {
   Timer? _heartbeat;
   Map<String, dynamic>? _pendingCrashReport;
   bool _bootstrapped = false;
+  int _uncaughtBannerSequence = 0;
+  String? _lastBannerFingerprint;
+  DateTime? _lastBannerAt;
+
+  final ValueNotifier<GlobalErrorReport?> liveUncaughtError =
+      ValueNotifier<GlobalErrorReport?>(null);
 
   /// Non-null after [bootstrap] if the **previous** run ended uncleanly.
   Map<String, dynamic>? get pendingCrashReport => _pendingCrashReport;
@@ -400,13 +407,32 @@ class CrashSessionTracker {
       cur['lastHeartbeat'] = DateTime.now().toIso8601String();
       await _writeJson(sessionFilePath, cur);
     }
+    final bool pushFailureRecord =
+        !PageStorageScrollRecovery.shouldSuppressFailureRecordLoop(error);
     await SilentLog.error(
       'uncaught',
       error,
       stackTrace: stack,
-      pushFailureRecord:
-          !PageStorageScrollRecovery.shouldSuppressFailureRecordLoop(error),
+      pushFailureRecord: pushFailureRecord,
     );
+
+    if (pushFailureRecord) {
+      final DateTime now = DateTime.now();
+      final String fingerprint =
+          '$error\n${stack.toString().split('\n').take(2).join('\n')}';
+      final DateTime? lastAt = _lastBannerAt;
+      if (fingerprint != _lastBannerFingerprint ||
+          lastAt == null ||
+          now.difference(lastAt) > const Duration(seconds: 30)) {
+        _lastBannerFingerprint = fingerprint;
+        _lastBannerAt = now;
+        liveUncaughtError.value = GlobalErrorReport(
+          id: 'uncaught-${++_uncaughtBannerSequence}',
+          title: 'Delete Fix 내부 오류가 기록됐어요',
+          message: '실패·오류 기록에서 정확한 로그와 복구 안내를 확인하세요.',
+        );
+      }
+    }
   }
 
   Future<String> buildCrashReportClipboardText() async {
