@@ -30,6 +30,8 @@ import 'desktop/build_shortcuts_screen.dart';
 import 'desktop/launcher_ipc.dart';
 import 'desktop/mac_app_launcher_screen.dart';
 import 'desktop/jobs.dart';
+import 'desktop/only_chat_job_repair_launcher.dart';
+import 'desktop/only_chat_job_repair_window.dart';
 import 'desktop/memory_safe_mode.dart';
 import 'desktop/ui_nag_prefs.dart';
 import 'desktop_home.dart';
@@ -136,6 +138,37 @@ Future<void> _deleteFixMain(List<String> args) async {
                 standaloneWindow: true,
                 spec: spec,
               ),
+            ),
+          );
+          return;
+        }
+        if (rest.startsWith('only_chat_repair|')) {
+          await AppBuildIdentity.instance.ensureLoaded();
+          final String path = rest.substring('only_chat_repair|'.length);
+          OnlyChatJobRepairWindowSpec? spec;
+          try {
+            final File file = File(path);
+            if (await file.exists()) {
+              final Object? decoded = jsonDecode(await file.readAsString());
+              if (decoded is Map<String, dynamic>) {
+                spec = OnlyChatJobRepairWindowSpec.fromJson(decoded);
+              }
+            }
+          } catch (_) {
+            // Show an explicit error window instead of silently using bad data.
+          }
+          try {
+            await File(path).delete();
+          } catch (_) {}
+          runApp(
+            _localizedMaterialApp(
+              title: 'Only Chat · Delete Fix 복구',
+              showBuildCornerBadge: false,
+              home: spec == null
+                  ? const Scaffold(
+                      body: Center(child: Text('실패 작업 정보를 읽지 못했습니다.')),
+                    )
+                  : OnlyChatJobRepairWindow(spec: spec),
             ),
           );
           return;

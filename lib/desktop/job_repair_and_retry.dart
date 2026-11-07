@@ -48,7 +48,11 @@ abstract final class JobRepairAndRetry {
     return rebound;
   }
 
-  static Future<void> run(Job job) async {
+  static Future<void> run(
+    Job job, {
+    Future<void> Function(JobRetrySpec retry, String projectRoot)?
+    onNoRegisteredFix,
+  }) async {
     if (job.status != JobStatus.failed) return;
     final JobRetrySpec? retry = job.retrySpec;
     if (retry == null || !JobRetryHub.hasHandler) {
@@ -125,8 +129,9 @@ abstract final class JobRepairAndRetry {
         '▌ 등록된 안전 수정이 없어 다시 빌드·설치하지 않았어요. 같은 오류를 자동으로 반복하지 않았습니다.',
       );
       job.appendLine(
-        '▌ Only Chat 진단으로 원인을 확인하거나, 동일 설정 재시도는 위의 빨간 버튼에서 직접 선택하세요.',
+        '▌ Only Chat 작업 채팅을 열어 실패 로그를 전달합니다. 허용된 프로젝트 파일 수정이 완료되면 새 빌드·설치를 한 번 요청합니다.',
       );
+      await onNoRegisteredFix?.call(latestRetry, projectRoot);
       return;
     }
     final bool needsUserAction = outcomes.any(

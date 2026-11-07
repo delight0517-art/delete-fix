@@ -1180,6 +1180,25 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     _showSnack('Android 탭이 켜졌어요 — 상단 왼쪽 「Android」에서 카톡용 APK를 만들 수 있어요.');
   }
 
+  Future<bool> _retryFailedJobForOnlyChat(String jobId) async {
+    if (!mounted) return false;
+    final Iterable<Job> matches = JobController.instance.jobs.where(
+      (Job job) => job.id == jobId,
+    );
+    if (matches.length != 1) return false;
+    final Job job = matches.single;
+    final JobRetrySpec? spec = job.retrySpec;
+    if (job.status != JobStatus.failed || spec == null) return false;
+    if ((spec.kind == JobRetryKind.iosReinstall ||
+            spec.kind == JobRetryKind.terminalInstall) &&
+        (spec.deviceId ?? _selectedDeviceId) == null) {
+      _showSnack('실패 작업을 찾았지만 선택된 iPhone이 없어 재빌드를 시작하지 않았어요.', isError: true);
+      return false;
+    }
+    await _runJobRetry(spec);
+    return true;
+  }
+
   /// Uses the app's build/install handlers instead of replaying a saved shell
   /// command. iOS install retries refresh project discovery before dispatch.
   Future<void> _runJobRetry(JobRetrySpec spec) async {
@@ -4157,6 +4176,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
         removeBuildShortcutById: (String id) async {
           await BuildShortcutsStore.instance.remove(id);
         },
+        retryFailedJob: _retryFailedJobForOnlyChat,
       ),
     );
   }

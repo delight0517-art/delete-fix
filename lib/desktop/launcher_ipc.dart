@@ -104,6 +104,10 @@ class LauncherIpc {
               call.arguments as Map<dynamic, dynamic>;
           await b.removeBuildShortcutById(rmArgs['id'] as String);
           return null;
+        case 'retryFailedJob':
+          final Map<dynamic, dynamic> retryArgs =
+              call.arguments as Map<dynamic, dynamic>;
+          return await b.retryFailedJob(retryArgs['jobId'] as String);
         default:
           throw PlatformException(
             code: 'unknown_method',
@@ -143,6 +147,7 @@ class LauncherIpcMainBindings {
     required this.runBuildShortcutById,
     required this.addBuildShortcutFromPath,
     required this.removeBuildShortcutById,
+    required this.retryFailedJob,
   });
 
   final Future<Map<String, dynamic>> Function() buildIosSnapshot;
@@ -178,6 +183,7 @@ class LauncherIpcMainBindings {
     required String platform,
   }) addBuildShortcutFromPath;
   final Future<void> Function(String id) removeBuildShortcutById;
+  final Future<bool> Function(String jobId) retryFailedJob;
 }
 
 /// Client used only in secondary launcher windows (other Flutter engines).
@@ -326,6 +332,14 @@ class LauncherIpcClient {
       'removeBuildShortcut',
       <String, Object?>{'id': id},
     );
+  }
+
+  Future<bool> retryFailedJob(String jobId) async {
+    final Object? raw = await LauncherIpc.channel.invokeMethod<Object?>(
+      'retryFailedJob',
+      <String, Object?>{'jobId': jobId},
+    );
+    return raw == true;
   }
 }
 

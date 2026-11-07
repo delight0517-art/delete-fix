@@ -13,6 +13,7 @@ import 'job_log_paths.dart';
 import 'job_repair_and_retry.dart';
 import 'job_retry.dart';
 import 'jobs.dart';
+import 'only_chat_job_repair_launcher.dart';
 import 'only_chat_failure_diagnostic.dart';
 import 'silent_log.dart';
 import 'terminal_job_commands.dart';
@@ -1380,7 +1381,22 @@ class _LogViewState extends State<_LogView> {
     if (_repairing) return;
     setState(() => _repairing = true);
     try {
-      await JobRepairAndRetry.run(widget.job);
+      await JobRepairAndRetry.run(
+        widget.job,
+        onNoRegisteredFix: (JobRetrySpec retry, String projectRoot) async {
+          await OnlyChatJobRepairWindowLauncher.openForJob(
+            widget.job,
+            projectRoot: projectRoot,
+            initialPrompt: OnlyChatFailureDiagnostic.buildRepairPrompt(
+              widget.job,
+            ),
+            retrySpec: retry,
+          );
+          widget.job.appendLine(
+            '✓ Only Chat 작업 채팅을 열었습니다. 진행 상태와 입력은 별도 창에서 이어집니다.',
+          );
+        },
+      );
     } catch (error) {
       widget.job.appendLine('▌ 자동 복구를 완료하지 못했습니다: $error');
     } finally {
