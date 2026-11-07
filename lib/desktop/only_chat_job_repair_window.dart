@@ -168,11 +168,6 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
             final String name = call?['name'] as String? ?? '도구';
             final Map<String, dynamic> args =
                 call?['args'] as Map<String, dynamic>? ?? <String, dynamic>{};
-            if (name == 'edit_file') {
-              final String? filePath =
-                  (args['path'] ?? args['filePath']) as String?;
-              if (filePath != null) _successfulEdits.add(filePath);
-            }
             _addMessage('progress', '$name 실행 중 · ${_summarizeArgs(args)}');
           case 'tool_output':
             _addMessage('progress', '파일 도구 결과를 받았습니다.');
@@ -186,10 +181,20 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
             final bool failed =
                 result is Map<String, dynamic> &&
                 (result['error'] != null || result['blocked'] == true);
-            if (name == 'edit_file' && failed) {
+            if (name == 'edit_file') {
+              final Map<String, dynamic> args =
+                  call?['args'] as Map<String, dynamic>? ?? <String, dynamic>{};
               final String? filePath =
-                  (call?['args'] as Map<String, dynamic>?)?['path'] as String?;
-              if (filePath != null) _successfulEdits.remove(filePath);
+                  (args['path'] ?? args['filePath']) as String?;
+              if (filePath != null) {
+                if (failed) {
+                  _successfulEdits.remove(filePath);
+                } else {
+                  // A started edit is not proof of a source change. Retry only
+                  // after Only Chat reports the edit tool completed cleanly.
+                  _successfulEdits.add(filePath);
+                }
+              }
             }
             _addMessage(
               'progress',

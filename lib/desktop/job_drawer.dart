@@ -1383,7 +1383,7 @@ class _LogViewState extends State<_LogView> {
     try {
       await JobRepairAndRetry.run(
         widget.job,
-        onNoRegisteredFix: (JobRetrySpec retry, String projectRoot) async {
+        openOnlyChatRepair: (JobRetrySpec retry, String projectRoot) async {
           await OnlyChatJobRepairWindowLauncher.openForJob(
             widget.job,
             projectRoot: projectRoot,
@@ -1651,8 +1651,8 @@ class _LogViewState extends State<_LogView> {
                                                 ),
                                           label: Text(
                                             _repairing
-                                                ? '오류를 고치는 중…'
-                                                : '안전 복구 후 다시 빌드·설치',
+                                                ? 'Only Chat을 여는 중…'
+                                                : 'Only Chat에서 고치고 빌드·설치',
                                           ),
                                           style: FilledButton.styleFrom(
                                             backgroundColor:
@@ -1669,51 +1669,11 @@ class _LogViewState extends State<_LogView> {
                                       ),
                                       const SizedBox(height: 10),
                                       Text(
-                                        '등록된 안전 수정이 성공한 경우에만 새 빌드·설치 작업을 시작합니다. 인식된 수정이 없으면 같은 작업을 반복하지 않아요.',
+                                        '실패 로그를 Only Chat에 보내 대화형으로 원인을 고칩니다. 파일 수정이 실제 적용된 뒤에만 Delete Fix의 안전 재빌드·설치를 한 번 요청합니다.',
                                         style: TextStyle(
                                           fontSize: 12,
                                           color: Colors.teal.shade900,
                                           fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      SizedBox(
-                                        width: double.infinity,
-                                        child: OutlinedButton.icon(
-                                          onPressed: () =>
-                                              _openInAppAi(context),
-                                          icon: const Icon(
-                                            Icons.chat_bubble_outline_rounded,
-                                            size: 18,
-                                          ),
-                                          label: const Text(
-                                            'AI 채팅으로 이 문제 바로 해결하기',
-                                          ),
-                                          style: OutlinedButton.styleFrom(
-                                            foregroundColor:
-                                                Colors.deepPurple.shade900,
-                                            side: BorderSide(
-                                              color: Colors.deepPurple.shade300,
-                                              width: 1.2,
-                                            ),
-                                            backgroundColor: Colors.white,
-                                            padding: const EdgeInsets.symmetric(
-                                              vertical: 12,
-                                              horizontal: 14,
-                                            ),
-                                            textStyle: const TextStyle(
-                                              fontWeight: FontWeight.w800,
-                                              fontSize: 14,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        '이 실패의 로그와 프로젝트 진단을 담아 별도 AI 창을 띄웁니다.',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: Colors.deepPurple.shade700,
                                         ),
                                       ),
                                       const SizedBox(height: 10),

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'build_auto_fix_registry.dart';
 import 'diagnostic_classifier.dart';
 import 'job_retry.dart';
@@ -9,7 +7,7 @@ import 'models.dart';
 import 'project_store.dart';
 import 'self_heal_orchestrator.dart';
 
-/// One-tap repair for failed jobs, using only registered, bounded remediations.
+/// One-tap handoff for failed jobs to the scoped Only Chat repair window.
 abstract final class JobRepairAndRetry {
   JobRepairAndRetry._();
 
@@ -50,8 +48,8 @@ abstract final class JobRepairAndRetry {
 
   static Future<void> run(
     Job job, {
-    Future<void> Function(JobRetrySpec retry, String projectRoot)?
-    onNoRegisteredFix,
+    required Future<void> Function(JobRetrySpec retry, String projectRoot)
+    openOnlyChatRepair,
   }) async {
     if (job.status != JobStatus.failed) return;
     final JobRetrySpec? retry = job.retrySpec;
@@ -117,50 +115,10 @@ abstract final class JobRepairAndRetry {
       return;
     }
 
-    job.appendLine('▌ 실패 로그를 바탕으로 안전 복구를 확인합니다.');
-    final List<BuildAutoFixOutcome> outcomes = plan.patternsToRun.isEmpty
-        ? const <BuildAutoFixOutcome>[]
-        : await BuildAutoFixRegistry.tryAutoFix(
-            job: job,
-            autoRetry: () async {},
-          );
-    if (outcomes.isEmpty) {
-      job.appendLine(
-        '▌ 등록된 안전 수정이 없어 다시 빌드·설치하지 않았어요. 같은 오류를 자동으로 반복하지 않았습니다.',
-      );
-      job.appendLine(
-        '▌ Only Chat 작업 채팅을 열어 실패 로그를 전달합니다. 허용된 프로젝트 파일 수정이 완료되면 새 빌드·설치를 한 번 요청합니다.',
-      );
-      await onNoRegisteredFix?.call(latestRetry, projectRoot);
-      return;
-    }
-    final bool needsUserAction = outcomes.any(
-      (BuildAutoFixOutcome outcome) => outcome.reason == 'requires_user_action',
-    );
-    final bool fixed = outcomes.any(
-      (BuildAutoFixOutcome outcome) =>
-          outcome.ranRemediation && outcome.reason == null,
-    );
-    final bool knownFixFailed = outcomes.any(
-      (BuildAutoFixOutcome outcome) =>
-          outcome.ranRemediation && outcome.reason != null,
-    );
-    if (needsUserAction) {
-      job.appendLine('✗ 사용자 확인이 필요한 오류입니다. 자동 다운로드/설치는 시작하지 않습니다.');
-      return;
-    }
-    if (knownFixFailed) {
-      job.appendLine('✗ 안전 복구가 실패했으므로 재시도하지 않습니다.');
-      return;
-    }
-    if (outcomes.isNotEmpty && !fixed) {
-      job.appendLine('✗ 적용된 안전 복구가 없습니다. 다운로드/설치를 시작하지 않습니다.');
-      return;
-    }
-    if (fixed) {
-      job.appendLine('✓ 안전 복구를 적용했습니다.');
-    }
-    job.appendLine('▌ 같은 작업을 다시 시작합니다. 다운로드/설치 완료는 새 작업 결과에서 확인하세요.');
-    unawaited(JobRetryHub.run(latestRetry));
+    // Keep both former repair entry points in this visible, user-editable
+    // conversation. Cache-only rules may inform the safety gate, but must not
+    // silently bypass the Only Chat progress window.
+    job.appendLine('▌ Only Chat 대화형 복구를 엽니다. 수정이 실제 적용된 경우에만 안전 빌드·설치를 요청합니다.');
+    await openOnlyChatRepair(latestRetry, projectRoot);
   }
 }
