@@ -1270,6 +1270,12 @@ class _LogViewState extends State<_LogView> {
   }
 
   Future<void> _openInAppAi(BuildContext context) async {
+    // Failed, retryable jobs use the same Only Chat repair conversation from
+    // both entry points. Keep the general Delete Fix assistant for other jobs.
+    if (widget.job.status == JobStatus.failed && widget.job.canRetry) {
+      await _repairAndDownload();
+      return;
+    }
     try {
       await AiChatScreen.openForJob(context, widget.job);
     } catch (error) {
@@ -2346,7 +2352,11 @@ class _LogToolbar extends StatelessWidget {
               OutlinedButton.icon(
                 onPressed: onOpenInAppAi,
                 icon: const Icon(Icons.chat_bubble_outline_rounded, size: 16),
-                label: const Text('앱에서 해결'),
+                label: Text(
+                  job.status == JobStatus.failed && job.canRetry
+                      ? 'Only Chat 복구'
+                      : '앱에서 해결',
+                ),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: Colors.deepPurple.shade800,
                   padding: const EdgeInsets.symmetric(

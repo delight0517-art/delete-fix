@@ -187,11 +187,15 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
               final String? filePath =
                   (args['path'] ?? args['filePath']) as String?;
               if (filePath != null) {
-                if (failed) {
+                final bool modified =
+                    result is Map<String, dynamic> &&
+                    result['modified'] == true;
+                if (failed || !modified) {
                   _successfulEdits.remove(filePath);
                 } else {
-                  // A started edit is not proof of a source change. Retry only
-                  // after Only Chat reports the edit tool completed cleanly.
+                  // Only the explicit modified=true result proves a source
+                  // change. Merely completing or mentioning edit_file is not
+                  // enough to start another build/install attempt.
                   _successfulEdits.add(filePath);
                 }
               }
