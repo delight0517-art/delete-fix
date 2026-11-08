@@ -173,9 +173,41 @@
   - 2026-11-05: Delete Fix 저장소에서 Only Chat 로컬 API에 명시적 `workspaceDir`로 읽기 전용 요청을 보냈다. Qwen 2.5 3B 세션은 연결됐으나 유효한 진단 없이 빈/도구 찌꺼기 응답을 반환했다. GPT-6 Luna도 현재 별도 계정 인증이 필요한 상태로 확인되어 해당 모델 요청은 수행 가능한 연결로 보지 않는다. Only Chat이 새 요청을 받는 것과 실제로 쓸 수 있는 진단·안전 복구를 제공하는 것은 별도 단계다.
   - [x] 2026-11-05 Mac source slice: 실패 작업 로그 화면에 `Only Chat 진단` 버튼을 연결했다. 선택 작업의 제한된 로그만 비밀값·이메일을 가려 로컬 Only Chat으로 보내고, 프로젝트 작업공간·`file-read` 프로필·로컬 Qwen 2.5 3B를 고정한다. SSE 완료, 실제 모델 ID, 구조화 진단 형식을 확인하며 빈 응답·모델 오류·시간 초과는 성공이나 재시도로 처리하지 않는다. 결과는 읽기 전용 분석으로 표시하고 파일 수정·명령 실행·빌드·설치·재시도는 하지 않는다. 실행 UI 여정은 아직 확인하지 않았다.
   - [x] 2026-11-05 초록 `안전 복구 후 다시 빌드·설치` 버튼은 등록된 안전 수정이 성공한 경우에만 새 작업을 시작한다. 수정 규칙이 없으면 같은 빌드를 반복하지 않고 Only Chat 진단 또는 빨간 명시적 재시도를 안내한다. Only Chat 진단은 `/api/admin-manager/status`의 `chat.respond` 비가용 상태와 stale 모듈을 먼저 표시하며, AI Router가 원인이라고 단정하지 않는다.
-  - 다음: 설치 앱에서 사용자가 실패한 작업의 `Only Chat 진단`을 실행해 실제 로컬 추론·읽기 도구·응답 화면을 확인한다. 빈/오류 응답은 1회로 끝내며 같은 오류를 자동 재시도하지 않는다. 그 뒤에만 수정 후보 검토와 제한된 승인·검증 흐름을 별도 slice로 구현한다. 공유 실행 중인 Only Chat 서버는 이 작업에서 재시작하지 않는다.
+  - 2026-11-05 당시 다음 단계: 설치 앱에서 사용자가 실패한 작업의 `Only Chat 진단`을 실행해 실제 로컬 추론·읽기 도구·응답 화면을 확인한다. 빈/오류 응답은 1회로 끝내며 같은 오류를 자동 재시도하지 않는다. 공유 실행 중인 Only Chat 서버는 이 작업에서 재시작하지 않는다. 2026-11-08 통합 수정 및 최신 검증은 아래 별도 항목에 기록한다.
 
 ### 2026-11-05 — 일반 휴대폰 앱 설치 요청 분류
 
 - [x] `핸드폰에 안 깔려 있는 앱이 있으면 자동으로 깔아줄래?`처럼 iPhone이라고 직접 쓰지 않은 일반 요청도 읽기 전용 설치 후보 조회와 intent 분류로 연결되는 회귀 검사를 추가했다. 실제 구현은 `핸드폰`/`휴대폰`을 인식하며 Android 요청은 제외한다.
 - [ ] 실제 선택 iPhone에서 설치 후보 조회와 제안 화면을 검증한다. 앱/기기 조작은 별도 사용자 설치 승인 뒤에만 한다.
+
+### 2026-11-06 — 세 앱 연속 설치 실패와 AI 자동 복구 연결
+
+- [x] 사용자가 세 앱 다운로드가 모두 실패했다고 보고했다. Delete Fix 설치 이력에서는 2026-11-06 현재 다섯 실패 이벤트(세 번 Isle/Detox 설치 스크립트, 두 번 Pomodoro extension bundle)가 확인되며, 기록상 서로 다른 프로젝트 루트는 두 곳이다. 세 번째로 사용자가 시도한 앱은 이 이력 구간에서 식별되지 않았다. Isle/Detox 프로젝트는 `tool/install_iphone.sh`가 `release_source_guard.py`에서 중단됐다. 현재 canonical 저장소에 여러 기능 파일의 미커밋 변경과 빌드 산출물이 있어 release source guard가 설치를 막는다. 이 가드는 의도된 보호 장치이며, Delete Fix가 이를 우회하거나 다른 작업의 파일을 자동 커밋하면 안 된다. 현재 기기의 Isle 앱은 `1.6.0+448`이고 소스는 `1.6.0+450`까지 올라와 있으므로, 소유자가 변경을 정본에 통합·커밋한 뒤 다시 설치해야 한다.
+- [x] Auto Pomodoro native Xcode 경로에서 `com.rogan.pomodorocage.screentime`을 설치 대상 bundle로 받았지만 빌드 산출물은 호스트 앱 `com.rogan.pomodorocage`였다. Xcode 빌드는 성공했으나 버전 가드가 불일치로 중단했다. native Terminal 경로에 내장 확장 ID를 빌드된 호스트 앱 ID로 보정하는 처리를 추가했다. 실제 iPhone 재실행은 아직 검증하지 않았다.
+- [ ] 실패 작업마다 프로젝트 루트, 선택한 product/target, host app 및 embedded extension 관계, bundle ID, source/build/installed 버전, 실제 중단 단계, 실패한 guard와 종료 코드를 한 건의 진단 카드로 모은다. “빌드 실패”, “버전 가드”, “서명·권한”, “기기 설치”, “앱 실행”을 분리해 표시하고, 실패 알림의 초록 버튼이 원인을 고친 작업인지 같은 명령 재시도인지 명확히 한다.
+- [ ] Delete Fix ↔ Only Chat ↔ AI Router 연결을 하나의 상관 ID와 감사 기록으로 묶는다. 로그와 필요한 프로젝트 파일만 로컬에서 민감값 제거 후 Only Chat에 보내고, Router/provider 연결 상태·실제 선택 모델·응답 완료·구조화된 진단을 각각 확인한다. 버튼을 눌렀거나 API가 연결됐다는 사실만으로 AI 분석 성공이라고 표시하지 않는다. ChatGPT 경로도 같은 진단 요청/응답 계약을 구현하고 계정별 사용 가능 여부를 실제 응답으로 확인한다.
+- [ ] 자동 수정은 AI가 지목한 파일·라인을 근거로 변경 제안 diff를 만들고, app-integration lease, 작업 소유권, canonical checkout, 기존 dirty hunk, bundle/version floor, signing entitlement를 적용 전에 확인한다. 기존 사용자·다른 작업의 dirty 파일은 수정·정리·스테이징·커밋하지 않는다. 승인된 안전 수정 allowlist에 없는 변경, 계정·프로비저닝·App Groups 권한 변경, 보안/OS 권한 조치는 자동 수행하지 않고 정확한 원인과 다음 조치를 안내한다.
+- [ ] 원인 수정 후에만 Delete Fix의 guarded dispatcher를 한 번 실행한다. 빌드 산출물의 bundle/version/signature/entitlements, 기기의 기존 bundle/version, install 결과, installed version, launch/process readback을 서로 다른 단계로 검증한다. 실제 원인이 바뀌지 않은 동일 오류는 반복 빌드하지 않는다. 빌드 번호 후퇴·다른 프로젝트 산출물·Simulator `.app` 선택·빈 AI 응답·오래된 cached script는 차단한다.
+- [ ] 회귀 시나리오에 이번 두 사례를 추가한다: (1) extension bundle이 선택되어도 host app을 설치·실행 대상으로 일관되게 정규화, (2) release source guard가 dirty canonical source를 거부하면 정확한 파일/guard/종료 코드와 안전한 다음 조치를 보여주고 우회 재시도하지 않음. 추가로 ChatGPT/Only Chat 응답 없음, Router 미연결, 서명 누락, 설치 성공 후 launch 실패를 각각 구별한다.
+- [ ] 설치 앱 UI에서 세 앱 연속 실패를 한 번에 분석하는 실제 여정을 확인한다. 현재 로컬 source slice는 생성됐으나 앱 빌드·설치, iPhone 설치 readback, Only Chat/Router/ChatGPT 자동 수정 경로는 완료되지 않았다.
+
+### 2026-11-06 — 전역 오류 디버거와 복구 화면 연결
+
+- [x] 소스 연결 완료: `CrashSessionTracker.recordUncaught`가 개인정보를 노출하지 않는 배너 신호를 내고, `CrashRecoveryHost`가 기존 실패·오류 기록 화면으로 연결한다. 반복 동일 오류는 30초 내 배너를 억제한다. `e59a811`, `global_error_debugger_test.dart` 통과.
+- [ ] 설치 앱의 실제 오류 발생 → 배너 표시 → 복구 화면 열기 여정은 UI 검증 대기. SpaceO 격리 화면 안전회로가 `host_health_unknown (colorsync_service_transition)`으로 막혀 있어 앱을 열지 않았다.
+
+### 2026-11-08 — Delete Fix 복구 버튼을 Only Chat 대화형 흐름으로 통합
+
+- [ ] 설치된 Delete Fix에서 실패 작업의 복구 버튼을 눌러 옆 Only Chat 미니 채팅이 열리고, 실패 로그·최신 프로젝트 경로가 전달되며, 사용자가 대화로 수정 요청을 이어갈 수 있는 실제 UI 여정을 검증한다. 이전 UI 조작은 `noWindowsAvailable`로 거부되어 클릭 여부를 확인하지 못했다.
+- [x] 소스 연결: 기존 초록 안전 복구 버튼을 Only Chat 대화형 복구로 전환하고, 별도 Delete Fix AI 채팅 버튼은 같은 단일 흐름으로 통합한다. Only Chat의 `edit_file` 도구가 성공 완료된 경우에만 Delete Fix의 guarded 재빌드·설치를 한 번 요청한다. 원래 재시도, 최신 소스 재탐색, 치명 오류 및 사용자 조치 필요 차단은 보존한다.
+- [x] 집중 정적 분석 통과: `dart analyze lib/desktop/job_drawer.dart lib/desktop/job_repair_and_retry.dart lib/desktop/only_chat_job_repair_window.dart` 오류 0건; 소스 커밋 `c998992`.
+- [ ] 실패 작업 회귀 검증과 설치 앱의 클릭 → 대화 → 파일 수정 → guarded 재빌드/설치 여정을 확인한다. 설치본은 아직 `1.2.0+2611070013`이라 새 UI가 반영되지 않았다. Space Keeper가 관리하는 비만료 앱 백업 2개(`2611061748`, `2611061829`)가 한도에 차 있어 설치는 보류했다. 둘 다 같은 앱의 구버전이지만, 최신 롤백을 보존하면서 오래된 백업을 안전하게 정리하는 지원 경로는 아직 확인하지 못했다.
+- [ ] 사용자 가설인 Vintage Pomodoro 락이 UI 입력을 막는지 조사한다. 현재 관측된 사실은 CUA의 `noWindowsAvailable` 응답뿐이며, Vintage Pomodoro 락의 활성 상태·잠금 소유자·대상 입력 경로는 아직 확인되지 않았다. 앱/화면 락, SpaceO 격리 상태, CUA 제어 경로를 구분해 기록한다.
+
+### 2026-11-06 — Delete Fix 상태 확인
+
+- [x] `deletefixctl status`에서 설치본 `1.2.0+2611061838`, `running=false`, 기존 롤백 번들 1개, 사용자 데이터 보존을 확인했다. 설치 앱의 deep/strict 서명 검증도 통과했고 CLI 안전성 테스트 3개가 통과했다.
+- [x] 재시도는 저장된 Terminal 셸 명령을 실행하지 않도록 intent/target만 보관한다. iOS·Terminal 설치 재시도는 최신 프로젝트 검색 후 bundle ID와 소스 수정 시각으로 유일한 최신 검색 소스를 골라 새 빌드·설치를 시작하며, 소스가 없거나 동률이면 중단한다. APK/AAB/Mac 재빌드 버튼도 선택 프로젝트의 최신 코드로 새로 빌드한다고 명시하며, 기존 파일 재설치는 별도 동작으로 표시한다. 구현 커밋 `7667e39`, `a452b30`; `latest_ios_retry_source_test.dart` 7/7, `job_retry.dart`·`desktop_home.dart` analyze 통과.
+- [x] Release `1.2.0+2611062055` 설치 완료. 최신 소스 재시도 문구(`a452b30`)·전역 오류 배너(`e59a811`)·Xcode 서명 알림(`80fa3ea`, 분류 테스트 5/5)을 포함하며, Developer ID deep/strict 서명과 `workflow-control verify-mac` 검증 통과. 빌드·설치 실행 파일 SHA-256이 일치한다. `deletefixctl status`에서 실행 중 아님, 사용자 데이터 보존, 롤백 1개를 확인했다. 유일한 롤백은 `1.2.0+2611062046`이다. 10월 28일 구형 Debug 번들 `1.2.0+1`(140MB)은 프로세스 미사용 확인 후 빌드 출력에서 휴지통으로 옮겼다. 영구 삭제는 거부되어 디스크 공간은 회수되지 않았다.
+- [ ] 실패 작업의 실제 앱 UI에서 AI 진단·안전 복구·다시 시도 흐름, 전역 오류 디버거 배너 연결, 서명 알림을 각각 실행해 확인한다. 소스/CLI 존재와 화면 런타임 증거를 혼동하지 않는다.
+  - 2026-11-06 UI 차단 근거: SpaceO가 격리 세션 생성에 `host_health_unknown (colorsync_service_transition)`로 거부했다. `spaceo doctor --json`에서 `display_safety_blocked`를 재확인했다. 물리 데스크톱은 건드리지 않았고, 운영자 안전 복구가 끝나기 전까지 UI 검증은 미완료다.

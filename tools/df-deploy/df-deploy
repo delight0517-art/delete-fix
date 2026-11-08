@@ -636,8 +636,8 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:\$PATH"
 cd '$root'
 
-WS=\$(ls *.xcworkspace 2>/dev/null | head -1 || true)
-PROJ=\$(ls *.xcodeproj 2>/dev/null | head -1 || true)
+WS=\$(find . -maxdepth 1 -type d -name '*.xcworkspace' -print -quit | sed 's#^./##')
+PROJ=\$(find . -maxdepth 1 -type d -name '*.xcodeproj' -print -quit | sed 's#^./##')
 if [[ -n "\$WS" ]]; then
   TARGET=(-workspace "\$WS")
 else
@@ -649,16 +649,16 @@ DERIVED="$root/build/DeleteFixNativeDerivedData/active"
 APP_DIR="\$DERIVED/Build/Products/Release-iphoneos"
 TASK="deletefix-native-ios-$name-\$(date +%Y%m%d)"
 
-if [[ -x "\$HOME/bin/storage-guard" ]]; then
-  "\$HOME/bin/storage-guard" run --task "\$TASK" --peak-gib 10 --target /System/Volumes/Data -- \\
-    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild "\${TARGET[@]}" \\
-else
-  /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild "\${TARGET[@]}" \\
-    -scheme "\$SCHEME" -configuration Release -sdk iphoneos \\
-    -destination generic/platform=iOS -derivedDataPath "\$DERIVED" \\
-    -allowProvisioningUpdates -allowProvisioningDeviceRegistration \\
-    COMPILER_INDEX_STORE_ENABLE=NO -jobs 4 build
+if [[ ! -x "\$HOME/bin/storage-guard" ]]; then
+  echo "✗ storage-guard not found; refusing unreserved iOS build" >&2
+  exit 4
 fi
+"\$HOME/bin/storage-guard" run --task "\$TASK" --peak-gib 4 --target /System/Volumes/Data -- \\
+  /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild "\${TARGET[@]}" \\
+  -scheme "\$SCHEME" -configuration Release -sdk iphoneos \\
+  -destination generic/platform=iOS -derivedDataPath "\$DERIVED" \\
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration \\
+  COMPILER_INDEX_STORE_ENABLE=NO -jobs 4 build
 
 [[ -d "\$APP_DIR" ]] || { echo "✗ Release .app 출력 폴더를 찾지 못함: \$APP_DIR"; exit 3; }
 APP=""

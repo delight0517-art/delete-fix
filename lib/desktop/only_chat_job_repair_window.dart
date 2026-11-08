@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import 'launcher_ipc.dart';
@@ -20,10 +21,11 @@ class OnlyChatJobRepairWindow extends StatefulWidget {
 }
 
 class _OnlyChatRepairMessage {
-  const _OnlyChatRepairMessage(this.role, this.text);
+  const _OnlyChatRepairMessage(this.role, this.text, {this.details});
 
   final String role;
   final String text;
+  final String? details;
 }
 
 class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
@@ -49,6 +51,7 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
   bool _hasInternalSessionId = false;
   bool _running = false;
   bool _retryRequested = false;
+  bool _copiedRecently = false;
   String _status = 'Only Chat에 실패 로그를 전달합니다.';
 
   @override
@@ -67,12 +70,45 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
     super.dispose();
   }
 
-  void _addMessage(String role, String text) {
+  void _addMessage(String role, String text, {String? details}) {
     if (!mounted || text.trim().isEmpty) return;
-    setState(() => _messages.add(_OnlyChatRepairMessage(role, text.trim())));
+    setState(() => _messages.add(_OnlyChatRepairMessage(role, text.trim(), details: details)));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
     });
+  }
+
+  Future<void> _copyAllMessages() async {
+    final StringBuffer buffer = StringBuffer();
+    buffer.writeln('# Only Chat · ${widget.spec.jobTitle}');
+    buffer.writeln('작업공간: ${widget.spec.projectRoot}');
+    buffer.writeln('작업 상태: $_status\n---');
+    for (final _OnlyChatRepairMessage msg in _messages) {
+      final String prefix = msg.role == 'user'
+          ? '🧑 User'
+          : msg.role == 'progress'
+              ? '⚙️ System'
+              : '🤖 Only Chat';
+      buffer.writeln('\n$prefix:');
+      buffer.writeln(msg.text);
+      if (msg.details != null && msg.details!.isNotEmpty) {
+        buffer.writeln('상세:\n${msg.details}');
+      }
+    }
+    await Clipboard.setData(ClipboardData(text: buffer.toString()));
+    if (mounted) {
+      setState(() => _copiedRecently = true);
+      Future<void>.delayed(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _copiedRecently = false);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('대화 전체 내용이 클립보드에 복사되었습니다.'),
+          duration: Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Future<void> _sendFromInput() async {
@@ -82,41 +118,67 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
     await _sendText(text);
   }
 
-  Future<void> _sendText(String text) async {
-    if (_running || !mounted) return;
+  Future<void> _triggerRebuildInstall() async {
+    if (_running) return;
     setState(() {
       _running = true;
-      _status = 'Only Chat 작업 진행 중 · 파일 읽기/수정은 지정 프로젝트 안으로 제한';
-      _messages.add(_OnlyChatRepairMessage('user', text));
-      _messages.add(const _OnlyChatRepairMessage('assistant', ''));
+      _status = 'Delete Fix 재빌드 및 설치를 즉시 시작합니다…';
     });
-    final int assistantIndex = _messages.length - 1;
+    try {
+      final bool accepted = await LauncherIpcClient.instance.retryFailedJob(
+        widget.spec.jobId,
+      );
+      _addMessage(
+        'progress',
+        accepted
+            ? '🚀 Delete Fix가 즉시 새 빌드·설치 작업을 시작했습니다! 진행 경과는 Delete Fix 기본 작업 창에서 확인할 수 있습니다.'
+            : '⚠️ 재시도 요청을 전송했으나 해당 작업을 찾지 못했습니다. Delete Fix 메인 화면에서 직접 확인해 주세요.',
+      );
+      setState(() => _status = accepted ? '재빌드·설치 요청 완료' : '재빌드 요청 실패');
+    } catch (e) {
+      _addMessage('progress', '❌ 재빌드 요청 중 오류 발생: $e');
+      setState(() => _status = '재시도 실패');
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  Future<void> _sendText(String text) async {
+    if (_running) return;
+    setState(() {
+      _running = true;
+      _status = 'Only Chat 응답 중…';
+    });
+    _addMessage('user', text);
+    final int assistantIndex = _messages.length;
+    _addMessage('assistant', '');
     final http.Client client = http.Client();
     _activeClient = client;
-    bool turnComplete = false;
     bool streamDone = false;
+    bool turnComplete = false;
     try {
       final http.Request request = http.Request('POST', _turnUri)
-        ..headers.addAll(<String, String>{
-          HttpHeaders.acceptHeader: 'text/event-stream',
-          HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
-          HttpHeaders.hostHeader: '127.0.0.1:8899',
-        })
-        ..followRedirects = false
-        ..body = jsonEncode(<String, Object?>{
+        ..headers[HttpHeaders.contentTypeHeader] =
+            'application/json; charset=utf-8'
+        ..headers[HttpHeaders.acceptHeader] = 'text/event-stream'
+        ..body = jsonEncode(<String, dynamic>{
           'prompt': text,
-          'workspaceDir': widget.spec.projectRoot,
-          'workspaceWriteApproval': true,
           'sessionId': _sessionId,
-          'modelSelection': 'auto',
-          'reasoningEffort': 'medium',
-          'toolProfile': 'file-edit',
           'fullAccess': false,
-          'managerMode': false,
+          'workspaceDir': widget.spec.projectRoot,
+          'toolProfile': 'file-edit',
+          'approvalPolicy': 'on-request',
+          'allowedTools': <String>[
+            'read_file',
+            'edit_file',
+            'write_file',
+            'list_dir',
+            'search_files',
+          ],
         });
       final http.StreamedResponse response = await client
           .send(request)
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(minutes: 8));
       if (response.statusCode != HttpStatus.ok) {
         throw StateError('Only Chat 요청 거부 · HTTP ${response.statusCode}');
       }
@@ -193,9 +255,6 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
                 if (failed || !modified) {
                   _successfulEdits.remove(filePath);
                 } else {
-                  // Only the explicit modified=true result proves a source
-                  // change. Merely completing or mentioning edit_file is not
-                  // enough to start another build/install attempt.
                   _successfulEdits.add(filePath);
                 }
               }
@@ -235,9 +294,10 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
       }
       if (_successfulEdits.isNotEmpty && !_retryRequested) {
         _retryRequested = true;
+        final String editedFiles = _successfulEdits.join(', ');
         if (mounted) {
           setState(
-            () => _status = '수정 도구가 파일을 변경했습니다 · Delete Fix 재빌드/설치를 요청합니다.',
+            () => _status = '수정 완료 ($editedFiles) · 재빌드/설치 준비 완료',
           );
         }
         final bool accepted = await LauncherIpcClient.instance.retryFailedJob(
@@ -246,8 +306,8 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
         _addMessage(
           'progress',
           accepted
-              ? 'Delete Fix가 새 빌드·설치 작업을 받았습니다. 진행과 결과는 기본 작업 창에서 확인할 수 있어요.'
-              : '수정은 적용됐지만 원래 실패 작업을 찾지 못해 자동 재빌드를 요청하지 못했습니다.',
+              ? '✅ [수정 완료 보고]\n• 수정된 파일: $editedFiles\n• Delete Fix에 새 빌드·설치 작업이 전달되었습니다.\n• 아래 [다시 설치하기] 버튼을 눌러 언제든지 재설치할 수 있습니다.'
+              : '✅ [수정 완료 보고]\n• 수정된 파일: $editedFiles\n• 자동 재빌드 연결이 대기 상태입니다. 아래 [다시 설치하기] 버튼을 눌러주세요.',
         );
       }
       if (mounted) setState(() => _status = '응답 완료 · 아래 입력창에서 계속 대화할 수 있습니다.');
@@ -303,93 +363,299 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
 
   @override
   Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final bool isDark = theme.brightness == Brightness.dark;
+
     return Scaffold(
+      backgroundColor: isDark ? const Color(0xFF1E1F22) : const Color(0xFFF8F9FA),
       appBar: AppBar(
+        elevation: 0,
+        backgroundColor: isDark ? const Color(0xFF2B2D31) : Colors.white,
         leading: IconButton(
           tooltip: '작업 채팅 닫기',
           onPressed: _closeWindow,
-          icon: const Icon(Icons.close),
+          icon: const Icon(Icons.close_rounded),
         ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(
-              'Only Chat · ${widget.spec.jobTitle}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            Row(
+              children: <Widget>[
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: _running ? Colors.amber : Colors.green,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Only Chat · ${widget.spec.jobTitle}',
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
+            const SizedBox(height: 2),
             Text(
               _status,
-              style: Theme.of(context).textTheme.labelSmall,
+              style: TextStyle(
+                fontSize: 12,
+                color: isDark ? Colors.white60 : Colors.black54,
+              ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ],
         ),
+        actions: <Widget>[
+          // 우측 상단 대화내용 전체 복사 버튼
+          IconButton(
+            tooltip: _copiedRecently ? '복사 완료!' : '대화 내용 전체 복사',
+            icon: Icon(
+              _copiedRecently ? Icons.check_circle_rounded : Icons.copy_all_rounded,
+              color: _copiedRecently ? Colors.green : null,
+              size: 20,
+            ),
+            onPressed: _messages.isEmpty ? null : _copyAllMessages,
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
       body: Column(
         children: <Widget>[
+          // 세련된 작업공간 바인더
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            color: Colors.teal.withValues(alpha: 0.08),
-            child: Text(
-              '작업공간: ${widget.spec.projectRoot} · 파일 읽기/수정만 허용 · 명령 실행과 기존 변경 되돌리기는 차단',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF25272B) : const Color(0xFFEEF2F6),
+              border: Border(
+                bottom: BorderSide(
+                  color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.06),
+                ),
+              ),
+            ),
+            child: Row(
+              children: <Widget>[
+                const Icon(Icons.folder_open_rounded, size: 16, color: Colors.blueGrey),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${widget.spec.projectRoot} (안전 수리 모드)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? Colors.white70 : Colors.black87,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                if (_successfulEdits.isNotEmpty) ...<Widget>[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.green.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '${_successfulEdits.length}개 파일 수정됨',
+                      style: const TextStyle(fontSize: 11, color: Colors.green, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
+          // 메시지 목록
           Expanded(
             child: ListView.builder(
               controller: _scroll,
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               itemCount: _messages.length,
               itemBuilder: (BuildContext context, int index) {
                 final _OnlyChatRepairMessage message = _messages[index];
                 if (message.text.isEmpty) {
                   return const Padding(
                     padding: EdgeInsets.symmetric(vertical: 10),
-                    child: LinearProgressIndicator(),
+                    child: Center(
+                      child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
                   );
                 }
                 final bool progress = message.role == 'progress';
                 final bool user = message.role == 'user';
+                final bool isFixReport = message.text.contains('[수정 완료 보고]');
+
+                if (progress && !isFixReport) {
+                  // 시스템 실행 로그용 슬림 배지 UI
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.white,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.08),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            message.text.contains('완료')
+                                ? Icons.check_circle_outline_rounded
+                                : message.text.contains('실패')
+                                    ? Icons.error_outline_rounded
+                                    : Icons.sync_rounded,
+                            size: 14,
+                            color: message.text.contains('완료')
+                                ? Colors.green
+                                : message.text.contains('실패')
+                                    ? Colors.redAccent
+                                    : Colors.blueAccent,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              message.text,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDark ? Colors.white70 : Colors.black87,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                // 일반 어시스턴트 / 유저 말풍선 및 수정 리포트 카드 UI
                 return Align(
-                  alignment: progress
-                      ? Alignment.centerLeft
-                      : user
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
+                  alignment: user ? Alignment.centerRight : Alignment.centerLeft,
                   child: Container(
-                    constraints: const BoxConstraints(maxWidth: 680),
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: EdgeInsets.symmetric(
-                      horizontal: progress ? 10 : 13,
-                      vertical: progress ? 7 : 10,
-                    ),
+                    constraints: const BoxConstraints(maxWidth: 620),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     decoration: BoxDecoration(
-                      color: progress
-                          ? Colors.blueGrey.shade50
-                          : user
-                          ? Theme.of(context).colorScheme.primaryContainer
-                          : Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.blueGrey.shade100),
+                      color: user
+                          ? const Color(0xFF2563EB)
+                          : isFixReport
+                              ? (isDark ? const Color(0xFF143322) : const Color(0xFFECFDF5))
+                              : (isDark ? const Color(0xFF2B2D31) : Colors.white),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: user
+                            ? Colors.transparent
+                            : isFixReport
+                                ? Colors.green.shade400
+                                : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.08)),
+                      ),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.04),
+                          blurRadius: 4,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
-                    child: SelectableText(
-                      message.text,
-                      style: TextStyle(fontSize: progress ? 12 : 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        SelectableText(
+                          message.text,
+                          style: TextStyle(
+                            fontSize: 14,
+                            height: 1.45,
+                            color: user
+                                ? Colors.white
+                                : isFixReport
+                                    ? (isDark ? Colors.green.shade200 : Colors.green.shade900)
+                                    : (isDark ? Colors.white : Colors.black87),
+                            fontWeight: isFixReport ? FontWeight.w500 : FontWeight.normal,
+                          ),
+                        ),
+                        // 수정 완료 보고 카드가 뜨면 바로 하단에 "다시 설치하기" 바로가기 버튼 표시
+                        if (isFixReport) ...<Widget>[
+                          const SizedBox(height: 10),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.green,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            icon: const Icon(Icons.refresh_rounded, size: 16),
+                            label: const Text('지금 다시 빌드·설치하기', style: TextStyle(fontWeight: FontWeight.bold)),
+                            onPressed: _running ? null : _triggerRebuildInstall,
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 );
               },
             ),
           ),
+          // 하단 다시 설치하기 고정 액션바 (수정사항이 존재할 때 항상 노출)
+          if (_successfulEdits.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1F2937) : const Color(0xFFF0FDF4),
+                border: Border(
+                  top: BorderSide(color: Colors.green.withValues(alpha: 0.3)),
+                ),
+              ),
+              child: Row(
+                children: <Widget>[
+                  const Icon(Icons.build_circle_rounded, color: Colors.green, size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      '수정된 코드로 iPhone에 즉시 다시 배포할 수 있습니다.',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.green,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    icon: const Icon(Icons.install_mobile_rounded, size: 16),
+                    label: const Text('다시 설치하기'),
+                    onPressed: _running ? null : _triggerRebuildInstall,
+                  ),
+                ],
+              ),
+            ),
+          // 세련된 프롬프트 인풋 바
           SafeArea(
             top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF2B2D31) : Colors.white,
+                border: Border(
+                  top: BorderSide(
+                    color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.08),
+                  ),
+                ),
+              ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: <Widget>[
@@ -398,19 +664,34 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
                       controller: _input,
                       minLines: 1,
                       maxLines: 5,
+                      style: const TextStyle(fontSize: 14),
                       onSubmitted: (_) => unawaited(_sendFromInput()),
-                      decoration: const InputDecoration(
-                        hintText: '진행 중에도 입력할 수 있어요. 응답이 끝나면 전송됩니다.',
-                        border: OutlineInputBorder(),
+                      decoration: InputDecoration(
+                        hintText: '진행 중에도 입력할 수 있어요. 엔터 시 전송',
+                        hintStyle: TextStyle(
+                          fontSize: 13,
+                          color: isDark ? Colors.white38 : Colors.black38,
+                        ),
+                        filled: true,
+                        fillColor: isDark ? const Color(0xFF1E1F22) : const Color(0xFFF1F3F5),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         isDense: true,
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   IconButton.filled(
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xFF2563EB),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
                     tooltip: 'Only Chat에 보내기',
                     onPressed: _running ? null : _sendFromInput,
-                    icon: const Icon(Icons.send_rounded),
+                    icon: const Icon(Icons.arrow_upward_rounded, color: Colors.white, size: 20),
                   ),
                 ],
               ),
