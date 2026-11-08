@@ -95,7 +95,8 @@ class _CrashRecoverySheetState extends State<_CrashRecoverySheet> {
     final Object? activeTitle = widget.crash['activeJobTitle'];
     final Object? activeSub = widget.crash['activeJobSubtitle'];
     final String titleStr = (activeTitle != null || activeSub != null) ? '$activeTitle · $activeSub' : '이전 비정상 종료 (크래시 리포트)';
-    final String projectPath = (widget.crash['activeProjectPath'] as String?) ?? '/Users/rogan';
+    final String defaultHome = Platform.environment['HOME'] ?? '/tmp';
+    final String projectPath = (widget.crash['activeProjectPath'] as String?) ?? defaultHome;
     
     await OnlyChatRepairJournal.saveSessionLog(
       sessionId: sessionId,
