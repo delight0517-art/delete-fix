@@ -185,6 +185,7 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
           'sessionId': _sessionId,
           'fullAccess': false,
           'workspaceDir': widget.spec.projectRoot,
+          'workspaceWriteApproval': true,
           'toolProfile': 'file-edit',
           'approvalPolicy': 'on-request',
           'allowedTools': <String>[
