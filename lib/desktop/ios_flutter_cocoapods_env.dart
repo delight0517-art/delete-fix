@@ -495,11 +495,9 @@ class FlutterIosCocoaPodsEnv {
     String current = env['PATH'] ?? '';
     for (final String std in _standardPathTail.split(':')) {
       if (std.isEmpty) continue;
-      final List<String> parts = current.split(Platform.pathSeparator);
+      final List<String> parts = current.split(':');
       if (!parts.contains(std)) {
-        current = current.isEmpty
-            ? std
-            : '$current${Platform.pathSeparator}$std';
+        current = current.isEmpty ? std : '$current:$std';
       }
     }
     env['PATH'] = current;
@@ -508,13 +506,13 @@ class FlutterIosCocoaPodsEnv {
   static void _prependPathDir(Map<String, String> env, String dir) {
     if (dir.isEmpty) return;
     String n = dir;
-    if (n.endsWith(Platform.pathSeparator)) {
+    if (n.endsWith('/')) {
       n = n.substring(0, n.length - 1);
     }
     final String current = env['PATH'] ?? '';
-    final List<String> parts = current.split(Platform.pathSeparator);
+    final List<String> parts = current.split(':');
     if (parts.contains(n)) return;
-    env['PATH'] = current.isEmpty ? n : '$n${Platform.pathSeparator}$current';
+    env['PATH'] = current.isEmpty ? n : '$n:$current';
   }
 
   static Future<String?> _ensurePodShim(String podBin) async {
