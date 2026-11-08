@@ -1,3 +1,4 @@
+import 'only_chat_repair_journal.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -84,6 +85,40 @@ class _CrashRecoverySheetState extends State<_CrashRecoverySheet> {
     } catch (_) {
       // Sheet still works without the diagnosis card.
     }
+  }
+
+
+  Future<void> _addToLocalDebug() async {
+    final String text = _fullReport ??
+        await CrashSessionTracker.instance.buildCrashReportClipboardText();
+    final String sessionId = 'crash_${DateTime.now().microsecondsSinceEpoch}';
+    final Object? activeTitle = widget.crash['activeJobTitle'];
+    final Object? activeSub = widget.crash['activeJobSubtitle'];
+    final String titleStr = (activeTitle != null || activeSub != null) ? '$activeTitle · $activeSub' : '이전 비정상 종료 (크래시 리포트)';
+    final String projectPath = (widget.crash['activeProjectPath'] as String?) ?? '/Users/rogan';
+    
+    await OnlyChatRepairJournal.saveSessionLog(
+      sessionId: sessionId,
+      jobTitle: titleStr,
+      projectRoot: projectPath,
+      status: '크래시 리포트가 Local 디버그 아카이브에 자동 저장됨',
+      messages: <Map<String, String>>[
+        <String, String>{
+          'role': 'progress',
+          'text': text,
+        }
+      ],
+      successfulEdits: <String>{},
+      failureReason: (widget.crash['lastUncaughtError'] as String?) ?? '비정상 종료 감지',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('✓ Local 디버그에 자동 추가되었습니다 (3일간 보존).'),
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: 3),
+      ),
+    );
   }
 
   Future<void> _copyFull() async {
@@ -526,6 +561,15 @@ class _CrashRecoverySheetState extends State<_CrashRecoverySheet> {
                       onPressed: _copyFull,
                       icon: const Icon(Icons.copy, size: 18),
                       label: const Text('크래시 리포트 복사'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: _addToLocalDebug,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.deepPurple.shade700,
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.archive_rounded, size: 18),
+                      label: const Text('Local 디버그에 자동 추가'),
                     ),
                     OutlinedButton.icon(
                       onPressed: _copyAgentBundle,
