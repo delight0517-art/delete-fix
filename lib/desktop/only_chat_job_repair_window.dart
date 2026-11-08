@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 
 import 'launcher_ipc.dart';
 import 'only_chat_job_repair_launcher.dart';
+import 'only_chat_repair_journal.dart';
 
 class OnlyChatJobRepairWindow extends StatefulWidget {
   const OnlyChatJobRepairWindow({super.key, required this.spec});
@@ -57,6 +58,7 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
   @override
   void initState() {
     super.initState();
+    _persistJournal();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_sendText(widget.spec.initialPrompt));
     });
@@ -73,6 +75,7 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
   void _addMessage(String role, String text, {String? details}) {
     if (!mounted || text.trim().isEmpty) return;
     setState(() => _messages.add(_OnlyChatRepairMessage(role, text.trim(), details: details)));
+    _persistJournal();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
     });
@@ -109,6 +112,22 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
         ),
       );
     }
+  }
+
+
+  void _persistJournal([String? failureReason]) {
+    final List<Map<String, String>> serialized = _messages
+        .map((m) => <String, String>{'role': m.role, 'text': m.text})
+        .toList();
+    unawaited(OnlyChatRepairJournal.saveSessionLog(
+      sessionId: _sessionId,
+      jobTitle: widget.spec.jobTitle,
+      projectRoot: widget.spec.projectRoot,
+      status: _status,
+      messages: serialized,
+      successfulEdits: _successfulEdits,
+      failureReason: failureReason,
+    ));
   }
 
   Future<void> _sendFromInput() async {
