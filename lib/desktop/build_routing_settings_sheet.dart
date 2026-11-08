@@ -36,6 +36,7 @@ class _BuildRoutingSettingsBodyState extends State<_BuildRoutingSettingsBody> {
   bool _serialTerminal = true;
   bool _showAndroidTab = false;
   bool _autoRetry = true;
+  bool _autoAiFix = true;
   bool _androidApkAutopilot = true;
   bool _websiteDeploy = true;
   bool _nativeFastDebug = false;
@@ -61,6 +62,7 @@ class _BuildRoutingSettingsBodyState extends State<_BuildRoutingSettingsBody> {
     await AndroidExportPrefs.instance.load();
     final bool android = AndroidExportPrefs.instance.showAndroidTab;
     final bool autoRetry = await BuildRoutingPrefs.getAutoRetryOnFailure();
+    final bool autoAiFix = await BuildRoutingPrefs.getAutoAiFixOnFailure();
     final bool androidAutopilot =
         await BuildRoutingPrefs.getAndroidApkAutopilot();
     final bool website = await WebsiteDeployPrefs.getFeatureEnabled();
@@ -81,6 +83,7 @@ class _BuildRoutingSettingsBodyState extends State<_BuildRoutingSettingsBody> {
       _serialTerminal = serial;
       _showAndroidTab = android;
       _autoRetry = autoRetry;
+      _autoAiFix = autoAiFix;
       _androidApkAutopilot = androidAutopilot;
       _websiteDeploy = website;
       _nativeFastDebug = nativeFastDebug;
@@ -256,12 +259,24 @@ class _BuildRoutingSettingsBodyState extends State<_BuildRoutingSettingsBody> {
               title: const Text('자동 재시도 (Terminal·재설치)'),
               subtitle: const Text(
                 '실패하면 20~40초 후 같은 작업을 자동으로 다시 시도합니다 '
-                '(최대 2회, 기본 켜짐). 자리를 비워도 됩니다.',
+                '(최대 3회, 기본 켜짐). 자리를 비워도 됩니다.',
               ),
               value: _autoRetry,
               onChanged: (bool v) async {
                 setState(() => _autoRetry = v);
                 await BuildRoutingPrefs.setAutoRetryOnFailure(v);
+              },
+            ),
+            SwitchListTile(
+              title: const Text('실패 시 최대 3회 AI 자동 수정 후 재설치'),
+              subtitle: const Text(
+                '빌드·설치 오류 발생 시 Only Chat AI가 자동으로 실패 원인을 진단하고 '
+                '코드를 수정한 뒤 다시 설치를 시도합니다 (반복/새 에러 자동 처리, 최대 3회, 기본 켜짐).',
+              ),
+              value: _autoAiFix,
+              onChanged: (bool v) async {
+                setState(() => _autoAiFix = v);
+                await BuildRoutingPrefs.setAutoAiFixOnFailure(v);
               },
             ),
             Material(

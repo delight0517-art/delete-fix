@@ -26,6 +26,8 @@ class BuildRoutingPrefs {
       'deletefix_serial_terminal_installs_v1';
   static const String _keyAutoRetryOnFailure =
       'deletefix_auto_retry_on_failure_v1';
+  static const String _keyAutoAiFixOnFailure =
+      'deletefix_auto_ai_fix_on_failure_v1';
   static const String _keyAutoRetryMaxAttempts =
       'deletefix_auto_retry_max_attempts_v1';
   static const String _keyAndroidApkAutopilot =
@@ -37,6 +39,18 @@ class BuildRoutingPrefs {
   static const int autoRetryDelaySeconds = 20;
 
   /// When true (default), failed jobs with [JobRetrySpec] retry automatically.
+
+  /// When true (default), failed jobs automatically open Only Chat to fix errors up to max attempts.
+  static Future<bool> getAutoAiFixOnFailure() async {
+    final SharedPreferences sp = await SharedPreferences.getInstance();
+    return sp.getBool(_keyAutoAiFixOnFailure) ?? true;
+  }
+
+  static Future<void> setAutoAiFixOnFailure(bool value) async {
+    final SharedPreferences sp = await SharedPreferences.getInstance();
+    await sp.setBool(_keyAutoAiFixOnFailure, value);
+  }
+
   static Future<bool> getAutoRetryOnFailure() async {
     final SharedPreferences sp = await SharedPreferences.getInstance();
     return sp.getBool(_keyAutoRetryOnFailure) ?? true;
@@ -49,7 +63,7 @@ class BuildRoutingPrefs {
 
   static Future<int> getAutoRetryMaxAttempts() async {
     final SharedPreferences sp = await SharedPreferences.getInstance();
-    return sp.getInt(_keyAutoRetryMaxAttempts) ?? 2;
+    return sp.getInt(_keyAutoRetryMaxAttempts) ?? 3;
   }
 
   static Future<void> setAutoRetryMaxAttempts(int value) async {

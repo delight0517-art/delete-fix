@@ -5,11 +5,14 @@ import 'package:flutter/foundation.dart';
 import 'build_routing_prefs.dart';
 import 'failure_patterns.dart';
 import 'ios_terminal_build_orchestrator.dart';
+import 'job_repair_and_retry.dart';
 import 'job_retry.dart';
 import 'jobs.dart';
+import 'only_chat_failure_diagnostic.dart';
+import 'only_chat_job_repair_launcher.dart';
 
-/// When a job fails, optionally re-run the same pipeline without the user
-/// pressing **다시 시도**.
+/// When a job fails, optionally re-run the same pipeline or trigger Only Chat AI fix
+/// without the user pressing **다시 시도**.
 class JobAutoRetry {
   JobAutoRetry._();
 
@@ -58,7 +61,9 @@ class JobAutoRetry {
       return;
     }
 
-    if (!bundleMismatchRepair && _shouldSkipAutoRetry(logText, spec)) {
+    final bool autoAiFix = await BuildRoutingPrefs.getAutoAiFixOnFailure();
+
+    if (!autoAiFix && !bundleMismatchRepair && _shouldSkipAutoRetry(logText, spec)) {
       job.appendLine(
         '▌ **자동 재시도 안 함** — 이 오류는 같은 명령을 반복해도 '
         '거의 같아요. 로그·Android 설정을 고친 뒤 수동 **다시 시도**만 쓰세요.',
@@ -76,27 +81,59 @@ class JobAutoRetry {
       10,
       120,
     );
-    job.appendLine(
-      bundleMismatchRepair
-          ? '▌ **자동 원인 복구** — install-only 캐시 앱의 번들 ID가 달라 '
-                '전체 빌드가 필요합니다. ${delaySec}초 후 앱 내 Xcode 빌드·설치를 1회 실행합니다.'
-          : '▌ **자동 재시도** $next/$max (마지막) — ${delaySec}초 후 '
-                '「${effective.buttonLabel}」 · ${effective.subtitleHint}',
-    );
+
+    if (autoAiFix && !bundleMismatchRepair) {
+      job.appendLine(
+        '▌ **AI 자동 수정 및 재설치** ($next/$max회) — Only Chat이 오류를 자동 진단 및 수정한 뒤 '
+        '설치를 재시도합니다.',
+      );
+    } else {
+      job.appendLine(
+        bundleMismatchRepair
+            ? '▌ **자동 원인 복구** — install-only 캐시 앱의 번들 ID가 달라 '
+                  '전체 빌드가 필요합니다. $delaySec초 후 앱 내 Xcode 빌드·설치를 1회 실행합니다.'
+            : '▌ **자동 재시도** $next/$max — $delaySec초 후 '
+                  '「${effective.buttonLabel}」 · ${effective.subtitleHint}',
+      );
+    }
 
     _inFlight.add(job.id);
     unawaited(() async {
       try {
-        await Future<void>.delayed(Duration(seconds: delaySec));
-        if (!JobRetryHub.hasHandler ||
-            !job.autoRetryAllowed ||
-            job.wasCancelled) {
-          if (bundleMismatchRepair) {
-            _bundleMismatchRepairAttempted.remove(repairKey);
+        if (autoAiFix && !bundleMismatchRepair) {
+          // AI fix mode: dispatch to Only Chat directly without waiting full plain delay
+          await Future<void>.delayed(const Duration(seconds: 3));
+          if (!JobRetryHub.hasHandler || !job.autoRetryAllowed || job.wasCancelled) {
+            return;
           }
-          return;
+
+          await JobRepairAndRetry.run(
+            job,
+            openOnlyChatRepair: (JobRetrySpec retry, String projectRoot) async {
+              await OnlyChatJobRepairWindowLauncher.openForJob(
+                job,
+                projectRoot: projectRoot,
+                initialPrompt: OnlyChatFailureDiagnostic.buildRepairPrompt(job),
+                retrySpec: retry,
+              );
+              job.appendLine(
+                '✓ Only Chat AI 자동 수정 작업을 시작했습니다. 수정 완료 후 즉시 재빌드·설치됩니다 ($next/$max회).',
+              );
+            },
+          );
+        } else {
+          // Plain auto retry
+          await Future<void>.delayed(Duration(seconds: delaySec));
+          if (!JobRetryHub.hasHandler ||
+              !job.autoRetryAllowed ||
+              job.wasCancelled) {
+            if (bundleMismatchRepair) {
+              _bundleMismatchRepairAttempted.remove(repairKey);
+            }
+            return;
+          }
+          await JobRetryHub.run(effective);
         }
-        await JobRetryHub.run(effective);
       } catch (e, st) {
         debugPrint('JobAutoRetry: $e\n$st');
       } finally {
