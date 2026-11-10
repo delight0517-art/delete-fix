@@ -565,7 +565,15 @@ class ExternalTerminalInstallQueue extends ChangeNotifier {
           wallSec: wallSec,
         );
       }
-      job.appendLine('✓ Terminal 빌드·설치 완료');
+      final String fullLogForRoute = await ext.readFullLog();
+      final String outcomeLog = fullLogForRoute.isNotEmpty
+          ? fullLogForRoute
+          : job.log.join('\n');
+      final bool alreadyInstalled =
+          failureLogLooksLikeIosVersionAlreadyInstalled(outcomeLog);
+      job.appendLine(
+        alreadyInstalled ? '✓ 이미 최신 버전 설치됨!' : '✓ Terminal 빌드·설치 완료',
+      );
       await AgentLiveContext.recordTerminalOutcome(
         job: job,
         terminalLogPath: ext.logPath,
@@ -573,14 +581,11 @@ class ExternalTerminalInstallQueue extends ChangeNotifier {
         exitCode: 0,
         projectRoot: req.projectRoot,
       );
-      final String fullLogForRoute = await ext.readFullLog();
       await IosInstallRouteMemory.recordFromTerminalLog(
         projectRoot: req.projectRoot,
         bundleId: req.bundleId,
         deviceId: req.deviceId,
-        logText: fullLogForRoute.isNotEmpty
-            ? fullLogForRoute
-            : job.log.join('\n'),
+        logText: outcomeLog,
       );
       job.appendLine(
         await ProjectBuildFastPath.formatSummaryKo(

@@ -3,6 +3,18 @@ library;
 
 import 'native_ios_build_speed_self_heal.dart';
 
+/// The install guard reports a successful no-op when the requested build is
+/// exactly the verified version already on the device. Match both versions so
+/// an older build remains a real failure.
+bool failureLogLooksLikeIosVersionAlreadyInstalled(String logText) {
+  final RegExp guard = RegExp(
+    r'Refusing MOA ([^:\s]+): it is not newer than verified installed-version floor in source ([^\s.]+)(?:\.|\s|$)',
+  );
+  return guard
+      .allMatches(logText)
+      .any((RegExpMatch match) => match.group(1) == match.group(2));
+}
+
 /// True when in-app `build_release.sh` failed due to minimal GUI PATH (no git/dirname).
 bool failureLogLooksLikeSelfBuildMinimalPath(String logText) {
   final String t = logText;

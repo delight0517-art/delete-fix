@@ -421,6 +421,10 @@ deletefix_run_build() {
 $setInsideRunner$body
 }
 
+deletefix_log_reports_already_installed_version() {
+  /usr/bin/grep -Eq 'Refusing MOA ([^:[:space:]]+): it is not newer than verified installed-version floor in source \\1([.[:space:]]|\$)' "\$DELETEFIX_LOG"
+}
+
 deletefix_try_autofix() {
   # Returns 0 if ANY embedded autofix applied a remediation (caller should
   # retry the build), non-zero if none matched. Each script self-skips on
@@ -456,6 +460,9 @@ if [[ -n \$DELETEFIX_CANCEL_FILE && -e \$DELETEFIX_CANCEL_FILE ]]; then
   DELETEFIX_STATUS=130
   echo "▌ Delete Fix · 취소를 받아 이 작업을 종료합니다."
 elif [[ \$DELETEFIX_STATUS -ne 0 ]] && deletefix_recover_install_success_exit; then
+  DELETEFIX_STATUS=0
+elif [[ \$DELETEFIX_STATUS -ne 0 ]] && deletefix_log_reports_already_installed_version; then
+  echo "✓ 이미 최신 버전 설치됨! (요청 버전과 확인된 기기 설치 버전이 같습니다)"
   DELETEFIX_STATUS=0
 elif [[ \$DELETEFIX_STATUS -ne 0 ]]; then
   echo ""

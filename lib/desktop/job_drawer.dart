@@ -18,6 +18,7 @@ import 'only_chat_failure_diagnostic.dart';
 import 'silent_log.dart';
 import 'terminal_job_commands.dart';
 import 'terminal_build_log_diagnosis.dart';
+import 'failure_patterns.dart';
 import 'terminal_log_timestamps.dart';
 import 'verified_clipboard.dart';
 import 'website_dev_browser_launcher.dart';
@@ -745,17 +746,19 @@ class _SelectedJobIdentityBar extends StatelessWidget {
     final String? phase =
         job.currentPhase ??
         (job.externalTerminalActive ? job.externalTerminalPhase : null);
-    final Color accent = terminalLike
-        ? Colors.deepPurple.shade700
-        : (job.isRunning ? Colors.lightBlue.shade700 : visual.color);
-    final Color bg = terminalLike
-        ? Colors.deepPurple.shade50
-        : (job.status == JobStatus.success
-              ? Colors.green.shade50
-              : job.status == JobStatus.failed ||
-                    job.status == JobStatus.cancelled
-              ? Colors.red.shade50
-              : Colors.lightBlue.shade50);
+    final Color accent = job.status == JobStatus.success
+        ? visual.color
+        : (terminalLike
+              ? Colors.deepPurple.shade700
+              : (job.isRunning ? Colors.lightBlue.shade700 : visual.color));
+    final Color bg = job.status == JobStatus.success
+        ? Colors.green.shade50
+        : (terminalLike
+              ? Colors.deepPurple.shade50
+              : (job.status == JobStatus.failed ||
+                        job.status == JobStatus.cancelled
+                    ? Colors.red.shade50
+                    : Colors.lightBlue.shade50));
     final List<Widget> chips = <Widget>[
       _IdentityChip(
         icon: Icons.apps_rounded,
@@ -1165,6 +1168,15 @@ class _StatusVisual {
 }
 
 _StatusVisual _statusVisualFor(Job j) {
+  if (j.status == JobStatus.success &&
+      (failureLogLooksLikeIosVersionAlreadyInstalled(j.log.join('\n')) ||
+          j.log.any((String line) => line.contains('✓ 이미 최신 버전 설치됨!')))) {
+    return _StatusVisual(
+      icon: Icons.check_circle_rounded,
+      color: Colors.green.shade700,
+      label: '✓ 이미 최신 버전 설치됨!',
+    );
+  }
   switch (j.status) {
     case JobStatus.running:
       return _StatusVisual(
