@@ -1,5 +1,5 @@
-import 'only_chat_repair_journal.dart';
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -21,6 +21,7 @@ import 'ios_rebuild_crash_immunity.dart';
 import 'memory_safe_mode.dart';
 import 'ios_rebuild_survival.dart';
 import 'root_cause_diagnostic.dart';
+import 'only_chat_repair_journal.dart';
 
 /// Shows after an unclean quit on the previous run (build crash / force quit).
 Future<void> showCrashRecoverySheetIfNeeded(BuildContext context) async {
