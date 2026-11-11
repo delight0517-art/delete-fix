@@ -663,11 +663,13 @@ class ExternalTerminalInstallQueue extends ChangeNotifier {
       );
 
       var recovered = false;
-      if (failureLogLooksLikeIosNoXcodeAccount(fullLogForRoute)) {
-        _stopPendingJobsForMissingXcodeAccount(
-          job,
-          logText: fullLogForRoute,
-        );
+      final String? retryStopReason = iosInstallAutomaticRetryStopReason(
+        fullLogForRoute.isNotEmpty ? fullLogForRoute : job.log.join('\n'),
+      );
+      if (retryStopReason != null) {
+        job.appendLine('▌ **대체 설치 경로 중지** — $retryStopReason');
+      } else if (failureLogLooksLikeIosNoXcodeAccount(fullLogForRoute)) {
+        _stopPendingJobsForMissingXcodeAccount(job, logText: fullLogForRoute);
         job.appendLine(
           '▌ Xcode 계정이 없어 대체 경로를 반복하지 않았습니다. '
           '계정을 확인한 뒤 다시 시도하세요.',

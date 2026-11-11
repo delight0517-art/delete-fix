@@ -3,6 +3,34 @@ library;
 
 import 'native_ios_build_speed_self_heal.dart';
 
+/// A same-version candidate is a policy stop, not an installer failure.
+/// Retrying another route cannot make this candidate newer.
+bool failureLogLooksLikeIosCandidateAlreadyInstalled(String logText) {
+  final String lower = logText.toLowerCase();
+  return lower.contains('delete fix version guard') &&
+      (lower.contains('같아 업데이트가 아님') ||
+          lower.contains('candidate is not newer than the installed version'));
+}
+
+/// Device preparation timeouts require device readiness, not another install
+/// route. Retrying the same phone through a different script only waits again.
+bool failureLogLooksLikeIosDevicePreparationTimeout(String logText) {
+  final String lower = logText.toLowerCase();
+  return lower.contains('기기 준비 시간초과') ||
+      lower.contains('device preparation timed out') ||
+      lower.contains('device preparation timeout');
+}
+
+String? iosInstallAutomaticRetryStopReason(String logText) {
+  if (failureLogLooksLikeIosCandidateAlreadyInstalled(logText)) {
+    return '빌드는 성공했지만 후보 버전이 이미 설치된 버전과 같아요. 새 업데이트라면 앱 소스의 빌드 번호를 올린 뒤 다시 빌드하세요. 같은 버전 재설치는 명시적으로 선택해야 합니다.';
+  }
+  if (failureLogLooksLikeIosDevicePreparationTimeout(logText)) {
+    return 'iPhone이 설치 준비 상태가 아니어서 중단했어요. 기기 연결·잠금 해제·신뢰 상태를 확인한 다음 재시도하세요. 다른 설치 스크립트는 자동으로 실행하지 않았습니다.';
+  }
+  return null;
+}
+
 /// The install guard reports a successful no-op when the requested build is
 /// exactly the verified version already on the device. Match both versions so
 /// an older build remains a real failure.

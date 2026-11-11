@@ -44,6 +44,14 @@ class JobAutoRetry {
     final bool bundleMismatchRepair =
         failureLogLooksLikeIosInstallBundleIdMismatch(logText);
 
+    if (spec.kind == JobRetryKind.terminalInstall && !bundleMismatchRepair) {
+      final String? stopReason = iosInstallAutomaticRetryStopReason(logText);
+      if (stopReason != null) {
+        job.appendLine('▌ **자동 설치 재시도 중지** — $stopReason');
+        return;
+      }
+    }
+
     if (bundleMismatchRepair &&
         _bundleMismatchRepairAttempted.contains(repairKey)) {
       job.appendLine(
