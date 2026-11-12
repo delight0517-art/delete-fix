@@ -128,6 +128,21 @@ def connected():
     return set().union(*connected_groups())
 
 
+def installed_versions(device):
+    result = subprocess.run(
+        ['xcrun', 'devicectl', 'device', 'info', 'apps', '--device', device, '--json-output', '-'],
+        capture_output=True, timeout=30,
+    )
+    if result.returncode:
+        raise RuntimeError('Cannot read installed app versions')
+    data = json.loads(result.stdout)
+    return {
+        app['bundleIdentifier']: {'version': str(app['version']), 'build': str(app['bundleVersion'])}
+        for app in data.get('result', {}).get('apps', [])
+        if app.get('bundleIdentifier') and app.get('version') is not None and app.get('bundleVersion') is not None
+    }
+
+
 def _reconcile_installed(rows, device_groups):
     """Queue newer signed artifacts for apps already registered to online devices."""
     for aliases in device_groups:
@@ -146,18 +161,26 @@ def _reconcile_installed(rows, device_groups):
                 if compare(row, baseline) > 0:
                     baseline = row
 
+            try:
+                actual = installed_versions(baseline['device']).get(bundle)
+                if actual is not None:
+                    compare(actual, actual)  # Reject uncomparable device version strings.
+            except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+                continue
+            # A deleted app is not silently reinstalled. Only update apps that
+            # are still present on the connected device.
+            if actual is None:
+                continue
+
             newer = None
             for row in app_rows:
                 try:
                     current = candidate(row['app'], bundle)
                 except (ValueError, OSError, subprocess.SubprocessError):
                     continue
-                if compare(current, baseline) > 0 and (newer is None or compare(current, newer) > 0):
+                if compare(current, actual) > 0 and (newer is None or compare(current, newer) > 0):
                     newer = current
-            if newer is None:
-                continue
 
-            key = baseline['device'] + ':' + bundle
             with locked('install-queue.lock'):
                 latest = read()
                 # A concurrent producer or another device row may have advanced
@@ -170,19 +193,34 @@ def _reconcile_installed(rows, device_groups):
                                and row.get('state') == 'installed']
                 if not latest_rows:
                     continue
-                latest_baseline = latest_rows[0]
+                target = latest_rows[0]
                 for row in latest_rows[1:]:
-                    if compare(row, latest_baseline) > 0:
-                        latest_baseline = row
-                if compare(newer, latest_baseline) <= 0:
+                    if compare(row, target) > 0:
+                        target = row
+                target_device = target['device']
+                readback_changed = False
+                for row in latest_rows:
+                    if compare(row, actual) != 0:
+                        row['version'] = actual['version']
+                        row['build'] = actual['build']
+                        row['executableSha256'] = ''
+                        readback_changed = True
+                if newer is not None:
+                    key = target_device + ':' + bundle
+                    existing = latest.get(key)
+                    if existing and compare(newer, existing) <= 0:
+                        if readback_changed:
+                            save(latest)
+                        continue
+                    queued = dict(newer)
+                    queued.update(device=target_device, revision=uuid.uuid4().hex, state='pending')
+                    latest[key] = queued
+                    save(latest)
+                elif readback_changed:
+                    save(latest)
                     continue
-                existing = latest.get(key)
-                if existing and compare(newer, existing) <= 0:
+                else:
                     continue
-                queued = dict(newer)
-                queued.update(device=latest_baseline['device'], revision=uuid.uuid4().hex, state='pending')
-                latest[key] = queued
-                save(latest)
             print(json.dumps(queued))
 
 

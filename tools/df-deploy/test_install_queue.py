@@ -25,9 +25,12 @@ class QueueTest(unittest.TestCase):
             q.save(rows)
 
     def add_installed(self, device, build, bundle='app.example'):
-        self.row.update(version='1.0', build=str(build), executableSha256='a')
+        self.row.update(bundle=bundle, version='1.0', build=str(build), executableSha256='a')
         q.enqueue('/build/App.app', bundle, device)
         self.mark_installed(device, bundle)
+
+    def device_readback(self, build='2', bundle='app.example'):
+        return {bundle: {'version': '1.0', 'build': str(build)}}
 
     def test_supersedes_and_survives_read(self):
         q.enqueue('/build/App.app', 'app.example', 'phone')
@@ -59,20 +62,49 @@ class QueueTest(unittest.TestCase):
         self.add_installed('phone-coredevice', 2)
         self.row.update(build='3', executableSha256='new')
         groups = [{'phone-udid', 'phone-coredevice'}]
-        with patch.object(q, 'connected_groups', return_value=groups), patch.object(q.subprocess, 'run') as run:
+        with patch.object(q, 'connected_groups', return_value=groups), \
+             patch.object(q, 'installed_versions', return_value=self.device_readback('2')), \
+             patch.object(q.subprocess, 'run') as run:
             run.return_value.returncode = 0
             q.drain()
         run.assert_called_once()
         rows = q.read()
         self.assertEqual(rows['phone-coredevice:app.example']['build'], '3')
         self.assertEqual(rows['phone-coredevice:app.example']['state'], 'installed')
-        self.assertEqual(rows['phone-udid:app.example']['build'], '1')
+        self.assertEqual(rows['phone-udid:app.example']['build'], '2')
+
+    def test_stale_queue_is_reconciled_to_device_without_reinstall(self):
+        self.add_installed('phone-udid', 129, bundle='com.rogan.risesync')
+        self.add_installed('phone-coredevice', 132, bundle='com.rogan.risesync')
+        self.row.update(bundle='com.rogan.risesync', version='0.2.4', build='135', executableSha256='candidate')
+        groups = [{'phone-udid', 'phone-coredevice'}]
+        with patch.object(q, 'connected_groups', return_value=groups), \
+             patch.object(q, 'installed_versions', return_value=self.device_readback('135', 'com.rogan.risesync')), \
+             patch.object(q.subprocess, 'run') as run:
+            q.drain()
+            run.assert_not_called()
+        rows = q.read()
+        self.assertEqual(rows['phone-udid:com.rogan.risesync']['build'], '135')
+        self.assertEqual(rows['phone-coredevice:com.rogan.risesync']['build'], '135')
+        self.assertTrue(all(row['state'] == 'installed' for row in rows.values()))
+
+    def test_removed_app_is_not_reinstalled_automatically(self):
+        self.add_installed('phone', 1)
+        self.row.update(build='2', executableSha256='new')
+        with patch.object(q, 'connected_groups', return_value=[{'phone'}]), \
+             patch.object(q, 'installed_versions', return_value={}), \
+             patch.object(q.subprocess, 'run') as run:
+            q.drain()
+            run.assert_not_called()
+        self.assertEqual(q.read()['phone:app.example']['state'], 'installed')
+        self.assertEqual(q.read()['phone:app.example']['build'], '1')
 
     def test_registered_candidate_without_newer_build_does_not_install(self):
         self.add_installed('phone', 2)
         for build in ('1', '2'):
             with self.subTest(candidate_build=build), \
                  patch.object(q, 'connected_groups', return_value=[{'phone'}]), \
+                 patch.object(q, 'installed_versions', return_value=self.device_readback('2')), \
                  patch.object(q.subprocess, 'run') as run:
                 self.row.update(build=build, executableSha256='a')
                 q.drain()
@@ -93,6 +125,7 @@ class QueueTest(unittest.TestCase):
         for error in (FileNotFoundError('missing candidate'), ValueError('invalid signature')):
             with self.subTest(error=type(error).__name__), \
                  patch.object(q, 'connected_groups', return_value=[{'phone'}]), \
+                 patch.object(q, 'installed_versions', return_value=self.device_readback('1')), \
                  patch.object(q, 'candidate', side_effect=error), \
                  patch.object(q.subprocess, 'run') as run:
                 q.drain()
@@ -115,7 +148,9 @@ class QueueTest(unittest.TestCase):
         q.enqueue('/build/App.app', 'app.example', 'phone-coredevice')
         before = q.read()['phone-coredevice:app.example']['revision']
         groups = [{'phone-udid', 'phone-coredevice'}]
-        with patch.object(q, 'connected_groups', return_value=groups), patch.object(q.subprocess, 'run') as run:
+        with patch.object(q, 'connected_groups', return_value=groups), \
+             patch.object(q, 'installed_versions', return_value=self.device_readback('1')), \
+             patch.object(q.subprocess, 'run') as run:
             run.return_value.returncode = 0
             q.drain()
         run.assert_called_once()
