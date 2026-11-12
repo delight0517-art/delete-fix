@@ -9,6 +9,7 @@ void main() {
         shouldDeferAutomaticIosAppsInventory(
           automatic: true,
           selectedDeviceTunnelConnected: false,
+          selectedDeviceIsWired: false,
         ),
         isTrue,
       );
@@ -16,8 +17,25 @@ void main() {
         shouldDeferAutomaticIosAppsInventory(
           automatic: true,
           selectedDeviceTunnelConnected: true,
+          selectedDeviceIsWired: false,
         ),
         isFalse,
+      );
+      expect(
+        shouldDeferAutomaticIosAppsInventory(
+          automatic: true,
+          selectedDeviceTunnelConnected: false,
+          selectedDeviceIsWired: true,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldDeferAutomaticIosAppsInventory(
+          automatic: true,
+          selectedDeviceTunnelConnected: false,
+          selectedDeviceIsWired: false,
+        ),
+        isTrue,
       );
     },
   );
@@ -27,6 +45,7 @@ void main() {
       shouldDeferAutomaticIosAppsInventory(
         automatic: false,
         selectedDeviceTunnelConnected: false,
+        selectedDeviceIsWired: false,
       ),
       isFalse,
     );

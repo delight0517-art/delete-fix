@@ -1722,6 +1722,10 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
             (_IosDevice d) =>
                 d.identifier == _selectedDeviceId && d.isTunnelConnected,
           ),
+          selectedDeviceIsWired: _devices.any(
+            (_IosDevice d) =>
+                d.identifier == _selectedDeviceId && d.isUsbTransport,
+          ),
         )) {
           await SilentLog.info(
             'ios_apps_inventory_deferred',

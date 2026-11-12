@@ -6,4 +6,8 @@
 bool shouldDeferAutomaticIosAppsInventory({
   required bool automatic,
   required bool selectedDeviceTunnelConnected,
-}) => automatic && !selectedDeviceTunnelConnected;
+  required bool selectedDeviceIsWired,
+}) =>
+    automatic &&
+    !selectedDeviceTunnelConnected &&
+    !selectedDeviceIsWired;
