@@ -32,6 +32,7 @@ import 'desktop/inspector_sheet.dart';
 import 'desktop/internal_log_view.dart';
 import 'desktop/ios_app_launcher_screen.dart';
 import 'desktop/ios_auto_recovery.dart';
+import 'desktop/automatic_ios_inventory_policy.dart';
 import 'desktop/device_link_self_heal.dart';
 import 'desktop/ios_connection_heal.dart';
 import 'desktop/ios_problem_classifier.dart';
@@ -1715,7 +1716,13 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
                 '▌ CoreDevice가 끊길 때 자주 나는 타임아웃을 줄이기 위한 **자동 조율**입니다.';
             _appsInventoryOk = _apps.isNotEmpty;
           });
-        } else if (automatic) {
+        } else if (shouldDeferAutomaticIosAppsInventory(
+          automatic: automatic,
+          selectedDeviceTunnelConnected: _devices.any(
+            (_IosDevice d) =>
+                d.identifier == _selectedDeviceId && d.isTunnelConnected,
+          ),
+        )) {
           await SilentLog.info(
             'ios_apps_inventory_deferred',
             'reason=device_tunnel_not_connected path=automatic_device_refresh',
