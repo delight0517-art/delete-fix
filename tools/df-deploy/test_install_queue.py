@@ -17,6 +17,18 @@ class QueueTest(unittest.TestCase):
         self.validation.start()
         self.addCleanup(self.validation.stop)
 
+    def mark_installed(self, device, bundle='app.example'):
+        key = device + ':' + bundle
+        with q.locked('install-queue.lock'):
+            rows = q.read()
+            rows[key]['state'] = 'installed'
+            q.save(rows)
+
+    def add_installed(self, device, build, bundle='app.example'):
+        self.row.update(version='1.0', build=str(build), executableSha256='a')
+        q.enqueue('/build/App.app', bundle, device)
+        self.mark_installed(device, bundle)
+
     def test_supersedes_and_survives_read(self):
         q.enqueue('/build/App.app', 'app.example', 'phone')
         self.row['build'] = '2'
@@ -29,28 +41,88 @@ class QueueTest(unittest.TestCase):
 
     def test_offline_does_not_install(self):
         q.enqueue('/build/App.app', 'app.example', 'phone')
-        with patch.object(q, 'connected', return_value=set()), patch.object(q.subprocess, 'run') as run:
+        with patch.object(q, 'connected_groups', return_value=[]), patch.object(q.subprocess, 'run') as run:
             q.drain()
             run.assert_not_called()
         self.assertEqual(q.read()['phone:app.example']['state'], 'pending')
 
     def test_device_probe_timeout_keeps_candidate_queued(self):
         q.enqueue('/build/App.app', 'app.example', 'phone')
-        with patch.object(q, 'connected', side_effect=q.subprocess.TimeoutExpired('devicectl', 12)), \
+        with patch.object(q, 'connected_groups', side_effect=q.subprocess.TimeoutExpired('devicectl', 12)), \
              patch('builtins.print') as output:
             q.drain()
         self.assertEqual(q.read()['phone:app.example']['state'], 'pending')
         output.assert_called_once_with('Install queue remains pending: device connection check timed out')
 
-    def test_installed_queue_skips_device_probe(self):
-        q.enqueue('/build/App.app', 'app.example', 'phone')
-        with q.locked('install-queue.lock'):
-            rows = q.read()
-            rows['phone:app.example']['state'] = 'installed'
-            q.save(rows)
-        with patch.object(q, 'connected') as connected:
+    def test_newer_registered_candidate_installs_once_across_device_aliases(self):
+        self.add_installed('phone-udid', 1)
+        self.add_installed('phone-coredevice', 2)
+        self.row.update(build='3', executableSha256='new')
+        groups = [{'phone-udid', 'phone-coredevice'}]
+        with patch.object(q, 'connected_groups', return_value=groups), patch.object(q.subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            q.drain()
+        run.assert_called_once()
+        rows = q.read()
+        self.assertEqual(rows['phone-coredevice:app.example']['build'], '3')
+        self.assertEqual(rows['phone-coredevice:app.example']['state'], 'installed')
+        self.assertEqual(rows['phone-udid:app.example']['build'], '1')
+
+    def test_registered_candidate_without_newer_build_does_not_install(self):
+        self.add_installed('phone', 2)
+        for build in ('1', '2'):
+            with self.subTest(candidate_build=build), \
+                 patch.object(q, 'connected_groups', return_value=[{'phone'}]), \
+                 patch.object(q.subprocess, 'run') as run:
+                self.row.update(build=build, executableSha256='a')
+                q.drain()
+                run.assert_not_called()
+        self.assertEqual(q.read()['phone:app.example']['state'], 'installed')
+
+    def test_disconnected_registered_device_is_untouched(self):
+        self.add_installed('phone', 1)
+        self.row.update(build='2', executableSha256='new')
+        with patch.object(q, 'connected_groups', return_value=[]), patch.object(q.subprocess, 'run') as run:
+            q.drain()
+        run.assert_not_called()
+        self.assertEqual(q.read()['phone:app.example']['state'], 'installed')
+        self.assertEqual(q.read()['phone:app.example']['build'], '1')
+
+    def test_missing_or_invalid_registered_candidate_preserves_installed_state(self):
+        self.add_installed('phone', 1)
+        for error in (FileNotFoundError('missing candidate'), ValueError('invalid signature')):
+            with self.subTest(error=type(error).__name__), \
+                 patch.object(q, 'connected_groups', return_value=[{'phone'}]), \
+                 patch.object(q, 'candidate', side_effect=error), \
+                 patch.object(q.subprocess, 'run') as run:
+                q.drain()
+                run.assert_not_called()
+            self.assertEqual(q.read()['phone:app.example']['state'], 'installed')
+            self.assertEqual(q.read()['phone:app.example']['build'], '1')
+
+    def test_empty_queue_does_not_discover_unknown_apps(self):
+        with patch.object(q, 'connected_groups') as connected, patch.object(q, 'candidate') as candidate, \
+             patch.object(q.subprocess, 'run') as run:
             q.drain()
         connected.assert_not_called()
+        candidate.assert_not_called()
+        run.assert_not_called()
+        self.assertEqual(q.read(), {})
+
+    def test_existing_pending_candidate_is_preserved(self):
+        self.add_installed('phone-udid', 1)
+        self.row.update(build='2', executableSha256='pending')
+        q.enqueue('/build/App.app', 'app.example', 'phone-coredevice')
+        before = q.read()['phone-coredevice:app.example']['revision']
+        groups = [{'phone-udid', 'phone-coredevice'}]
+        with patch.object(q, 'connected_groups', return_value=groups), patch.object(q.subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            q.drain()
+        run.assert_called_once()
+        row = q.read()['phone-coredevice:app.example']
+        self.assertEqual(row['build'], '2')
+        self.assertEqual(row['revision'], before)
+        self.assertEqual(row['state'], 'installed')
 
     def test_latest_installed_and_new_publish_during_install_preserved(self):
         q.enqueue('/build/App.app', 'app.example', 'phone')
@@ -58,7 +130,7 @@ class QueueTest(unittest.TestCase):
             self.row['build'] = '2'
             q.enqueue('/build/App.app', 'app.example', 'phone')
             return type('Result', (), {'returncode': 0})()
-        with patch.object(q, 'connected', return_value={'phone'}), patch.object(q.subprocess, 'run', side_effect=install):
+        with patch.object(q, 'connected_groups', return_value=[{'phone'}]), patch.object(q.subprocess, 'run', side_effect=install):
             q.drain()
         self.assertEqual(q.read()['phone:app.example']['build'], '2')
         self.assertEqual(q.read()['phone:app.example']['state'], 'pending')
@@ -66,7 +138,7 @@ class QueueTest(unittest.TestCase):
     def test_newer_build_at_same_path_automatically_replaces_candidate(self):
         q.enqueue('/build/App.app', 'app.example', 'phone')
         self.row.update(build='2', executableSha256='new')
-        with patch.object(q, 'connected', return_value={'phone'}), patch.object(q.subprocess, 'run') as run:
+        with patch.object(q, 'connected_groups', return_value=[{'phone'}]), patch.object(q.subprocess, 'run') as run:
             q.drain()
             run.assert_not_called()
             self.assertEqual(q.read()['phone:app.example']['build'], '2')
@@ -77,19 +149,19 @@ class QueueTest(unittest.TestCase):
     def test_changed_candidate_blocked(self):
         q.enqueue('/build/App.app', 'app.example', 'phone')
         self.row['executableSha256'] = 'changed'
-        with patch.object(q, 'connected', return_value={'phone'}), patch.object(q.subprocess, 'run') as run:
+        with patch.object(q, 'connected_groups', return_value=[{'phone'}]), patch.object(q.subprocess, 'run') as run:
             q.drain()
             run.assert_not_called()
         self.assertEqual(q.read()['phone:app.example']['state'], 'blocked')
 
     def test_guard_failure_not_retried_until_reconnect(self):
         q.enqueue('/build/App.app', 'app.example', 'phone')
-        with patch.object(q, 'connected', return_value={'phone'}), patch.object(q.subprocess, 'run') as run:
+        with patch.object(q, 'connected_groups', return_value=[{'phone'}]), patch.object(q.subprocess, 'run') as run:
             run.return_value.returncode = 3
             q.drain()
             q.drain()
             self.assertEqual(run.call_count, 1)
-        with patch.object(q, 'connected', return_value=set()):
+        with patch.object(q, 'connected_groups', return_value=[]):
             q.drain()
         self.assertEqual(q.read()['phone:app.example']['state'], 'pending')
 

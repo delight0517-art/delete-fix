@@ -99,7 +99,7 @@ def enqueue(app, bundle, device):
     return row
 
 
-def connected():
+def connected_groups():
     with tempfile.NamedTemporaryFile(suffix='.json') as output:
         # devicectl can stall when CoreDevice is refreshing a paired phone.
         # Give it a bounded device-side timeout too, so callers do not sit for
@@ -108,11 +108,82 @@ def connected():
         if result.returncode:
             raise RuntimeError('Cannot read device connection state')
         data = json.loads(Path(output.name).read_text())
-    ids = set()
+    groups = []
     for device in data.get('result', {}).get('devices', []):
         if device.get('connectionProperties', {}).get('tunnelState') == 'connected':
-            ids.update(filter(None, [device.get('identifier'), device.get('hardwareProperties', {}).get('udid')]))
-    return ids
+            ids = set(filter(None, [device.get('identifier'), device.get('hardwareProperties', {}).get('udid')]))
+            if not ids:
+                continue
+            overlaps = [group for group in groups if group & ids]
+            if overlaps:
+                merged = ids.union(*overlaps)
+                groups = [group for group in groups if group not in overlaps]
+                groups.append(merged)
+            else:
+                groups.append(ids)
+    return groups
+
+
+def connected():
+    return set().union(*connected_groups())
+
+
+def _reconcile_installed(rows, device_groups):
+    """Queue newer signed artifacts for apps already registered to online devices."""
+    for aliases in device_groups:
+        registered = {}
+        for row in rows.values():
+            if row.get('device') in aliases and row.get('state') == 'installed':
+                registered.setdefault(row['bundle'], []).append(row)
+
+        for bundle, app_rows in registered.items():
+            if any(row.get('bundle') == bundle and row.get('device') in aliases
+                   and row.get('state') in ('pending', 'blocked') for row in rows.values()):
+                continue
+
+            baseline = app_rows[0]
+            for row in app_rows[1:]:
+                if compare(row, baseline) > 0:
+                    baseline = row
+
+            newer = None
+            for row in app_rows:
+                try:
+                    current = candidate(row['app'], bundle)
+                except (ValueError, OSError, subprocess.SubprocessError):
+                    continue
+                if compare(current, baseline) > 0 and (newer is None or compare(current, newer) > 0):
+                    newer = current
+            if newer is None:
+                continue
+
+            key = baseline['device'] + ':' + bundle
+            with locked('install-queue.lock'):
+                latest = read()
+                # A concurrent producer or another device row may have advanced
+                # this bundle since the snapshot. Never replace pending work.
+                if any(row.get('bundle') == bundle and row.get('device') in aliases
+                       and row.get('state') in ('pending', 'blocked') for row in latest.values()):
+                    continue
+                latest_rows = [row for row in latest.values()
+                               if row.get('bundle') == bundle and row.get('device') in aliases
+                               and row.get('state') == 'installed']
+                if not latest_rows:
+                    continue
+                latest_baseline = latest_rows[0]
+                for row in latest_rows[1:]:
+                    if compare(row, latest_baseline) > 0:
+                        latest_baseline = row
+                if compare(newer, latest_baseline) <= 0:
+                    continue
+                existing = latest.get(key)
+                if existing and compare(newer, existing) <= 0:
+                    continue
+                queued = dict(newer)
+                queued.update(device=latest_baseline['device'], revision=uuid.uuid4().hex, state='pending')
+                latest[key] = queued
+                save(latest)
+            print(json.dumps(queued))
 
 
 def drain():
@@ -120,17 +191,22 @@ def drain():
     with locked('install-queue-runner.lock'):
         with locked('install-queue.lock'):
             rows = read()
-        if not any(row['state'] in ('pending', 'blocked') for row in rows.values()):
+        if not any(row.get('state') in ('pending', 'blocked', 'installed') for row in rows.values()):
             return
         try:
-            online = connected()
+            device_groups = connected_groups()
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             # A transient CoreDevice failure must not crash the launch agent or
             # turn a valid candidate into a failed install. Leave it queued for
             # the next device event and make the reason visible to CLI callers.
             reason = 'device connection check timed out' if isinstance(error, subprocess.TimeoutExpired) else str(error)
-            print(f'Install queue remains pending: {reason}')
+            label = 'Install queue remains pending' if any(
+                row.get('state') in ('pending', 'blocked') for row in rows.values()
+            ) else 'Registered install candidates remain unchanged'
+            print(f'{label}: {reason}')
             return
+        online = set().union(*device_groups)
+        _reconcile_installed(rows, device_groups)
         with locked('install-queue.lock'):
             rows = read()
             for row in rows.values():
