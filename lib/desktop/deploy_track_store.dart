@@ -245,12 +245,23 @@ class DeployBacklogEntry {
       deviceVersion != null &&
       isComparableDeployVersion(localVersion) &&
       isComparableDeployVersion(deviceVersion) &&
-      compareDeployVersions(localVersion, deviceVersion) >= 0 &&
-      hasConfirmedUpdate;
+      sourceVersionNewerThanDevice;
+
+  bool get sourceVersionEqualsDevice =>
+      platform == DeployPlatform.iphone &&
+      deviceVersion != null &&
+      isComparableDeployVersion(localVersion) &&
+      isComparableDeployVersion(deviceVersion) &&
+      compareDeployVersions(localVersion, deviceVersion) == 0;
 
   String? get changeBadgeKo {
     if (excluded) return null;
     if (sourceVersionBehindDevice) return '소스 낮음 · 업데이트 차단';
+    if (sourceVersionEqualsDevice &&
+        (reasons.contains(DeployBacklogReason.gitChanged) ||
+            reasons.contains(DeployBacklogReason.sourceNewer))) {
+      return '빌드 번호 올려야 업데이트';
+    }
     if (reasons.contains(DeployBacklogReason.neverDeployed)) {
       if (platform == DeployPlatform.iphone && deviceVersion != null) {
         return sourceVersionNewerThanDevice ? '설치됨 · 업데이트 대상' : '설치됨 · 기준 없음';
@@ -300,6 +311,10 @@ class DeployBacklogEntry {
         .toList();
     if (sourceVersionBehindDevice) {
       labels.add('자동 설치 보류: 소스 $localVersion < 기기 $deviceVersion');
+    } else if (sourceVersionEqualsDevice &&
+        (reasons.contains(DeployBacklogReason.gitChanged) ||
+            reasons.contains(DeployBacklogReason.sourceNewer))) {
+      labels.add('자동 설치 보류: 소스와 기기 버전이 같음 ($localVersion); 빌드 번호를 올려야 합니다');
     }
     if (labels.isEmpty) return DeployBacklogReason.upToDate.labelKo;
     return labels.join(' · ');
