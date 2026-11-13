@@ -14,12 +14,45 @@ class MainFlutterWindow: NSWindow {
     SigningFailureNotificationPlugin.register(
       with: flutterViewController.registrar(forPlugin: "SigningFailureNotificationPlugin")
     )
+    DeleteFixLinkPlugin.register(
+      with: flutterViewController.registrar(forPlugin: "DeleteFixLinkPlugin")
+    )
 
     FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
       RegisterGeneratedPlugins(registry: controller)
     }
 
     super.awakeFromNib()
+  }
+}
+
+private final class DeleteFixLinkPlugin: NSObject, FlutterPlugin {
+  private static var retainedInstance: DeleteFixLinkPlugin?
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let instance = DeleteFixLinkPlugin()
+    retainedInstance = instance
+    let channel = FlutterMethodChannel(
+      name: "dev.rogan.deletefix/integration_link",
+      binaryMessenger: registrar.messenger
+    )
+    registrar.addMethodCallDelegate(instance, channel: channel)
+    NotificationCenter.default.addObserver(
+      forName: .deleteFixOpenURL,
+      object: nil,
+      queue: .main
+    ) { notification in
+      guard let url = notification.object as? String else { return }
+      channel.invokeMethod("openURL", arguments: url)
+    }
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "takePendingURL" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    result(AppDelegate.takePendingDeleteFixURL())
   }
 }
 

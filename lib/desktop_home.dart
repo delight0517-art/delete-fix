@@ -128,6 +128,9 @@ class DesktopHomeScreen extends StatefulWidget {
 
 class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     with WidgetsBindingObserver {
+  static const MethodChannel _integrationLinkChannel = MethodChannel(
+    'dev.rogan.deletefix/integration_link',
+  );
   final TextEditingController _searchController = TextEditingController();
   final DeviceCtl _ctl = const DeviceCtl();
 
@@ -745,6 +748,49 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     }
   }
 
+  Future<void> _consumeDeleteFixPendingUrl() async {
+    try {
+      final String? url = await _integrationLinkChannel.invokeMethod<String>(
+        'takePendingURL',
+      );
+      if (url != null) await _handleDeleteFixIntegrationUrl(url);
+    } on PlatformException catch (error) {
+      unawaited(SilentLog.info('deletefix_integration_link_error', error.code));
+    } on MissingPluginException {
+      // The integration channel is available only in the native macOS runner.
+    }
+  }
+
+  Future<void> _handleDeleteFixIntegrationUrl(String rawUrl) async {
+    try {
+      await _integrationLinkChannel.invokeMethod<String>('takePendingURL');
+    } on PlatformException {
+      // Keep handling the delivered URL even if pending-state cleanup fails.
+    } on MissingPluginException {
+      // The macOS runner provides this channel.
+    }
+    final Uri? uri = Uri.tryParse(rawUrl);
+    final String apps = uri?.queryParameters['apps']?.trim() ?? '';
+    if (uri?.scheme != 'deletefix' ||
+        uri?.host != 'ios-update' ||
+        apps.isEmpty ||
+        apps.length > 300 ||
+        !mounted) {
+      return;
+    }
+    await AiChatWindowLauncher.openSpec(
+      AiChatWindowSpec(
+        seedTitle: 'Only Chat · iPhone 앱 업데이트',
+        seedPrompt:
+            'Only Chat에서 전달된 요청: $apps 앱의 iPhone 업데이트를 확인해 주세요. '
+            '먼저 현재 연결된 iPhone과 Delete Fix가 관리하는 업데이트 후보를 확인하고, '
+            '일치하는 앱 이름과 버전을 보여 주세요. 사용자가 Delete Fix 창에서 명시적으로 확인하기 전에는 '
+            '빌드나 설치를 시작하지 마세요. App Store 앱은 여기서 업데이트하지 마세요.',
+        autoSendSeed: true,
+      ),
+    );
+  }
+
   Future<void> _toggleMemorySafeMode() async {
     final MemorySafeModeController m = MemorySafeModeController.instance;
     await m.setUserPreferred(!m.active);
@@ -753,6 +799,14 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
   @override
   void initState() {
     super.initState();
+    if (Platform.isMacOS) {
+      _integrationLinkChannel.setMethodCallHandler((MethodCall call) async {
+        if (call.method == 'openURL' && call.arguments is String) {
+          await _handleDeleteFixIntegrationUrl(call.arguments as String);
+        }
+      });
+      unawaited(_consumeDeleteFixPendingUrl());
+    }
     WidgetsBinding.instance.addObserver(this);
     ScanRefreshCoordinator.instance.start();
     _searchController.addListener(() {
@@ -1326,6 +1380,9 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
 
   @override
   void dispose() {
+    if (Platform.isMacOS) {
+      _integrationLinkChannel.setMethodCallHandler(null);
+    }
     _storageCapacity.dispose();
     WidgetsBinding.instance.removeObserver(this);
     ScanRefreshCoordinator.instance.stop();

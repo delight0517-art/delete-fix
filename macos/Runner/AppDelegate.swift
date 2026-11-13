@@ -5,6 +5,22 @@ import FlutterMacOS
 @main
 class AppDelegate: FlutterAppDelegate {
   private static var instanceLockFileDescriptor: Int32 = -1
+  private static var pendingDeleteFixURL: URL?
+
+  static func takePendingDeleteFixURL() -> String? {
+    defer { pendingDeleteFixURL = nil }
+    return pendingDeleteFixURL?.absoluteString
+  }
+
+  override func application(_ application: NSApplication, open url: URL) -> Bool {
+    guard url.scheme == "deletefix", url.host == "ios-update" else {
+      return super.application(application, open: url)
+    }
+    Self.pendingDeleteFixURL = url
+    NotificationCenter.default.post(name: .deleteFixOpenURL, object: url.absoluteString)
+    NSApp.activate(ignoringOtherApps: true)
+    return true
+  }
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
     guard let applicationSupport = FileManager.default.urls(
@@ -66,4 +82,8 @@ class AppDelegate: FlutterAppDelegate {
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
     return true
   }
+}
+
+extension Notification.Name {
+  static let deleteFixOpenURL = Notification.Name("dev.rogan.deletefix.openURL")
 }
