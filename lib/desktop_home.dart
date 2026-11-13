@@ -442,6 +442,18 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
                 'install skipped to prevent downgrade; source version/build needs reconciliation',
           );
         }
+        if (staleSources.isNotEmpty && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 8),
+              content: Text(
+                '자동 업데이트 보류: Mac 소스가 iPhone보다 낮은 앱 '
+                '${staleSources.length}개가 있어 낮은 버전 설치를 막았습니다. '
+                '앱 목록에서 소스 버전을 확인해 주세요.',
+              ),
+            ),
+          );
+        }
         return;
       }
       _autoIphoneUpdateDeviceId = id;
@@ -464,6 +476,16 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
         await _showAutoIphoneUpdateProblem(
           detail: report.message,
           title: 'iPhone 자동 업데이트 실패',
+        );
+      } else if (mounted && report.skipped > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 8),
+            content: Text(
+              'iPhone 자동 업데이트 ${report.skipped}개가 대기 또는 건너뛰기 상태예요. '
+              '작업 서랍에서 용량·연결·중복 시도 사유를 확인해 주세요.',
+            ),
+          ),
         );
       }
     } catch (e, stackTrace) {
