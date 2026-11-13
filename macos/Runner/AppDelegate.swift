@@ -12,14 +12,14 @@ class AppDelegate: FlutterAppDelegate {
     return pendingDeleteFixURL?.absoluteString
   }
 
-  override func application(_ application: NSApplication, open url: URL) -> Bool {
-    guard url.scheme == "deletefix", url.host == "ios-update" else {
-      return super.application(application, open: url)
+  override func application(_ application: NSApplication, open urls: [URL]) {
+    guard let url = urls.first(where: { $0.scheme == "deletefix" && $0.host == "ios-update" }) else {
+      super.application(application, open: urls)
+      return
     }
     Self.pendingDeleteFixURL = url
     NotificationCenter.default.post(name: .deleteFixOpenURL, object: url.absoluteString)
     NSApp.activate(ignoringOtherApps: true)
-    return true
   }
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
