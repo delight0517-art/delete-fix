@@ -18,6 +18,7 @@ import 'desktop/delete_fix_repo_locator.dart';
 import 'desktop/delete_fix_ui_theme.dart';
 import 'desktop/devicectl_cli.dart';
 import 'desktop/device_connection_monitor.dart';
+import 'desktop/deletefix_update_request.dart';
 import 'desktop/hot_reload_mode.dart';
 import 'desktop/storage_guard_capacity.dart';
 import 'desktop/storage_report_handoff.dart';
@@ -168,6 +169,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
   bool _pulseDropZone = false;
   bool _refreshingAll = false;
   bool _autoIphoneUpdateRunning = false;
+  DeleteFixUpdateRequest? _pendingOnlyChatUpdateRequest;
   String? _autoIphoneUpdateDeviceId;
   DateTime? _autoIphoneUpdateProjectScanAt;
   DateTime? _lastAutoIphoneUpdateCheck;
@@ -321,17 +323,31 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       _appsInventoryDeviceId = null;
       _autoIphoneUpdateDeviceId = null;
     });
+    unawaited(_autoUpdateConnectedIphone(trigger: 'device-selected'));
   }
 
   Future<void> _autoUpdateConnectedIphone({
     required String trigger,
     Set<String>? capacityKeys,
   }) async {
+    final DeleteFixUpdateRequest? pendingRequest =
+        _pendingOnlyChatUpdateRequest;
+    final bool explicitRequest = pendingRequest != null;
+    void reportRequestStatus(String message) {
+      if (!explicitRequest || !mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message), duration: const Duration(seconds: 8)),
+      );
+    }
+
     if (deleteFixHotReloadSafeSession ||
         !mounted ||
         _aiInstallConfirmationVisible ||
         _autoIphoneUpdateRunning ||
         _storageCapacityRefreshing) {
+      reportRequestStatus(
+        'iPhone 업데이트 요청을 실행하지 못했어요. Delete Fix에서 진행 중인 작업을 확인해 주세요.',
+      );
       return;
     }
     final List<_IosDevice> connectedDevices = _devices
@@ -339,6 +355,7 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
         .toList();
     if (connectedDevices.isEmpty) {
       _autoIphoneUpdateDeviceId = null;
+      reportRequestStatus('연결된 iPhone을 기다리는 중이에요. 연결되면 요청한 앱만 자동 업데이트합니다.');
       return;
     }
     final List<_IosDevice> usbDevices = connectedDevices
@@ -359,14 +376,24 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
         : usbDevices.isEmpty && wirelessDevices.length == 1
         ? wirelessDevices.single
         : null;
-    if (device == null) return;
-    if (!device.isUsbTransport && !_showWirelessIosDevices) return;
+    if (device == null) {
+      reportRequestStatus(
+        '대상 iPhone을 하나로 확인하지 못했어요. Delete Fix에서 기기를 선택하면 요청한 앱만 업데이트합니다.',
+      );
+      return;
+    }
+    if (!device.isUsbTransport && !_showWirelessIosDevices) {
+      reportRequestStatus('무선 iPhone 연결 설정을 기다리는 중이에요. 연결이 준비되면 요청한 앱만 확인합니다.');
+      return;
+    }
     final String id = device.identifier;
     if (_loadingApps || !_appsInventoryOk || _appsInventoryDeviceId != id) {
+      reportRequestStatus('iPhone 앱 목록을 확인하는 중이에요. 확인되면 요청한 앱만 업데이트합니다.');
       return;
     }
     if (ProjectStore.instance.scanning ||
         ProjectStore.instance.scannedAt == null) {
+      reportRequestStatus('앱 프로젝트 검색이 끝나기를 기다리는 중이에요.');
       return;
     }
     final DateTime projectScanAt = ProjectStore.instance.scannedAt!;
@@ -374,13 +401,15 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       _autoIphoneUpdateProjectScanAt = projectScanAt;
       _autoIphoneUpdateDeviceId = null;
     }
-    if (_autoIphoneUpdateDeviceId == id) return;
+    if (!explicitRequest && _autoIphoneUpdateDeviceId == id) return;
     if (DeployQueueRunner.isRunning ||
         JobController.instance.hasRunningIosHeavyContention) {
+      reportRequestStatus('iPhone의 다른 빌드·설치 작업이 끝나면 요청을 이어갑니다.');
       return;
     }
     final DateTime now = DateTime.now();
-    if (_lastAutoIphoneUpdateCheck != null &&
+    if (!explicitRequest &&
+        _lastAutoIphoneUpdateCheck != null &&
         now.difference(_lastAutoIphoneUpdateCheck!) <
             const Duration(minutes: 1)) {
       return;
@@ -392,13 +421,17 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       if (!mounted ||
           DeployQueueRunner.isRunning ||
           JobController.instance.hasRunningIosHeavyContention) {
+        reportRequestStatus('iPhone의 다른 빌드·설치 작업이 시작되어 요청을 대기 중이에요.');
         return;
       }
 
       final DeployBacklogService backlog = DeployBacklogService.instance;
       // refresh() is intentionally a no-op while another scan owns the service;
       // don't read that scan's stale rows and mark this device up to date.
-      if (backlog.scanning) return;
+      if (backlog.scanning) {
+        reportRequestStatus('업데이트 후보를 확인 중이에요. 확인이 끝나면 요청을 이어갑니다.');
+        return;
+      }
       await backlog.refresh(
         projects: ProjectStore.instance.projects,
         iphoneApps: _apps,
@@ -407,29 +440,76 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
           _selectedDeviceId != id ||
           !_appsInventoryOk ||
           _appsInventoryDeviceId != id) {
+        reportRequestStatus('iPhone 앱 목록이 갱신되는 중이에요. 갱신 후 요청을 이어갑니다.');
         return;
       }
       final Set<String> aiInstallRoots = (await IosInstallPreferences.load())
           .map((IosInstallPreference app) => app.projectRoot)
           .toSet();
-      final List<DeployBacklogEntry> updates = backlog.needsDeployEntries
-          .where(
-            (e) =>
-                e.selected &&
-                e.shouldAutoUpdateInstalledIphone &&
-                !aiInstallRoots.contains(e.projectRoot) &&
-                (capacityKeys == null ||
-                    capacityKeys.contains(StorageGuardCapacity.key(e, id))),
-          )
-          .toList();
+      final DeleteFixUpdateSelection? requestSelection = explicitRequest
+          ? DeleteFixUpdateSelection.resolve(
+              request: pendingRequest!,
+              candidates: backlog.allEntries,
+              protectedProjectRoots: aiInstallRoots,
+            )
+          : null;
+      final List<DeployBacklogEntry> updates = explicitRequest
+          ? requestSelection!.entries
+                .where(
+                  (e) =>
+                      capacityKeys == null ||
+                      capacityKeys.contains(StorageGuardCapacity.key(e, id)),
+                )
+                .toList()
+          : backlog.needsDeployEntries
+                .where(
+                  (e) =>
+                      e.selected &&
+                      e.shouldAutoUpdateInstalledIphone &&
+                      !aiInstallRoots.contains(e.projectRoot) &&
+                      (capacityKeys == null ||
+                          capacityKeys.contains(
+                            StorageGuardCapacity.key(e, id),
+                          )),
+                )
+                .toList();
       await _storageCapacity.cancelSatisfied(backlog.allEntries, id);
-      if (capacityKeys == null) {
-        final waiting = await _storageCapacity.waitingKeys();
-        updates.removeWhere(
-          (entry) => waiting.contains(StorageGuardCapacity.key(entry, id)),
-        );
-      }
+      final Set<String> waiting = await _storageCapacity.waitingKeys();
+      updates.removeWhere(
+        (entry) => waiting.contains(StorageGuardCapacity.key(entry, id)),
+      );
+      final bool requestWaitingForCapacity =
+          explicitRequest &&
+          requestSelection!.entries.any((entry) {
+            final String key = StorageGuardCapacity.key(entry, id);
+            return waiting.contains(key) ||
+                (capacityKeys != null && !capacityKeys.contains(key));
+          });
       if (updates.isEmpty) {
+        if (explicitRequest) {
+          final List<String> reasons = <String>[
+            if (requestSelection!.notFound.isNotEmpty)
+              '찾지 못함: ${requestSelection.notFound.join(', ')}',
+            if (requestSelection.ambiguous.isNotEmpty)
+              '이름이 겹침: ${requestSelection.ambiguous.join(', ')}',
+            if (requestSelection.blocked.isNotEmpty)
+              '기기 설치 버전·앱별 보류 설정 때문에 차단: ${requestSelection.blocked.join(', ')}',
+          ];
+          reportRequestStatus(
+            requestWaitingForCapacity
+                ? '저장 공간 조건을 기다리고 있어요. 조건이 충족되면 요청한 앱 업데이트를 자동으로 이어갑니다.'
+                : reasons.isEmpty
+                ? '요청한 앱에 설치 가능한 새 버전이 없거나 저장 공간 조건을 기다리고 있어요.'
+                : '요청한 앱을 업데이트하지 않았어요. ${reasons.join(' · ')}',
+          );
+          await SilentLog.info(
+            'only_chat_ios_update_request_not_run',
+            'requested=${pendingRequest.appNames.join('|')} ${reasons.join('; ')}',
+          );
+          if (!requestWaitingForCapacity) {
+            _pendingOnlyChatUpdateRequest = null;
+          }
+        }
         _autoIphoneUpdateDeviceId = id;
         final List<DeployBacklogEntry> staleSources = backlog.needsDeployEntries
             .where((e) => e.sourceVersionBehindDevice)
@@ -459,7 +539,8 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
       _autoIphoneUpdateDeviceId = id;
       await SilentLog.info(
         'iphone_auto_update_started',
-        'trigger=$trigger device=$id pending=${updates.length}',
+        'trigger=$trigger device=$id pending=${updates.length}'
+            '${explicitRequest ? ' requested=${pendingRequest.appNames.join('|')}' : ''}',
       );
       final DeployQueueRunReport report = await DeployQueueRunner.runSelected(
         entries: updates,
@@ -472,6 +553,20 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
         'iphone_auto_update_finished',
         'device=$id ${report.message}',
       );
+      if (explicitRequest &&
+          report.attempted > 0 &&
+          !requestWaitingForCapacity) {
+        _pendingOnlyChatUpdateRequest = null;
+      }
+      if (explicitRequest &&
+          (requestSelection!.notFound.isNotEmpty ||
+              requestSelection.ambiguous.isNotEmpty ||
+              requestSelection.blocked.isNotEmpty)) {
+        reportRequestStatus(
+          '가능한 앱 업데이트를 실행했어요. 나머지 요청은 후보 확인이 필요해요: '
+          '${<String>[if (requestSelection.notFound.isNotEmpty) '찾지 못함 ${requestSelection.notFound.join(', ')}', if (requestSelection.ambiguous.isNotEmpty) '이름이 겹침 ${requestSelection.ambiguous.join(', ')}', if (requestSelection.blocked.isNotEmpty) '업데이트 조건 미충족 ${requestSelection.blocked.join(', ')}'].join(' · ')}',
+        );
+      }
       if (mounted && report.failed > 0) {
         await _showAutoIphoneUpdateProblem(
           detail: report.message,
@@ -793,23 +888,36 @@ class _DesktopHomeScreenState extends State<DesktopHomeScreen>
     }
     final Uri? uri = Uri.tryParse(rawUrl);
     final String apps = uri?.queryParameters['apps']?.trim() ?? '';
-    if (uri?.scheme != 'deletefix' ||
-        uri?.host != 'ios-update' ||
-        apps.isEmpty ||
-        apps.length > 300 ||
-        !mounted) {
+    if (uri?.scheme != 'deletefix' || uri?.host != 'ios-update' || !mounted) {
       return;
     }
-    await AiChatWindowLauncher.openSpec(
-      AiChatWindowSpec(
-        seedTitle: 'Only Chat · iPhone 앱 업데이트',
-        seedPrompt:
-            'Only Chat에서 전달된 요청: $apps 앱의 iPhone 업데이트를 확인해 주세요. '
-            '먼저 현재 연결된 iPhone과 Delete Fix가 관리하는 업데이트 후보를 확인하고, '
-            '일치하는 앱 이름과 버전을 보여 주세요. 사용자가 Delete Fix 창에서 명시적으로 확인하기 전에는 '
-            '빌드나 설치를 시작하지 마세요. App Store 앱은 여기서 업데이트하지 마세요.',
-        autoSendSeed: true,
-      ),
+    final DeleteFixUpdateRequest? request = DeleteFixUpdateRequest.parse(apps);
+    if (request == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Only Chat에서 받은 앱 목록이 올바르지 않아 업데이트를 시작하지 않았어요.'),
+        ),
+      );
+      return;
+    }
+    final List<String> mergedNames = <String>{
+      ...?_pendingOnlyChatUpdateRequest?.appNames,
+      ...request.appNames,
+    }.toList(growable: false);
+    final DeleteFixUpdateRequest? mergedRequest = DeleteFixUpdateRequest.parse(
+      mergedNames.join(','),
+    );
+    if (mergedRequest == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('기존 업데이트 요청까지 합치면 앱 목록이 너무 커져 새 요청을 보류했어요.'),
+        ),
+      );
+      return;
+    }
+    _pendingOnlyChatUpdateRequest = mergedRequest;
+    unawaited(
+      _autoUpdateConnectedIphone(trigger: 'only-chat-explicit-request'),
     );
   }
 
