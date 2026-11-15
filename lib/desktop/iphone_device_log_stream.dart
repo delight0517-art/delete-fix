@@ -139,7 +139,9 @@ abstract final class IphoneDeviceLogStream {
       AgentLiveContext.noteIphoneLogLines(<String>[line]);
 
       if (!debugLaunchDiagnosisShown &&
-          failureLogLooksLikeStandaloneDebugFlutterEngineLaunchFail(line)) {
+          failureLogLooksLikeStandaloneDebugFlutterEngineLaunchFail(
+            ring.join('\n'),
+          )) {
         debugLaunchDiagnosisShown = true;
         job.appendLine('');
         job.appendLine('▌ ─── Delete Fix 자동 진단 ───');

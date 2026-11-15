@@ -2161,13 +2161,16 @@ bool failureLogLooksLikeNativeXcodegenProject(String logText) {
 /// use. Fix: rebuild/install **release** (or `flutter run --profile` while
 /// attached) instead of a bare `flutter build ios --debug` artifact.
 bool failureLogLooksLikeStandaloneDebugFlutterEngineLaunchFail(String logText) {
-  final String t = logText;
+  // Device log transports may wrap one diagnostic across multiple lines or
+  // vary capitalization. Normalize only whitespace/case; keep the complete
+  // diagnostic phrases so unrelated Flutter crashes do not trigger reinstall.
+  final String t = logText.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
   final bool engineDebugRefusal = t.contains(
-    'Cannot create a FlutterEngine instance in debug mode without Flutter '
-    'tooling or Xcode',
+    'cannot create a flutterengine instance in debug mode without flutter '
+    'tooling or xcode',
   );
   final bool sandboxDebugDeny = t.contains(
-    'System Policy: launchd(1) deny(1) system-debug children',
+    'system policy: launchd(1) deny(1) system-debug children',
   );
   return engineDebugRefusal || sandboxDebugDeny;
 }
