@@ -54,6 +54,20 @@ class IosInstallPreferences {
     }
   }
 
+  /// Returns a remembered source root only when this bundle ID maps to one
+  /// distinct project. An ambiguous bundle ID must never pick a project by
+  /// recency because a repair rebuild replaces the installed app.
+  static Future<String?> uniqueProjectRootForBundleId(String bundleId) async {
+    final String wanted = bundleId.trim();
+    if (wanted.isEmpty) return null;
+    final Set<String> roots = (await load())
+        .where((IosInstallPreference app) => app.bundleId == wanted)
+        .map((IosInstallPreference app) => app.projectRoot.trim())
+        .where((String root) => root.isNotEmpty)
+        .toSet();
+    return roots.length == 1 ? roots.single : null;
+  }
+
   static Future<void> add(Iterable<IosInstallPreference> apps) async {
     final List<IosInstallPreference> existing = await load();
     final Map<String, IosInstallPreference> merged =

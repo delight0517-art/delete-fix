@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../ai/ios_install_preferences.dart';
 import 'agent_live_context.dart';
 import 'app_build_identity.dart';
 import 'developer_problem_report.dart';
@@ -1311,14 +1312,26 @@ class InstallerPipeline {
             actionLabel: 'Release로 복구',
             actionTag: 'repair_standalone_debug_flutter',
             actionRun: () async {
-              final String? root = await _matchingFlutterIosProjectRoot(
+              final String? rememberedRoot = bundleId == null
+                  ? null
+                  : await IosInstallPreferences.uniqueProjectRootForBundleId(
+                      bundleId,
+                    );
+              String? root = await _matchingFlutterIosProjectRoot(
                 projectRoot: projectRoot,
                 expectedBundleId: bundleId,
               );
+              if (root == null && rememberedRoot != projectRoot) {
+                root = await _matchingFlutterIosProjectRoot(
+                  projectRoot: rememberedRoot,
+                  expectedBundleId: bundleId,
+                );
+              }
               if (root == null || bundleId == null) {
                 job.appendLine(
-                  '✗ 자동 복구를 시작하지 않았어요. iPhone 탭에서 이 앱과 같은 '
-                  '번들 ID의 Flutter iOS 프로젝트를 선택한 뒤 다시 시도하세요.',
+                  '✗ 복구를 시작하지 않았어요. 저장된 앱-프로젝트 연결이 없거나 '
+                  '여러 프로젝트가 같은 앱 ID를 사용합니다. iPhone 탭에서 이 앱과 '
+                  '같은 번들 ID의 Flutter iOS 프로젝트를 선택한 뒤 다시 누르세요.',
                 );
                 return;
               }
@@ -1331,7 +1344,8 @@ class InstallerPipeline {
             },
           ),
         ],
-        noteAfter: '앱 데이터는 iOS 설치 동작에 따라 유지될 수 있습니다. 번들 ID가 다른 앱은 자동으로 덮어쓰지 않습니다.',
+        noteAfter:
+            '앱 데이터는 iOS 설치 동작에 따라 유지될 수 있습니다. 번들 ID가 다른 앱은 자동으로 덮어쓰지 않습니다.',
       ),
     );
   }
