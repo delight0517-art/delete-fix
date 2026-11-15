@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import 'agent_live_context.dart';
-import 'app_activity_console.dart';
 import 'failure_patterns.dart';
 import 'iphone_hardware_udid_resolver.dart';
 import 'jobs.dart';
@@ -153,7 +152,9 @@ abstract final class IphoneDeviceLogStream {
           '**배포 빌드 종류**의 문제입니다.',
         );
         job.appendLine(
-          '▌ 해결: **release**(또는 profile) 모드로 다시 빌드/설치하세요 — '
+          '▌ Delete Fix가 연결된 같은 프로젝트와 앱 ID를 확인한 뒤 '
+          '**release** 빌드로 자동 복구를 시도합니다. '
+          '수동 복구도 아래 작업에서 다시 실행할 수 있어요 — '
           '`flutter build ios --debug` 로 만든 .app 을 그냥 설치하면 안 됩니다.',
         );
         job.appendLine(
@@ -161,11 +162,31 @@ abstract final class IphoneDeviceLogStream {
           '고정되어 있어요 — 이 진단이 다시 뜨면 Xcode에서 직접 debug .app 을 '
           '만들어 사이드로드했는지부터 확인하세요.',
         );
-        InstallerPipeline(deviceId: coreDeviceUuid).offerStandaloneDebugFlutterRepair(
+        final InstallerPipeline pipeline = InstallerPipeline(
+          deviceId: coreDeviceUuid,
+        );
+        job.appendLine(
+          '▌ 확인된 Debug 엔진 실행 실패 — 안전 검사 후 자동 복구를 시작합니다.',
+        );
+        final bool repaired = await pipeline.repairStandaloneDebugFlutter(
           job: job,
           projectRoot: projectRoot,
           bundleId: bundleId,
         );
+        if (repaired) {
+          job.appendLine(
+            '▌ Release 복구·설치 작업을 완료했습니다. iPhone에서 앱이 열리는지 확인하세요.',
+          );
+        } else {
+          pipeline.offerStandaloneDebugFlutterRepair(
+            job: job,
+            projectRoot: projectRoot,
+            bundleId: bundleId,
+          );
+          job.appendLine(
+            '▌ 자동 복구가 완료되지 않아 수동 복구 작업을 남겼습니다.',
+          );
+        }
       }
 
       if (!autoCopyFaults || !_looksLikeFault(line)) return;
