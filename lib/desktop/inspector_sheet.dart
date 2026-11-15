@@ -8,6 +8,7 @@ import 'package:deletefix_ai_feature/deletefix_ai_feature.dart';
 import 'app_user_data_filters.dart';
 import 'backup_code_paste_dialog.dart';
 import 'error_actions.dart';
+import 'iphone_device_log_stream.dart';
 import 'ios_terminal_recipe_service.dart';
 import 'jobs.dart';
 import 'models.dart';
@@ -298,8 +299,18 @@ class _AppInspectorSheetState extends State<AppInspectorSheet> {
 
   Future<void> _launch() async {
     Navigator.of(context).pop();
+    final FlutterProject? project = widget.matchedProject;
+    unawaited(
+      IphoneDeviceLogStream.startSession(
+        coreDeviceUuid: widget.deviceId,
+        bundleId: widget.bundleId,
+        processName: widget.appName,
+        projectRoot: project?.rootPath,
+        deviceLabel: widget.appName,
+      ),
+    );
     final pipeline = InstallerPipeline(deviceId: widget.deviceId);
-    await pipeline.launch(widget.bundleId);
+    await pipeline.launch(widget.bundleId, streamConsole: true);
   }
 
   Future<void> _pickAndInstall() async {
