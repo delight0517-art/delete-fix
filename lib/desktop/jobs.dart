@@ -1277,6 +1277,82 @@ class InstallerPipeline {
       '▌ 해결: Xcode에서 직접 Run 하거나, release/profile 모드로 다시 빌드해서 '
       '설치하세요.',
     );
+    offerStandaloneDebugFlutterRepair(
+      job: job,
+      projectRoot: job.canonicalProjectRoot,
+      bundleId: identity.bundleId,
+    );
+  }
+
+  /// Adds an explicit, identity-checked Release repair action to a diagnostic
+  /// job when the corresponding Flutter iOS source is known.
+  void offerStandaloneDebugFlutterRepair({
+    required Job job,
+    required String? projectRoot,
+    required String? bundleId,
+  }) {
+    job.setFailureGuide(
+      FailureGuide(
+        emoji: '🛠️',
+        headline: 'Debug 앱을 단독 실행 가능한 빌드로 복구',
+        subheadline: '같은 앱의 Flutter 소스 프로젝트를 선택해 Release로 재빌드합니다.',
+        steps: <FailureGuideStep>[
+          FailureGuideStep(
+            number: 1,
+            emoji: '📱',
+            title: '앱 ID와 소스 일치 확인',
+            body: '재빌드 전에 선택한 프로젝트의 iOS 번들 ID가 설치한 앱과 같은지 확인합니다.',
+          ),
+          FailureGuideStep(
+            number: 2,
+            emoji: '🔧',
+            title: 'Release로 다시 빌드하고 설치',
+            body: '기존 Debug 앱을 같은 번들 ID의 Release 빌드로 교체합니다.',
+            actionLabel: 'Release로 복구',
+            actionTag: 'repair_standalone_debug_flutter',
+            actionRun: () async {
+              final String? root = await _matchingFlutterIosProjectRoot(
+                projectRoot: projectRoot,
+                expectedBundleId: bundleId,
+              );
+              if (root == null || bundleId == null) {
+                job.appendLine(
+                  '✗ 자동 복구를 시작하지 않았어요. iPhone 탭에서 이 앱과 같은 '
+                  '번들 ID의 Flutter iOS 프로젝트를 선택한 뒤 다시 시도하세요.',
+                );
+                return;
+              }
+              job.appendLine('▌ 같은 앱 소스 확인 완료: $root');
+              await rebuildAndInstall(
+                projectRoot: root,
+                bundleId: bundleId,
+                launchAfter: true,
+              );
+            },
+          ),
+        ],
+        noteAfter: '앱 데이터는 iOS 설치 동작에 따라 유지될 수 있습니다. 번들 ID가 다른 앱은 자동으로 덮어쓰지 않습니다.',
+      ),
+    );
+  }
+
+  /// Resolves only an explicitly linked Flutter source whose Runner bundle ID
+  /// matches the installed app. Never guesses among projects or sibling IDs.
+  Future<String?> _matchingFlutterIosProjectRoot({
+    required String? projectRoot,
+    required String? expectedBundleId,
+  }) async {
+    final String rawRoot = projectRoot?.trim() ?? '';
+    final String expected = expectedBundleId?.trim() ?? '';
+    if (rawRoot.isEmpty || expected.isEmpty) return null;
+    final String? root = await resolveFlutterIosProjectRootForBuild(rawRoot);
+    if (root == null ||
+        !await File('$root/pubspec.yaml').exists() ||
+        !await File('$root/ios/Runner.xcodeproj/project.pbxproj').exists()) {
+      return null;
+    }
+    final String? actual = await readFlutterIosRunnerBundleId(root);
+    return actual == expected ? root : null;
   }
 
   /// Builds a Flutter project for iOS in release mode and installs it.

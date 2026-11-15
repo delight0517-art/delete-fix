@@ -161,6 +161,11 @@ abstract final class IphoneDeviceLogStream {
           '고정되어 있어요 — 이 진단이 다시 뜨면 Xcode에서 직접 debug .app 을 '
           '만들어 사이드로드했는지부터 확인하세요.',
         );
+        InstallerPipeline(deviceId: coreDeviceUuid).offerStandaloneDebugFlutterRepair(
+          job: job,
+          projectRoot: projectRoot,
+          bundleId: bundleId,
+        );
       }
 
       if (!autoCopyFaults || !_looksLikeFault(line)) return;
