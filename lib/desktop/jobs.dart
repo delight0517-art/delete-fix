@@ -1283,8 +1283,11 @@ class InstallerPipeline {
       job: job,
       projectRoot: job.canonicalProjectRoot,
       bundleId: identity.bundleId,
+      attachJob: job,
     );
-    if (!repaired) {
+    if (repaired) {
+      job.appendLine('✓ Debug 빌드 자동 복구와 Release 재설치를 완료했습니다.');
+    } else {
       offerStandaloneDebugFlutterRepair(
         job: job,
         projectRoot: job.canonicalProjectRoot,
@@ -1343,6 +1346,7 @@ class InstallerPipeline {
     required Job job,
     required String? projectRoot,
     required String? bundleId,
+    Job? attachJob,
   }) async {
     final String? rememberedRoot = bundleId == null
         ? null
@@ -1370,6 +1374,7 @@ class InstallerPipeline {
       projectRoot: root,
       bundleId: bundleId,
       launchAfter: true,
+      attachJob: attachJob,
     );
   }
 
