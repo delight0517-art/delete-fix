@@ -125,6 +125,8 @@ class _AppInspectorSheetState extends State<AppInspectorSheet> {
                           : null,
                       onLaunch: _launch,
                       onInstallFile: _pickAndInstall,
+                      isFlutterSource:
+                          widget.matchedProject?.kind == ProjectKind.flutter,
                       onCopyTerminalRecipe:
                           widget.matchedProject != null &&
                               widget.matchedProject!.kind == ProjectKind.flutter
@@ -332,12 +334,14 @@ class _AppInspectorSheetState extends State<AppInspectorSheet> {
 class _ActionsCard extends StatelessWidget {
   const _ActionsCard({
     required this.hasSource,
+    required this.isFlutterSource,
     required this.onReinstall,
     required this.onLaunch,
     required this.onInstallFile,
     this.onCopyTerminalRecipe,
   });
   final bool hasSource;
+  final bool isFlutterSource;
   final VoidCallback? onReinstall;
   final VoidCallback onLaunch;
   final VoidCallback onInstallFile;
@@ -351,6 +355,14 @@ class _ActionsCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
+          if (isFlutterSource)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                '폰에서 실행할 때 Flutter Debug 엔진 거부가 확인되면, 연결된 같은 프로젝트와 번들 ID를 검증한 뒤 Release로 자동 재빌드·설치합니다. 자동 복구가 막히면 아래 버튼으로 직접 시작할 수 있어요.',
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+              ),
+            ),
           if (!hasSource)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -366,7 +378,7 @@ class _ActionsCard extends StatelessWidget {
               FilledButton.icon(
                 onPressed: onReinstall,
                 icon: const Icon(Icons.refresh_rounded),
-                label: const Text('한 번에 재설치'),
+                label: Text(isFlutterSource ? 'Release로 수동 복구' : '한 번에 재설치'),
                 style: FilledButton.styleFrom(
                   backgroundColor: Colors.lightBlue.shade600,
                   foregroundColor: Colors.white,
