@@ -1205,11 +1205,19 @@ class InstallerPipeline {
       ]);
       if (code == 0) {
         job.appendLine('✓ 설치 완료');
-        await _warnIfDebugBuildAndNoteInstalled(
+        final bool readyToUse = await _warnIfDebugBuildAndNoteInstalled(
           job: job,
           appPath: appPath,
           deviceLabel: deviceDisplayName ?? deviceId,
         );
+        if (!readyToUse) {
+          job.appendLine(
+            '✗ Debug 앱의 자동 Release 복구가 끝나지 않아 설치를 완료로 표시하지 않았습니다. '
+            '수동 “Release로 복구” 작업을 사용할 수 있어요.',
+          );
+          job._setStatus(JobStatus.failed);
+          return false;
+        }
         job._setStatus(JobStatus.success);
         return true;
       } else {
@@ -1243,7 +1251,7 @@ class InstallerPipeline {
   /// *before* the user taps the icon and hits a silent crash, and records
   /// the installed app's identity/build mode for Claude/Cursor to read from
   /// `agent_live_context.md`.
-  Future<void> _warnIfDebugBuildAndNoteInstalled({
+  Future<bool> _warnIfDebugBuildAndNoteInstalled({
     required Job job,
     required String appPath,
     String? deviceLabel,
@@ -1264,7 +1272,7 @@ class InstallerPipeline {
       deviceLabel: deviceLabel,
     );
 
-    if (mode != FlutterAppBuildMode.debug) return;
+    if (mode != FlutterAppBuildMode.debug) return true;
     job.appendLine('');
     job.appendLine('▌ ⚠ ─── Delete Fix 사전 경고 · Debug 빌드 ───');
     job.appendLine(
@@ -1285,6 +1293,7 @@ class InstallerPipeline {
     );
     if (repaired) {
       job.appendLine('✓ Debug 빌드 자동 복구와 Release 재설치를 완료했습니다.');
+      return true;
     } else {
       offerStandaloneDebugFlutterRepair(
         job: job,
@@ -1292,6 +1301,7 @@ class InstallerPipeline {
         bundleId: identity.bundleId,
       );
       job.appendLine('▌ 자동 복구가 시작되지 않아 수동 복구 작업을 남겼습니다.');
+      return false;
     }
   }
 
