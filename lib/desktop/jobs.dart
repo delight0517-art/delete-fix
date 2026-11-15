@@ -608,9 +608,7 @@ class Job extends ChangeNotifier {
   void cancel() {
     if (!isRunning) return;
     if (_externalTerminalActive) {
-      appendLine(
-        '▌ Terminal 작업에 정상 중단을 요청합니다. 이 작업의 빌드 프로세스만 정리합니다.',
-      );
+      appendLine('▌ Terminal 작업에 정상 중단을 요청합니다. 이 작업의 빌드 프로세스만 정리합니다.');
       final Future<void> Function()? cancelTerminal =
           _externalTerminalCancelHandler;
       if (cancelTerminal != null) {
@@ -4411,30 +4409,59 @@ class IosDefineFlagPathRecovery {
           ? bid.stdout.toString().trim()
           : '';
 
+      final FlutterAppBuildMode installedMode =
+          await IosFlutterDebugBundleProbe.detectBuildMode(appPath);
+
       AgentLiveContext.noteInstalledApp(
         bundleId: bundle.isEmpty ? null : bundle,
-        buildMode: 'debug',
+        buildMode: switch (installedMode) {
+          FlutterAppBuildMode.debug => 'debug',
+          FlutterAppBuildMode.profileOrRelease => 'release',
+          FlutterAppBuildMode.unknown => 'unknown',
+        },
         deviceLabel: did,
       );
+      if (installedMode != FlutterAppBuildMode.profileOrRelease) {
+        job.appendLine(
+          '▌ 설치 파일이 Flutter Debug이거나 빌드 모드를 판별할 수 없습니다. '
+          '이 경로는 `--debug` 빌드이므로 단독 실행 가능한 Release로 자동 복구합니다.',
+        );
+        if (bundle.isEmpty) {
+          job.appendLine('✗ 앱 번들 ID를 읽지 못해 자동 복구를 시작하지 않았습니다.');
+          job.finishFailed();
+          return;
+        }
+        final InstallerPipeline pipeline = InstallerPipeline(deviceId: did);
+        final bool repaired = await pipeline.repairStandaloneDebugFlutter(
+          job: job,
+          projectRoot: resolved,
+          bundleId: bundle,
+          attachJob: job,
+        );
+        if (repaired) {
+          job.appendLine('✓ Debug 설치를 확인하고 Release 빌드로 교체했습니다.');
+          job.finishSuccess();
+          return;
+        }
+        pipeline.offerStandaloneDebugFlutterRepair(
+          job: job,
+          projectRoot: resolved,
+          bundleId: bundle,
+        );
+        job.appendLine(
+          '▌ Release 자동 복구가 완료되지 않았습니다. '
+          '수동 “Release로 복구” 작업을 확인하세요.',
+        );
+        job.finishFailed();
+        return;
+      }
       job.appendLine(
-        '▌ ⚠ 이건 **debug 빌드**예요 — devicectl로 지금 바로 실행하는 동안만 '
-        '정상 동작합니다. 이 세션이 끝난 뒤 홈 화면에서 아이콘을 다시 누르면 '
-        'Xcode/Flutter 없이 단독 실행이라 즉시 죽어요. '
-        // 2026-09-13 harugirok 실증: 이 즉시종료는 앱 코드 문제가 아니라
-        // Flutter 엔진 자체의 ProMotion(120Hz) VSyncClient 버그가 Debug
-        // 빌드에서만 터지는 것으로 확인됨(EXC_BAD_ACCESS,
-        // -[VSyncClient initWithTaskRunner:callback:]) — Release 빌드는
-        // 같은 프로젝트로 재현 없이 정상 동작했음. 이 debug 설치 경로는
-        // "쉼표·공백 경로" 문제 우회용 임시 수단이라 원래도 그렇지만, 이제
-        // "왜 죽는지"까지 구체적으로 알려줄 수 있어 아래 안내를 보강함.
-        '홈 화면에서 다시 실행했을 때 몇 초 안에 꺼진다면(크래시 로그 없이 '
-        '조용히) 이 debug 빌드 특유의 Flutter 엔진 버그(EXC_BAD_ACCESS, '
-        'VSyncClient)일 가능성이 높습니다 — 앱 코드 문제가 아닙니다. '
-        '정상적으로 두고 쓰려면 경로 문제가 풀린 뒤 release로 재설치하세요.',
+        '▌ Flutter Debug로 판별되지는 않았습니다. '
+        'Release/profile 형태로 확인되어 자동 교체는 하지 않았습니다.',
       );
 
       if (bundle.isEmpty) {
-        job.appendLine('✓ Debug 설치 완료 — 홈에서 앱 실행');
+        job.appendLine('✓ 설치 완료 — 홈에서 앱 실행');
         job.finishSuccess();
         return;
       }
@@ -4450,7 +4477,7 @@ class IosDefineFlagPathRecovery {
         bundle,
       ], workingDirectory: buildRoot);
       if (launch == 0) {
-        job.appendLine('✓ Debug 설치·실행 완료');
+        job.appendLine('✓ 설치·실행 완료');
         job.finishSuccess();
       } else {
         job.appendLine('▌ 설치는 완료 — 자동 실행만 실패 (홈에서 앱 실행)');
