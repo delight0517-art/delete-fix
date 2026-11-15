@@ -302,6 +302,9 @@ class _AppInspectorSheetState extends State<AppInspectorSheet> {
   Future<void> _launch() async {
     Navigator.of(context).pop();
     final FlutterProject? project = widget.matchedProject;
+    final InstallerPipeline pipeline = InstallerPipeline(
+      deviceId: widget.deviceId,
+    );
     unawaited(
       IphoneDeviceLogStream.startSession(
         coreDeviceUuid: widget.deviceId,
@@ -309,10 +312,10 @@ class _AppInspectorSheetState extends State<AppInspectorSheet> {
         processName: widget.appName,
         projectRoot: project?.rootPath,
         deviceLabel: widget.appName,
+        onLogSetupFinished: () =>
+            pipeline.launch(widget.bundleId, streamConsole: true),
       ),
     );
-    final pipeline = InstallerPipeline(deviceId: widget.deviceId);
-    await pipeline.launch(widget.bundleId, streamConsole: true);
   }
 
   Future<void> _pickAndInstall() async {

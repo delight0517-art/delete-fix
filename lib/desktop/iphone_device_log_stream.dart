@@ -35,8 +35,12 @@ abstract final class IphoneDeviceLogStream {
     String? deviceLabel,
     bool openMirroring = true,
     bool autoCopyFaults = true,
+    Future<void> Function()? onLogSetupFinished,
   }) async {
-    if (!Platform.isMacOS) return;
+    if (!Platform.isMacOS) {
+      await onLogSetupFinished?.call();
+      return;
+    }
 
     final String? hardwareUdid =
         await IphoneHardwareUdidResolver.resolveFromCoreDeviceUuid(
@@ -52,6 +56,7 @@ abstract final class IphoneDeviceLogStream {
         'USB 직결·잠금 해제·「기기 다시 검색」 후 재시도하세요.',
       );
       j.markFailed();
+      await onLogSetupFinished?.call();
       return;
     }
 
@@ -65,6 +70,7 @@ abstract final class IphoneDeviceLogStream {
         '✗ idevicesyslog 없음 — `brew install libimobiledevice` 후 재시도하세요.',
       );
       j.markFailed();
+      await onLogSetupFinished?.call();
       return;
     }
 
@@ -215,6 +221,10 @@ abstract final class IphoneDeviceLogStream {
         .transform(utf8.decoder)
         .transform(const LineSplitter())
         .listen((String line) => unawaited(handleLine(line)));
+
+    // Do not launch the app until the log process and both listeners are
+    // ready; otherwise a fast startup failure can be missed by auto-repair.
+    await onLogSetupFinished?.call();
 
     final int code = await proc.exitCode;
     await outSub.cancel();
