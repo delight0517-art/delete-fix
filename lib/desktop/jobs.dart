@@ -1275,14 +1275,23 @@ class InstallerPipeline {
       'FlutterEngine 초기화가 거부되고 스플래시 직후 죽습니다.',
     );
     job.appendLine(
-      '▌ 해결: Xcode에서 직접 Run 하거나, release/profile 모드로 다시 빌드해서 '
-      '설치하세요.',
+      '▌ Delete Fix가 저장된 동일 앱 프로젝트와 번들 ID를 확인한 뒤 '
+      'Release 재빌드·재설치를 자동으로 시도합니다.',
     );
-    offerStandaloneDebugFlutterRepair(
+    job.appendLine('▌ Debug 앱 설치 확인 — 안전 검사 후 자동 복구를 시작합니다.');
+    final bool repaired = await repairStandaloneDebugFlutter(
       job: job,
       projectRoot: job.canonicalProjectRoot,
       bundleId: identity.bundleId,
     );
+    if (!repaired) {
+      offerStandaloneDebugFlutterRepair(
+        job: job,
+        projectRoot: job.canonicalProjectRoot,
+        bundleId: identity.bundleId,
+      );
+      job.appendLine('▌ 자동 복구가 시작되지 않아 수동 복구 작업을 남겼습니다.');
+    }
   }
 
   /// Adds an explicit, identity-checked Release repair action to a diagnostic
