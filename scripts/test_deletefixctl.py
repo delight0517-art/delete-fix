@@ -289,6 +289,19 @@ class DeleteFixCtlTests(unittest.TestCase):
             self.assertNotIn("projectRoot", req)
             self.assertNotIn("log", req)
 
+            timeline = payload.get("recentActions")
+            self.assertIsInstance(timeline, list)
+            self.assertGreaterEqual(len(timeline), 1)
+            # Order: newest timestamp first
+            timestamps = [item["timestamp"] for item in timeline if item["timestamp"] is not None]
+            self.assertEqual(timestamps, sorted(timestamps, reverse=True))
+            for item in timeline:
+                self.assertIn("source", item)
+                self.assertIn("action", item)
+                self.assertIn("status", item)
+                self.assertIn("target", item)
+                self.assertIn("detail", item)
+
     def test_status_json_missing_files_and_app_not_installed(self) -> None:
         with tempfile.TemporaryDirectory(prefix="deletefixctl-missing-") as tmp:
             root = Path(tmp)
@@ -496,6 +509,195 @@ class DeleteFixCtlTests(unittest.TestCase):
             self.assertEqual(payload["app"]["runningPids"], [1234])
             self.assertEqual(run_mock.call_count, 1)
             self.assertEqual(run_mock.call_args[0][0][0], "/bin/ps")
+
+    def test_recent_actions_sorting_and_limit(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="deletefixctl-timeline-") as tmp:
+            root = Path(tmp)
+            df_home = root / ".deletefix"
+            repair_dir = df_home / "repair-requests"
+            repair_dir.mkdir(parents=True)
+
+            (df_home / "auto-update.json").write_text(
+                json.dumps(
+                    {
+                        "projA": {"status": "built", "checkedAt": 1000},
+                        "projB": {"status": "failed", "checkedAt": 3000},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (df_home / "install-queue.json").write_text(
+                json.dumps(
+                    {
+                        "dev1:appX": {"bundle": "appX", "state": "installed", "installedAt": 2000},
+                        "dev1:appY": {"bundle": "appY", "state": "pending"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (repair_dir / "rep1.json").write_text(
+                json.dumps({"project": "projR", "createdAt": 4000}),
+                encoding="utf-8",
+            )
+            (repair_dir / "rep2.handled.json").write_text(
+                json.dumps({"project": "projH", "handledAt": 2500}),
+                encoding="utf-8",
+            )
+
+            actions = deletefixctl._collect_recent_actions(df_home, limit=10, attempts_path=root / "missing.jsonl")
+            self.assertEqual(len(actions), 6)
+            self.assertEqual(actions[0]["target"], "projR")
+            self.assertEqual(actions[0]["timestamp"], 4000)
+            self.assertEqual(actions[1]["target"], "projB")
+            self.assertEqual(actions[1]["timestamp"], 3000)
+            self.assertEqual(actions[2]["target"], "projH")
+            self.assertEqual(actions[2]["timestamp"], 2500)
+            self.assertEqual(actions[3]["target"], "appX")
+            self.assertEqual(actions[3]["timestamp"], 2000)
+            self.assertEqual(actions[4]["target"], "projA")
+            self.assertEqual(actions[4]["timestamp"], 1000)
+            self.assertEqual(actions[5]["target"], "appY")
+            self.assertIsNone(actions[5]["timestamp"])
+
+            limited = deletefixctl._collect_recent_actions(df_home, limit=3, attempts_path=root / "missing.jsonl")
+            self.assertEqual(len(limited), 3)
+            self.assertEqual([item["target"] for item in limited], ["projR", "projB", "projH"])
+
+    def test_recent_actions_include_sanitized_installer_attempts(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="deletefixctl-attempts-") as tmp:
+            root = Path(tmp)
+            df_home = root / ".deletefix"
+            attempts = root / "Library/Logs/Delete Fix/iphone_install_attempts.jsonl"
+            attempts.parent.mkdir(parents=True)
+            raw_udid = "00008120-001234567890001E"
+            raw_path = "/Users/rogan/private/Only Chat.app"
+            attempts.write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2026-11-20T11:00:00+00:00",
+                        "event": "finished",
+                        "bundleId": "dev.rogan.onlychat",
+                        "targetDeviceUdid": raw_udid,
+                        "route": f"guarded install {raw_path}",
+                        "outcome": "failed",
+                        "artifact": raw_path,
+                    }
+                ) + "\n",
+                encoding="utf-8",
+            )
+
+            actions = deletefixctl._collect_recent_actions(df_home, attempts_path=attempts)
+
+            attempt = next(item for item in actions if item["source"] == "install_attempt")
+            self.assertEqual(attempt["target"], "dev.rogan.onlychat")
+            self.assertEqual(attempt["timestamp"], 1795172400)
+            serialized = json.dumps(attempt)
+            self.assertNotIn(raw_udid, serialized)
+            self.assertNotIn(raw_path, serialized)
+            self.assertEqual(len(attempt["deviceFingerprint"]), 8)
+
+    def test_recent_actions_rejects_symlink_installer_log(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="deletefixctl-attempt-link-") as tmp:
+            root = Path(tmp)
+            df_home = root / ".deletefix"
+            outside = root / "outside.jsonl"
+            outside.write_text(json.dumps({"event": "finished", "bundleId": "bad"}) + "\n")
+            attempts = root / "Library/Logs/Delete Fix/iphone_install_attempts.jsonl"
+            attempts.parent.mkdir(parents=True)
+            attempts.symlink_to(outside)
+            actions = deletefixctl._collect_recent_actions(df_home, attempts_path=attempts)
+            self.assertFalse(any(item["source"] == "install_attempt" for item in actions))
+
+    def test_recent_actions_masking_secrets_paths_identifiers(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="deletefixctl-tl-mask-") as tmp:
+            root = Path(tmp)
+            df_home = root / ".deletefix"
+            repair_dir = df_home / "repair-requests"
+            repair_dir.mkdir(parents=True)
+
+            raw_secret = "sk-ant-api03-abcdef123456"
+            raw_path = "/Users/rogan/secret/project/file.txt"
+            raw_udid = "00008120-001234567890001E"
+            raw_uuid = "12345678-1234-1234-1234-123456789abc"
+
+            (df_home / "auto-update.json").write_text(
+                json.dumps(
+                    {
+                        "proj1": {
+                            "status": "error",
+                            "reason": f"failed at {raw_path} token={raw_secret} for {raw_udid}",
+                            "checkedAt": 1000,
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (df_home / "install-queue.json").write_text(
+                json.dumps(
+                    {
+                        f"{raw_udid}:app1": {
+                            "bundle": "app1",
+                            "state": "blocked",
+                            "detail": f"install to {raw_path} Bearer {raw_secret} on {raw_uuid}",
+                            "device": raw_udid,
+                            "installedAt": 1001,
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (repair_dir / "rep.json").write_text(
+                json.dumps(
+                    {
+                        "project": "repProj",
+                        "deviceId": raw_udid,
+                        "reason": f"repair path={raw_path} secret={raw_secret}",
+                        "createdAt": 1002,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            actions = deletefixctl._collect_recent_actions(df_home, limit=10, attempts_path=root / "missing.jsonl")
+            serialized = json.dumps(actions)
+            self.assertNotIn(raw_secret, serialized)
+            self.assertNotIn(raw_path, serialized)
+            self.assertNotIn(raw_udid, serialized)
+            self.assertNotIn(raw_uuid, serialized)
+            self.assertIn("<redacted", serialized)
+
+    def test_recent_actions_malformed_and_oversized_resilience(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="deletefixctl-tl-malformed-") as tmp:
+            root = Path(tmp)
+            df_home = root / ".deletefix"
+            repair_dir = df_home / "repair-requests"
+            repair_dir.mkdir(parents=True)
+
+            (df_home / "auto-update.json").write_text("not valid json", encoding="utf-8")
+            (df_home / "install-queue.json").write_text('["list", "not", "dict"]', encoding="utf-8")
+            (repair_dir / "bad1.json").write_text("broken json", encoding="utf-8")
+            (repair_dir / "bad2.json").write_text("12345", encoding="utf-8")
+            (repair_dir / "good.json").write_text(json.dumps({"project": "p1", "createdAt": 100}), encoding="utf-8")
+
+            actions = deletefixctl._collect_recent_actions(df_home, limit=10, attempts_path=root / "missing.jsonl")
+            self.assertIsInstance(actions, list)
+            self.assertGreaterEqual(len(actions), 1)
+            targets = [item["target"] for item in actions]
+            self.assertIn("p1", targets)
+
+    def test_recent_actions_never_calls_device_commands(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="deletefixctl-tl-nodev-") as tmp:
+            root = Path(tmp)
+            df_home = root / ".deletefix"
+            df_home.mkdir(parents=True)
+            (df_home / "auto-update.json").write_text(json.dumps({"p": {"checkedAt": 10}}), encoding="utf-8")
+
+            with mock.patch.object(deletefixctl.subprocess, "run") as run_mock:
+                actions = deletefixctl._collect_recent_actions(
+                    df_home, limit=10, attempts_path=root / "missing.jsonl"
+                )
+                self.assertEqual(len(actions), 1)
+                run_mock.assert_not_called()
 
 
 if __name__ == "__main__":

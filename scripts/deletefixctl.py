@@ -38,6 +38,7 @@ BUILD_PEAK_GIB = "4"
 
 STATUS_SCHEMA_VERSION = 1
 MAX_STATUS_ITEMS = 50
+MAX_TIMELINE_ITEMS = 50
 MAX_STATE_FILE_BYTES = 2 * 1024 * 1024
 MAX_REASON_CHARS = 160
 MAX_ID_CHARS = 120
@@ -407,6 +408,20 @@ def _optional_int(value: object) -> int | None:
         return value
     if isinstance(value, float) and math.isfinite(value):
         return int(value)
+    return None
+
+
+def _optional_timestamp(value: object) -> int | None:
+    parsed = _optional_int(value)
+    if parsed is not None:
+        return parsed
+    if isinstance(value, str) and value.strip():
+        try:
+            from datetime import datetime
+
+            return int(datetime.fromisoformat(value.strip().replace("Z", "+00:00")).timestamp())
+        except (ValueError, OverflowError):
+            return None
     return None
 
 
@@ -832,6 +847,240 @@ def _summarize_repair_requests(df_home: Path) -> dict[str, object]:
     }
 
 
+def _collect_recent_actions(
+    df_home: Path,
+    limit: int = MAX_TIMELINE_ITEMS,
+    attempts_path: Path | None = None,
+) -> list[dict[str, object]]:
+    """Safely build a read-only, sanitized chronological timeline of local lifecycle actions."""
+    timeline: list[dict[str, object]] = []
+
+    # 1. auto-update records
+    au_data, _, _ = _read_json_object(df_home / "auto-update.json")
+    if isinstance(au_data, dict):
+        for raw_proj, entry in au_data.items():
+            if not isinstance(entry, dict):
+                continue
+            project = _safe_str(raw_proj, MAX_ID_CHARS) or "unknown"
+            raw_ts = entry.get("checkedAt")
+            if raw_ts is None:
+                raw_ts = entry.get("timestamp")
+            timestamp = _optional_timestamp(raw_ts)
+            state = _safe_str(entry.get("status"), MAX_SHORT_CHARS) or "unknown"
+
+            raw_reason = entry.get("reason")
+            if isinstance(raw_reason, str) and _FULL_SHA_RE.fullmatch(raw_reason.strip()):
+                detail = f"commit {raw_reason.strip().lower()[:12]}"
+            else:
+                detail = _sanitize_text(raw_reason, max_len=MAX_REASON_CHARS, redact_hex40=True)
+            if not detail:
+                detail = state
+
+            timeline.append(
+                {
+                    "source": "auto_update",
+                    "action": "check",
+                    "status": state,
+                    "target": project,
+                    "timestamp": timestamp,
+                    "detail": detail,
+                    "commit": _short_sha(entry.get("built_head") or entry.get("failed_head")),
+                    "deviceFingerprint": None,
+                }
+            )
+
+    # 2. install-queue records
+    iq_data, _, _ = _read_json_object(df_home / "install-queue.json")
+    if isinstance(iq_data, dict):
+        for raw_key, row in iq_data.items():
+            if not isinstance(row, dict):
+                continue
+            key_device: str | None = None
+            key_bundle: str | None = None
+            if isinstance(raw_key, str) and ":" in raw_key:
+                left, right = raw_key.rsplit(":", 1)
+                key_device = left or None
+                key_bundle = right or None
+
+            bundle = _safe_str(row.get("bundle"), MAX_ID_CHARS) or _safe_str(key_bundle, MAX_ID_CHARS) or "unknown"
+            raw_ts = (
+                row.get("updatedAt")
+                or row.get("installedAt")
+                or row.get("attemptedAt")
+                or row.get("timestamp")
+                or row.get("createdAt")
+            )
+            timestamp = _optional_timestamp(raw_ts)
+            state = _safe_str(row.get("state"), MAX_SHORT_CHARS) or "unknown"
+
+            raw_detail = row.get("detail") or row.get("reason") or row.get("message")
+            detail = _sanitize_text(raw_detail, max_len=MAX_REASON_CHARS, redact_hex40=True)
+            if not detail:
+                detail = "queued" if state == "pending" else state
+
+            device_source = row.get("device") if isinstance(row.get("device"), str) else key_device
+            revision_raw = row.get("revision")
+            revision = (
+                revision_raw.strip().lower()[:8]
+                if isinstance(revision_raw, str) and re.fullmatch(r"[0-9a-fA-F]{8,64}", revision_raw.strip())
+                else None
+            )
+            queue_timestamp = _optional_timestamp(
+                row.get("updatedAt")
+                or row.get("installedAt")
+                or row.get("attemptedAt")
+                or row.get("timestamp")
+                or row.get("createdAt")
+            )
+
+            timeline.append(
+                {
+                    "source": "install_queue",
+                    "action": "install",
+                    "status": state,
+                    "target": bundle,
+                    "timestamp": timestamp,
+                    "detail": detail,
+                    "commit": revision,
+                    "deviceFingerprint": _fingerprint_id(device_source),
+                    "timestamp": queue_timestamp,
+                }
+            )
+
+    # 3. repair-requests records (pending and handled)
+    repair_dir = df_home / "repair-requests"
+    try:
+        st = os.lstat(repair_dir)
+        is_dir = stat.S_ISDIR(st.st_mode)
+    except OSError:
+        is_dir = False
+
+    if is_dir:
+        try:
+            with os.scandir(repair_dir) as scan:
+                entries = list(scan)
+        except OSError:
+            entries = []
+
+        for entry in entries:
+            name = entry.name
+            if not name.endswith(".json"):
+                continue
+            is_handled = name.endswith(".handled.json")
+            req_id = _safe_str(name[:-13] if is_handled else name[:-5], MAX_ID_CHARS) or "unnamed"
+
+            raw, file_status, file_reason = _read_json_object(Path(entry.path))
+            if raw is None or not isinstance(raw, dict):
+                # Malformed file record safely captured with file reason
+                timeline.append(
+                    {
+                        "source": "repair_requests",
+                        "action": "repair_handoff",
+                        "status": "malformed",
+                        "target": req_id,
+                        "timestamp": None,
+                        "detail": file_reason if file_status != "ok" else "invalid_json",
+                        "commit": None,
+                        "deviceFingerprint": None,
+                    }
+                )
+                continue
+
+            target_val = (
+                _safe_str(raw.get("project"), MAX_ID_CHARS)
+                or _safe_str(raw.get("bundleId"), MAX_ID_CHARS)
+                or req_id
+            )
+            raw_ts = (
+                raw.get("handledAt")
+                or raw.get("createdAt")
+                or raw.get("timestamp")
+                or raw.get("updatedAt")
+            )
+            timestamp = _optional_timestamp(raw_ts)
+            state = "handled" if is_handled else "pending"
+
+            raw_detail = raw.get("reason") or raw.get("detail") or raw.get("status")
+            detail = _sanitize_text(raw_detail, max_len=MAX_REASON_CHARS, redact_hex40=True)
+            if not detail:
+                detail = "repair_handled" if is_handled else "pending_repair"
+
+            timeline.append(
+                {
+                    "source": "repair_requests",
+                    "action": "repair_handoff",
+                    "status": state,
+                    "target": target_val,
+                    "timestamp": timestamp,
+                    "detail": detail,
+                    "commit": _short_sha(raw.get("head")),
+                    "deviceFingerprint": _fingerprint_id(raw.get("deviceId")),
+                }
+            )
+
+    # 4. Exact installer attempts: keep outcomes and app identity, never paths or UDIDs.
+    attempts_path = attempts_path or Path.home() / "Library/Logs/Delete Fix/iphone_install_attempts.jsonl"
+    try:
+        st = os.lstat(attempts_path)
+        if stat.S_ISREG(st.st_mode) and st.st_size <= MAX_STATE_FILE_BYTES:
+            raw_lines = attempts_path.read_text(encoding="utf-8").splitlines()[-MAX_TIMELINE_ITEMS:]
+        else:
+            raw_lines = []
+    except (OSError, UnicodeDecodeError):
+        raw_lines = []
+    for line in raw_lines:
+        try:
+            raw = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(raw, dict):
+            continue
+        event = _safe_str(raw.get("event"), MAX_SHORT_CHARS)
+        outcome = _sanitize_text(raw.get("outcome"), max_len=MAX_REASON_CHARS, redact_hex40=True)
+        target = _safe_str(raw.get("bundleId"), MAX_ID_CHARS) or _safe_str(raw.get("app"), MAX_ID_CHARS)
+        if not event or not target:
+            continue
+        timeline.append(
+            {
+                "source": "install_attempt",
+                "action": event,
+                "status": outcome or "unknown",
+                "target": target,
+                "timestamp": _optional_timestamp(raw.get("timestamp")),
+                "detail": _sanitize_text(raw.get("route"), max_len=MAX_REASON_CHARS),
+                "commit": None,
+                "deviceFingerprint": _fingerprint_id(raw.get("targetDeviceUdid")),
+            }
+        )
+
+    max_count = max(0, limit)
+    priority = {"install_attempt": 0, "repair_requests": 1, "install_queue": 2, "auto_update": 3}
+    timeline.sort(
+        key=lambda item: (
+            1 if item["timestamp"] is None else 0,
+            -(item["timestamp"] if isinstance(item["timestamp"], int) else 0),
+            priority.get(str(item["source"]), 4),
+            str(item["target"]),
+        )
+    )
+    if max_count == 0:
+        return []
+    install_events = [item for item in timeline if item["source"] == "install_attempt"]
+    other_events = [item for item in timeline if item["source"] != "install_attempt"]
+    selected_installs = install_events[: max(1, max_count // 2)]
+    remaining = max_count - len(selected_installs)
+    selected_others = other_events[:remaining]
+    return sorted(
+        selected_installs + selected_others,
+        key=lambda item: (
+            1 if item["timestamp"] is None else 0,
+            -(item["timestamp"] if isinstance(item["timestamp"], int) else 0),
+            priority.get(str(item["source"]), 4),
+            str(item["target"]),
+        ),
+    )
+
+
 def collect_status(
     *,
     app_path: Path | None = None,
@@ -847,6 +1096,9 @@ def collect_status(
     auto_update_info = _summarize_auto_update(target_df_home)
     install_queue_info = _summarize_install_queue(target_df_home)
     repair_requests_info = _summarize_repair_requests(target_df_home)
+    recent_actions = _collect_recent_actions(
+        target_df_home,
+    )
 
     issues: list[str] = []
     if app_info["status"] == "missing":
@@ -882,6 +1134,7 @@ def collect_status(
         "autoUpdate": auto_update_info,
         "installQueue": install_queue_info,
         "repairRequests": repair_requests_info,
+        "recentActions": recent_actions,
     }
 
 
