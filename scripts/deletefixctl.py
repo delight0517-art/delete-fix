@@ -10,9 +10,14 @@ application support, preferences, logs, and project data.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
+import math
 import os
 import plistlib
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -23,11 +28,39 @@ from pathlib import Path
 APP_ID = "dev.rogan.deletefix"
 APP_PATH = Path("/Applications/Delete Fix.app")
 APP_EXECUTABLE = APP_PATH / "Contents/MacOS/Delete Fix"
+ROLLBACK_DIR = Path.home() / "Applications"
+DF_HOME = Path.home() / ".deletefix"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = REPO_ROOT / "scripts/build_release.sh"
 STORAGE_GUARD = Path.home() / "bin/storage-guard"
 TRASH = Path.home() / ".Trash"
 BUILD_PEAK_GIB = "4"
+
+STATUS_SCHEMA_VERSION = 1
+MAX_STATUS_ITEMS = 50
+MAX_STATE_FILE_BYTES = 2 * 1024 * 1024
+MAX_REASON_CHARS = 160
+MAX_ID_CHARS = 120
+MAX_SHORT_CHARS = 40
+
+_PATH_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_])~|/(?:Users|home|private|var|tmp|Volumes|Applications|Library|System|opt))(?:/[^\s'\",;)}\]]*)+"
+)
+_UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
+_APPLE_UDID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{16}\b")
+_HEX40_RE = re.compile(r"\b[0-9a-fA-F]{40}\b")
+_KV_SECRET_RE = re.compile(
+    r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|passwd|authorization|credential)\b(\s*[:=]\s*)(\S+)"
+)
+_BEARER_RE = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}")
+_TOKEN_PREFIX_RE = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{16,}|xox[baprs]-[A-Za-z0-9-]{8,})\b"
+)
+_PEM_RE = re.compile(r"-----BEGIN [A-Z0-9 ]+-----.*", re.DOTALL)
+_FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 
 
 class DeleteFixCliError(RuntimeError):
@@ -320,6 +353,542 @@ def prune_build_candidates(yes: bool) -> None:
     print("Trash still uses disk space until you empty it.")
 
 
+def _sanitize_text(
+    value: object,
+    *,
+    max_len: int = MAX_REASON_CHARS,
+    redact_hex40: bool = True,
+) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = value.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    text = _PEM_RE.sub("<redacted-secret>", text)
+    text = _KV_SECRET_RE.sub(r"\1\2<redacted>", text)
+    text = _BEARER_RE.sub(r"\1 <redacted>", text)
+    text = _TOKEN_PREFIX_RE.sub("<redacted-token>", text)
+    text = _PATH_RE.sub("<redacted-path>", text)
+    text = _UUID_RE.sub("<redacted-id>", text)
+    text = _APPLE_UDID_RE.sub("<redacted-id>", text)
+    if redact_hex40:
+        text = _HEX40_RE.sub("<redacted-id>", text)
+    text = " ".join(text.split())
+    if len(text) > max_len:
+        if max_len <= 3:
+            return text[:max_len]
+        return text[: max_len - 3].rstrip() + "..."
+    return text
+
+
+def _safe_str(value: object, max_len: int = MAX_ID_CHARS) -> str | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        text = str(value)
+    elif isinstance(value, str):
+        text = _sanitize_text(value, max_len=max_len, redact_hex40=True)
+    else:
+        return None
+    return text or None
+
+
+def _short_sha(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().lower()
+    if _SHA_RE.fullmatch(cleaned):
+        return cleaned[:12]
+    return None
+
+
+def _optional_int(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return int(value)
+    return None
+
+
+def _fingerprint_id(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:8]
+
+
+def _read_json_object(path: Path) -> tuple[dict[str, object] | None, str, str]:
+    """Safely read a regular JSON object file with size cap and no symlink follow."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None, "missing", "file_not_found"
+    except OSError:
+        return None, "error", "read_error"
+
+    if not stat.S_ISREG(st.st_mode):
+        return None, "error", "non_regular_file"
+    if st.st_size > MAX_STATE_FILE_BYTES:
+        return None, "error", "file_too_large"
+
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None, "error", "read_error"
+
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None, "malformed", "invalid_json"
+
+    if not isinstance(data, dict):
+        return None, "malformed", "invalid_root_type"
+    return data, "ok", "loaded"
+
+
+def _collect_app_status(
+    app_path: Path,
+    rollback_dir: Path,
+) -> dict[str, object]:
+    app_status = "ok"
+    app_reason = "installed"
+    installed = False
+    bundle_id: str | None = None
+    short_version: str | None = None
+    build_version: str | None = None
+    version: str | None = None
+
+    if not app_path.exists():
+        app_status = "missing"
+        app_reason = "not_installed"
+    elif app_path.is_symlink() or not app_path.is_dir():
+        app_status = "malformed"
+        app_reason = "invalid_bundle"
+    else:
+        try:
+            metadata = bundle_metadata(app_path)
+        except DeleteFixCliError:
+            app_status = "malformed"
+            app_reason = "invalid_metadata"
+        else:
+            raw_bundle_id = metadata.get("CFBundleIdentifier")
+            bundle_id = _safe_str(raw_bundle_id, MAX_ID_CHARS)
+            if raw_bundle_id != APP_ID:
+                app_status = "malformed"
+                app_reason = "unexpected_bundle_id"
+            else:
+                installed = True
+                short_version = _safe_str(
+                    metadata.get("CFBundleShortVersionString"), MAX_SHORT_CHARS
+                ) or "unknown"
+                build_version = _safe_str(
+                    metadata.get("CFBundleVersion"), MAX_SHORT_CHARS
+                ) or "unknown"
+                version = f"{short_version}+{build_version}"
+
+    running: bool | None = None
+    pids: list[int] = []
+    try:
+        raw_pids = running_pids()
+    except (DeleteFixCliError, OSError, subprocess.SubprocessError):
+        if app_status == "ok":
+            app_status = "error"
+            app_reason = "process_check_failed"
+    else:
+        pids = sorted({int(pid) for pid in raw_pids if isinstance(pid, int) and not isinstance(pid, bool)})[
+            :MAX_STATUS_ITEMS
+        ]
+        running = bool(pids)
+
+    rollback_count = 0
+    rollback_malformed_count = 0
+    try:
+        if rollback_dir.is_dir():
+            for bundle in sorted(rollback_dir.glob("Delete Fix.rollback-*.app")):
+                if bundle.is_symlink() or not bundle.is_dir():
+                    rollback_malformed_count += 1
+                    continue
+                try:
+                    meta = bundle_metadata(bundle)
+                except DeleteFixCliError:
+                    rollback_malformed_count += 1
+                    continue
+                if meta.get("CFBundleIdentifier") != APP_ID:
+                    rollback_malformed_count += 1
+                    continue
+                rollback_count += 1
+    except OSError:
+        if app_status == "ok":
+            app_status = "error"
+            app_reason = "rollback_check_failed"
+    else:
+        if rollback_malformed_count > 0 and app_status == "ok":
+            app_status = "malformed"
+            app_reason = "malformed_rollback_bundle"
+
+    return {
+        "status": app_status,
+        "reason": app_reason,
+        "installed": installed,
+        "bundleId": bundle_id,
+        "version": version,
+        "shortVersion": short_version,
+        "buildVersion": build_version,
+        "running": running,
+        "runningPids": pids,
+        "rollbackCount": rollback_count,
+        "rollbackMalformedCount": rollback_malformed_count,
+        "userData": "preserved",
+    }
+
+
+def _summarize_auto_update(df_home: Path) -> dict[str, object]:
+    data, status, reason = _read_json_object(df_home / "auto-update.json")
+    if data is None:
+        return {
+            "status": status,
+            "reason": reason,
+            "totalCount": 0,
+            "returnedCount": 0,
+            "malformedCount": 0,
+            "truncated": False,
+            "statusCounts": {},
+            "projects": [],
+        }
+
+    valid_projects: list[dict[str, object]] = []
+    status_counts: dict[str, int] = {}
+    malformed_count = 0
+
+    for raw_name, entry in sorted(data.items(), key=lambda pair: str(pair[0])):
+        project_name = _safe_str(raw_name, MAX_ID_CHARS)
+        if not project_name or not isinstance(entry, dict):
+            malformed_count += 1
+            continue
+        proj_status = _safe_str(entry.get("status"), MAX_SHORT_CHARS) or "unknown"
+        raw_reason = entry.get("reason")
+        if isinstance(raw_reason, str) and _FULL_SHA_RE.fullmatch(raw_reason.strip()):
+            proj_reason = f"commit {raw_reason.strip().lower()[:12]}"
+        else:
+            proj_reason = _sanitize_text(raw_reason, max_len=MAX_REASON_CHARS, redact_hex40=True)
+        if not proj_reason:
+            proj_reason = proj_status
+        status_counts[proj_status] = status_counts.get(proj_status, 0) + 1
+        transient = _optional_int(entry.get("transient"))
+        valid_projects.append(
+            {
+                "project": project_name,
+                "status": proj_status,
+                "reason": proj_reason,
+                "checkedAt": _optional_int(entry.get("checkedAt")),
+                "builtHead": _short_sha(entry.get("built_head")),
+                "failedHead": _short_sha(entry.get("failed_head")),
+                "transientRetries": transient if transient is not None and transient >= 0 else 0,
+            }
+        )
+
+    bounded = valid_projects[:MAX_STATUS_ITEMS]
+    section_status = "malformed" if malformed_count > 0 else "ok"
+    section_reason = "malformed_entries_skipped" if malformed_count > 0 else "loaded"
+    return {
+        "status": section_status,
+        "reason": section_reason,
+        "totalCount": len(valid_projects) + malformed_count,
+        "returnedCount": len(bounded),
+        "malformedCount": malformed_count,
+        "truncated": len(valid_projects) > MAX_STATUS_ITEMS,
+        "statusCounts": dict(sorted(status_counts.items())),
+        "projects": bounded,
+    }
+
+
+def _summarize_install_queue(df_home: Path) -> dict[str, object]:
+    data, status, reason = _read_json_object(df_home / "install-queue.json")
+    if data is None:
+        return {
+            "status": status,
+            "reason": reason,
+            "counts": {
+                "total": 0,
+                "pending": 0,
+                "installed": 0,
+                "blocked": 0,
+                "other": 0,
+                "malformed": 0,
+            },
+            "returnedCount": 0,
+            "truncated": False,
+            "items": [],
+        }
+
+    counts = {
+        "total": 0,
+        "pending": 0,
+        "installed": 0,
+        "blocked": 0,
+        "other": 0,
+        "malformed": 0,
+    }
+    valid_items: list[dict[str, object]] = []
+
+    for raw_key, row in data.items():
+        if not isinstance(row, dict):
+            counts["malformed"] += 1
+            continue
+        key_device: str | None = None
+        key_bundle: str | None = None
+        if isinstance(raw_key, str) and ":" in raw_key:
+            left, right = raw_key.rsplit(":", 1)
+            key_device = left or None
+            key_bundle = right or None
+
+        bundle = _safe_str(row.get("bundle"), MAX_ID_CHARS) or _safe_str(key_bundle, MAX_ID_CHARS)
+        if not bundle:
+            counts["malformed"] += 1
+            continue
+        state = _safe_str(row.get("state"), MAX_SHORT_CHARS) or "unknown"
+        if state in ("pending", "installed", "blocked"):
+            counts[state] += 1
+        else:
+            counts["other"] += 1
+
+        detail = _sanitize_text(row.get("detail"), max_len=MAX_REASON_CHARS, redact_hex40=True)
+        if not detail:
+            detail = "queued" if state == "pending" else state
+
+        device_source = row.get("device") if isinstance(row.get("device"), str) else key_device
+        revision_raw = row.get("revision")
+        revision = (
+            revision_raw.strip().lower()[:8]
+            if isinstance(revision_raw, str) and re.fullmatch(r"[0-9a-fA-F]{8,64}", revision_raw.strip())
+            else None
+        )
+
+        valid_items.append(
+            {
+                "bundle": bundle,
+                "version": _safe_str(row.get("version"), MAX_SHORT_CHARS) or "unknown",
+                "build": _safe_str(row.get("build"), MAX_SHORT_CHARS) or "unknown",
+                "state": state,
+                "reason": detail,
+                "deviceFingerprint": _fingerprint_id(device_source),
+                "revision": revision,
+            }
+        )
+
+    counts["total"] = (
+        counts["pending"]
+        + counts["installed"]
+        + counts["blocked"]
+        + counts["other"]
+        + counts["malformed"]
+    )
+
+    state_priority = {"pending": 0, "blocked": 1, "other": 2, "installed": 3}
+    valid_items.sort(
+        key=lambda item: (
+            state_priority.get(str(item["state"]), 2),
+            str(item["bundle"]),
+            str(item["deviceFingerprint"] or ""),
+        )
+    )
+    bounded = valid_items[:MAX_STATUS_ITEMS]
+    section_status = "malformed" if counts["malformed"] > 0 else "ok"
+    section_reason = "malformed_entries_skipped" if counts["malformed"] > 0 else "loaded"
+    return {
+        "status": section_status,
+        "reason": section_reason,
+        "counts": counts,
+        "returnedCount": len(bounded),
+        "truncated": len(valid_items) > MAX_STATUS_ITEMS,
+        "items": bounded,
+    }
+
+
+def _summarize_repair_requests(df_home: Path) -> dict[str, object]:
+    repair_dir = df_home / "repair-requests"
+    try:
+        st = os.lstat(repair_dir)
+    except FileNotFoundError:
+        return {
+            "status": "missing",
+            "reason": "directory_not_found",
+            "pendingCount": 0,
+            "handledCount": 0,
+            "malformedCount": 0,
+            "returnedCount": 0,
+            "truncated": False,
+            "items": [],
+        }
+    except OSError:
+        return {
+            "status": "error",
+            "reason": "read_error",
+            "pendingCount": 0,
+            "handledCount": 0,
+            "malformedCount": 0,
+            "returnedCount": 0,
+            "truncated": False,
+            "items": [],
+        }
+
+    if not stat.S_ISDIR(st.st_mode):
+        return {
+            "status": "malformed",
+            "reason": "not_a_directory",
+            "pendingCount": 0,
+            "handledCount": 0,
+            "malformedCount": 0,
+            "returnedCount": 0,
+            "truncated": False,
+            "items": [],
+        }
+
+    pending_count = 0
+    handled_count = 0
+    malformed_count = 0
+    items: list[dict[str, object]] = []
+
+    try:
+        with os.scandir(repair_dir) as scan:
+            entries = list(scan)
+    except OSError:
+        return {
+            "status": "error",
+            "reason": "read_error",
+            "pendingCount": 0,
+            "handledCount": 0,
+            "malformedCount": 0,
+            "returnedCount": 0,
+            "truncated": False,
+            "items": [],
+        }
+
+    for entry in entries:
+        name = entry.name
+        if not name.endswith(".json"):
+            continue
+        if name.endswith(".handled.json"):
+            handled_count += 1
+            continue
+
+        pending_count += 1
+        req_id = _safe_str(name[:-5], MAX_ID_CHARS) or "unnamed"
+        raw, file_status, file_reason = _read_json_object(Path(entry.path))
+        if raw is None:
+            malformed_count += 1
+            items.append(
+                {
+                    "id": req_id,
+                    "status": "malformed",
+                    "reason": file_reason if file_status != "ok" else "invalid_json",
+                    "project": None,
+                    "bundleId": None,
+                    "head": None,
+                    "engine": None,
+                    "nativeIos": None,
+                    "createdAt": None,
+                    "deviceFingerprint": None,
+                }
+            )
+            continue
+
+        items.append(
+            {
+                "id": req_id,
+                "status": "pending",
+                "reason": "pending_repair",
+                "project": _safe_str(raw.get("project"), MAX_ID_CHARS),
+                "bundleId": _safe_str(raw.get("bundleId"), MAX_ID_CHARS),
+                "head": _short_sha(raw.get("head")),
+                "engine": _safe_str(raw.get("engine"), MAX_SHORT_CHARS),
+                "nativeIos": raw.get("nativeIos") if isinstance(raw.get("nativeIos"), bool) else None,
+                "createdAt": _optional_int(raw.get("createdAt")),
+                "deviceFingerprint": _fingerprint_id(raw.get("deviceId")),
+            }
+        )
+
+    items.sort(
+        key=lambda item: (
+            0 if item["status"] == "pending" else 1,
+            -(item["createdAt"] if isinstance(item["createdAt"], int) else 0),
+            str(item["id"]),
+        )
+    )
+    bounded = items[:MAX_STATUS_ITEMS]
+    section_status = "malformed" if malformed_count > 0 else "ok"
+    section_reason = "malformed_request_files" if malformed_count > 0 else "loaded"
+    return {
+        "status": section_status,
+        "reason": section_reason,
+        "pendingCount": pending_count,
+        "handledCount": handled_count,
+        "malformedCount": malformed_count,
+        "returnedCount": len(bounded),
+        "truncated": len(items) > MAX_STATUS_ITEMS,
+        "items": bounded,
+    }
+
+
+def collect_status(
+    *,
+    app_path: Path | None = None,
+    rollback_dir: Path | None = None,
+    df_home: Path | None = None,
+    now: int | None = None,
+) -> dict[str, object]:
+    target_app = APP_PATH if app_path is None else app_path
+    target_rollbacks = ROLLBACK_DIR if rollback_dir is None else rollback_dir
+    target_df_home = DF_HOME if df_home is None else df_home
+
+    app_info = _collect_app_status(target_app, target_rollbacks)
+    auto_update_info = _summarize_auto_update(target_df_home)
+    install_queue_info = _summarize_install_queue(target_df_home)
+    repair_requests_info = _summarize_repair_requests(target_df_home)
+
+    issues: list[str] = []
+    if app_info["status"] == "missing":
+        issues.append("app_not_installed")
+    elif app_info["status"] in ("malformed", "error"):
+        issues.append(f"app_{app_info['reason']}")
+
+    if auto_update_info["status"] in ("malformed", "error"):
+        issues.append(f"auto_update_{auto_update_info['reason']}")
+    if install_queue_info["status"] in ("malformed", "error"):
+        issues.append(f"install_queue_{install_queue_info['reason']}")
+    if repair_requests_info["status"] in ("malformed", "error"):
+        issues.append(f"repair_requests_{repair_requests_info['reason']}")
+
+    if not issues:
+        overall_status = "ok"
+        overall_reason = "ok"
+    elif len(issues) == 1:
+        overall_status = "degraded"
+        overall_reason = issues[0]
+    else:
+        overall_status = "degraded"
+        overall_reason = "multiple_issues"
+
+    return {
+        "schemaVersion": STATUS_SCHEMA_VERSION,
+        "status": overall_status,
+        "reason": overall_reason,
+        "issues": issues,
+        "generatedAt": int(time.time()) if now is None else int(now),
+        "readOnly": True,
+        "app": app_info,
+        "autoUpdate": auto_update_info,
+        "installQueue": install_queue_info,
+        "repairRequests": repair_requests_info,
+    }
+
+
+def show_status_json() -> None:
+    print(json.dumps(collect_status(), indent=2, ensure_ascii=False))
+
+
 def show_status() -> None:
     if not APP_PATH.exists():
         print(f"installed=false path={APP_PATH}")
@@ -344,7 +913,16 @@ def build_parser() -> argparse.ArgumentParser:
         description="Safely quit, rebuild, update, inspect, or uninstall Delete Fix on macOS.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
-    subparsers.add_parser("status", help="Read installed version, running state, and rollback count")
+    status_parser = subparsers.add_parser(
+        "status",
+        help="Read installed version, running state, rollback count, and optional JSON API summary",
+    )
+    status_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Emit read-only machine-readable JSON status (schema v1)",
+    )
 
     quit_parser = subparsers.add_parser("quit", help="Request a normal quit and wait; never force-kills")
     quit_parser.add_argument("--timeout", type=float, default=30.0, help="Quit wait in seconds (default: 30)")
@@ -369,7 +947,10 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.command == "status":
-            show_status()
+            if args.as_json:
+                show_status_json()
+            else:
+                show_status()
         elif args.command == "quit":
             quit_app(args.timeout)
         elif args.command == "rebuild":
