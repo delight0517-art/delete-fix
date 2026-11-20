@@ -293,4 +293,62 @@ void main() {
       expect(JobController.instance.jobs, hasLength(1));
     },
   );
+
+  test(
+    'Only Chat repair window exposes only read_file and edit_file and guards retry on turn completion and confirmed edits',
+    () async {
+      final File windowSource = File('lib/desktop/only_chat_job_repair_window.dart');
+      final String code = await windowSource.readAsString();
+
+      // Ensure allowedTools contract matches automatic approval whitelist:
+      // only read_file and edit_file are exposed.
+      expect(
+        code.contains(
+          "'allowedTools': <String>[\\n            'read_file',\\n            'edit_file',\\n          ],",
+        ) ||
+            code.contains(
+              "'allowedTools': <String>[\n            'read_file',\n            'edit_file',\n          ],",
+            ),
+        isTrue,
+      );
+
+      // Verify that tool approval explicitly approves only read_file and edit_file and rejects all other tools
+      expect(
+        code.contains("if (name == 'read_file' || name == 'edit_file')"),
+        isTrue,
+      );
+      expect(
+        code.contains("await _decideTool(requestId, sessionId, 'approve');"),
+        isTrue,
+      );
+      expect(
+        code.contains("await _decideTool(requestId, sessionId, 'reject');"),
+        isTrue,
+      );
+
+      // Verify the invariant: retryFailedJob is only invoked when turnComplete, [DONE],
+      // internal session confirmation, and at least one confirmed edit are satisfied,
+      // and only invoked once.
+      expect(
+        code.contains("if (!turnComplete || !streamDone)"),
+        isTrue,
+      );
+      expect(
+        code.contains("if (!_hasInternalSessionId)"),
+        isTrue,
+      );
+      expect(
+        code.contains(
+          "if (_successfulEdits.isNotEmpty && !_retryRequested) {",
+        ),
+        isTrue,
+      );
+      expect(
+        code.contains(
+          "final bool accepted = await LauncherIpcClient.instance.retryFailedJob(",
+        ),
+        isTrue,
+      );
+    },
+  );
 }

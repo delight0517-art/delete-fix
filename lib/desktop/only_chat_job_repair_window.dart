@@ -191,9 +191,6 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
           'allowedTools': <String>[
             'read_file',
             'edit_file',
-            'write_file',
-            'list_dir',
-            'search_files',
           ],
         });
       final http.StreamedResponse response = await client
