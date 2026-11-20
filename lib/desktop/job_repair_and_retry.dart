@@ -46,23 +46,23 @@ abstract final class JobRepairAndRetry {
     return rebound;
   }
 
-  static Future<void> run(
+  static Future<bool> run(
     Job job, {
     required Future<void> Function(JobRetrySpec retry, String projectRoot)
     openOnlyChatRepair,
   }) async {
-    if (job.status != JobStatus.failed) return;
+    if (job.status != JobStatus.failed) return false;
     final JobRetrySpec? retry = job.retrySpec;
     if (retry == null || !JobRetryHub.hasHandler) {
       job.appendLine('▌ 자동 다운로드를 시작할 수 없어요: 이 작업에 안전한 재시도 경로가 없습니다.');
-      return;
+      return false;
     }
     if (retry.kind == JobRetryKind.installFromPath) {
       job.appendLine(
         '▌ 이 작업은 기존 설치 파일을 다시 설치하는 경로라 소스 자동 복구를 사용할 수 없습니다. '
         '최신 소스 빌드 작업을 선택해 주세요.',
       );
-      return;
+      return false;
     }
     final ProjectStore projectStore = ProjectStore.instance;
     final JobRetrySpec? latestRetry = await prepareLatestSourceRetry(
@@ -77,7 +77,7 @@ abstract final class JobRepairAndRetry {
         '▌ 최신 등록 소스를 하나로 확인하지 못해 자동 복구를 적용하지 않았어요. '
         '원래 소스에는 변경하지 않았습니다.',
       );
-      return;
+      return false;
     }
     final String projectRoot = latestRetry.projectRoot;
     final DiagnosticReport diagnostics = DiagnosticClassifier.analyze(
@@ -98,7 +98,7 @@ abstract final class JobRepairAndRetry {
       job.appendLine(
         '▌ 치명적 오류로 분류되어 자동 다운로드/설치를 멈췄어요: ${critical.first.titleKo}',
       );
-      return;
+      return false;
     }
     final SelfHealJobPlan plan = await SelfHealOrchestrator.planJobRemediations(
       logText: job.log.join('\n'),
@@ -112,7 +112,7 @@ abstract final class JobRepairAndRetry {
     );
     if (requiresUserAction) {
       job.appendLine('▌ 사용자 확인이 필요한 오류입니다. 자동 다운로드/설치는 시작하지 않습니다.');
-      return;
+      return false;
     }
 
     // Keep both former repair entry points in this visible, user-editable
@@ -120,5 +120,6 @@ abstract final class JobRepairAndRetry {
     // silently bypass the Only Chat progress window.
     job.appendLine('▌ Only Chat 대화형 복구를 엽니다. 수정이 실제 적용된 경우에만 안전 빌드·설치를 요청합니다.');
     await openOnlyChatRepair(latestRetry, projectRoot);
+    return true;
   }
 }
