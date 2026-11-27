@@ -21,12 +21,36 @@ class OnlyChatJobRepairWindow extends StatefulWidget {
       _OnlyChatJobRepairWindowState();
 }
 
-class _OnlyChatRepairMessage {
-  const _OnlyChatRepairMessage(this.role, this.text, {this.details});
+@visibleForTesting
+class OnlyChatRepairMessage {
+  const OnlyChatRepairMessage(this.role, this.text, {this.details});
 
   final String role;
   final String text;
   final String? details;
+}
+
+@visibleForTesting
+int appendOnlyChatAssistantDelta(
+  List<OnlyChatRepairMessage> messages,
+  int? assistantIndex,
+  String delta,
+) {
+  if (delta.isEmpty) return assistantIndex ?? -1;
+  if (assistantIndex != null &&
+      assistantIndex >= 0 &&
+      assistantIndex < messages.length &&
+      messages[assistantIndex].role == 'assistant') {
+    final OnlyChatRepairMessage current = messages[assistantIndex];
+    messages[assistantIndex] = OnlyChatRepairMessage(
+      'assistant',
+      '${current.text}$delta',
+      details: current.details,
+    );
+    return assistantIndex;
+  }
+  messages.add(OnlyChatRepairMessage('assistant', delta));
+  return messages.length - 1;
 }
 
 class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
@@ -45,7 +69,7 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
 
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
-  final List<_OnlyChatRepairMessage> _messages = <_OnlyChatRepairMessage>[];
+  final List<OnlyChatRepairMessage> _messages = <OnlyChatRepairMessage>[];
   final Set<String> _successfulEdits = <String>{};
   http.Client? _activeClient;
   String _sessionId = 'session_${DateTime.now().microsecondsSinceEpoch}';
@@ -74,7 +98,7 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
 
   void _addMessage(String role, String text, {String? details}) {
     if (!mounted || text.trim().isEmpty) return;
-    setState(() => _messages.add(_OnlyChatRepairMessage(role, text.trim(), details: details)));
+    setState(() => _messages.add(OnlyChatRepairMessage(role, text.trim(), details: details)));
     _persistJournal();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
@@ -86,7 +110,7 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
     buffer.writeln('# Only Chat · ${widget.spec.jobTitle}');
     buffer.writeln('작업공간: ${widget.spec.projectRoot}');
     buffer.writeln('작업 상태: $_status\n---');
-    for (final _OnlyChatRepairMessage msg in _messages) {
+    for (final OnlyChatRepairMessage msg in _messages) {
       final String prefix = msg.role == 'user'
           ? '🧑 User'
           : msg.role == 'progress'
@@ -169,8 +193,7 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
       _status = 'Only Chat 응답 중…';
     });
     _addMessage('user', text);
-    final int assistantIndex = _messages.length;
-    _addMessage('assistant', '');
+    int? assistantIndex;
     final http.Client client = http.Client();
     _activeClient = client;
     bool streamDone = false;
@@ -231,15 +254,15 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
             if (mounted) setState(() => _status = 'Only Chat 응답 중 · $model');
           case 'message_delta':
             final String? delta = decoded['delta'] as String?;
-            if (delta != null && mounted) {
+            if (delta != null && delta.isNotEmpty && mounted) {
               setState(() {
-                final _OnlyChatRepairMessage current =
-                    _messages[assistantIndex];
-                _messages[assistantIndex] = _OnlyChatRepairMessage(
-                  'assistant',
-                  '${current.text}$delta',
+                assistantIndex = appendOnlyChatAssistantDelta(
+                  _messages,
+                  assistantIndex,
+                  delta,
                 );
               });
+              _persistJournal();
             }
           case 'tool_start':
             final Map<String, dynamic>? call =
@@ -328,11 +351,25 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
         );
       }
       if (mounted) setState(() => _status = '응답 완료 · 아래 입력창에서 계속 대화할 수 있습니다.');
-    } catch (error) {
-      _addMessage('progress', '실패: $error');
+    } catch (error, stackTrace) {
       if (mounted) {
         setState(() => _status = '요청이 실패했습니다 · 같은 요청을 자동 반복하지 않았습니다.');
       }
+      _addMessage('progress', '실패: $error');
+      _persistJournal('$error\n$stackTrace');
+      unawaited(
+        OnlyChatRepairJournal.recordDebugBacklogFailure(
+          sessionId: _sessionId,
+          jobTitle: widget.spec.jobTitle,
+          projectRoot: widget.spec.projectRoot,
+          error: '$error',
+          stackTrace: '$stackTrace',
+        ),
+      );
+      _addMessage(
+        'progress',
+        '📝 디버깅 대기열(~/.deletefix/debug_backlog.json)에 자동 등록되었습니다.',
+      );
     } finally {
       client.close();
       if (identical(_activeClient, client)) _activeClient = null;
@@ -497,7 +534,7 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               itemCount: _messages.length,
               itemBuilder: (BuildContext context, int index) {
-                final _OnlyChatRepairMessage message = _messages[index];
+                final OnlyChatRepairMessage message = _messages[index];
                 if (message.text.isEmpty) {
                   return const Padding(
                     padding: EdgeInsets.symmetric(vertical: 10),

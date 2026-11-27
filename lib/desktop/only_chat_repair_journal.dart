@@ -92,4 +92,82 @@ abstract final class OnlyChatRepairJournal {
       await mdFile.writeAsString(md.toString(), flush: true);
     } catch (_) {}
   }
+
+  /// 요청 실패가 발생하면 디버깅 대기열(`~/.deletefix/debug_backlog.json` 및
+  /// `~/Library/Logs/Delete Fix/debug_backlog.md`)에 자동 등록한다.
+  static Future<File?> recordDebugBacklogFailure({
+    required String sessionId,
+    required String jobTitle,
+    required String projectRoot,
+    required String error,
+    String? stackTrace,
+    Directory? backlogDirOverride,
+    Directory? logsDirOverride,
+  }) async {
+    try {
+      final String home = Platform.environment['HOME'] ?? '';
+      final Directory backlogDir =
+          backlogDirOverride ?? Directory('$home/.deletefix');
+      if (!backlogDir.existsSync()) {
+        backlogDir.createSync(recursive: true);
+      }
+      final Directory logsDir =
+          logsDirOverride ?? Directory('$home/Library/Logs/Delete Fix');
+      if (!logsDir.existsSync()) {
+        logsDir.createSync(recursive: true);
+      }
+
+      final String safeId =
+          sessionId.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final String reportPath =
+          '${logsDir.path}/only_chat_repairs/repair_$safeId.md';
+      final DateTime now = DateTime.now();
+      final String clippedTrace = stackTrace == null
+          ? ''
+          : (stackTrace.length > 1500
+              ? stackTrace.substring(0, 1500)
+              : stackTrace);
+
+      final File jsonFile = File('${backlogDir.path}/debug_backlog.json');
+      List<dynamic> entries = <dynamic>[];
+      if (jsonFile.existsSync()) {
+        try {
+          final Object? parsed = jsonDecode(await jsonFile.readAsString());
+          if (parsed is List<dynamic>) {
+            entries = List<dynamic>.from(parsed);
+          }
+        } catch (_) {}
+      }
+
+      entries.add(<String, dynamic>{
+        'id': 'dbg_${now.microsecondsSinceEpoch}',
+        'recordedAt': now.toIso8601String(),
+        'source': 'delete_fix_only_chat_repair',
+        'status': 'pending_debug',
+        'sessionId': sessionId,
+        'jobTitle': jobTitle,
+        'projectRoot': projectRoot,
+        'error': error,
+        'stackTrace': clippedTrace,
+        'repairReportPath': reportPath,
+      });
+      if (entries.length > 100) {
+        entries = entries.sublist(entries.length - 100);
+      }
+      await jsonFile.writeAsString(
+        const JsonEncoder.withIndent('  ').convert(entries),
+        flush: true,
+      );
+
+      final File mdFile = File('${logsDir.path}/debug_backlog.md');
+      final String singleLineError =
+          error.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final String line =
+          '- [ ] ${now.toIso8601String()} | $jobTitle | $projectRoot | $singleLineError | report: $reportPath\n';
+      await mdFile.writeAsString(line, mode: FileMode.append, flush: true);
+      return jsonFile;
+    } catch (_) {
+      return null;
+    }
+  }
 }
