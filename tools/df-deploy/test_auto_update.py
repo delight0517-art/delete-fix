@@ -194,6 +194,63 @@ class AutoUpdateTests(unittest.TestCase):
         self.assertEqual(saved['err_app']['status'], 'waiting')
         self.assertIn('installed apps', saved['err_app']['reason'])
 
+    def test_failed_or_interrupted_log_does_not_mark_up_to_date(self):
+        d = self.repo()
+        _, head_time = au.head_info(d)
+        p = self.proj(d)
+        tmp_df = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp_df, True)
+        logs = tmp_df / 'logs'
+        logs.mkdir()
+        log_file = logs / 't-log-20261122T000000.log'
+        log_file.write_text('Running Xcode build...\nValueError: Changed binary needs a newer version/build\n')
+        os.utime(log_file, (head_time + 100, head_time + 100))
+
+        with mock.patch.object(au, 'LOGS', logs), \
+             mock.patch.object(au, 'QUEUE', tmp_df / 'install-queue.json'):
+            self.assertEqual(au.reference_time('t-log', 'b.nonexistent'), 0)
+            self.assertEqual(au.decide('t-log', p, {})[0], 'build')
+
+            log_file.write_text('App installed:\n✓ 설치 readback 확인: b.nonexistent 1.0+1\n')
+            os.utime(log_file, (head_time + 200, head_time + 200))
+            self.assertGreater(au.reference_time('t-log', 'b.nonexistent'), head_time)
+            self.assertEqual(au.decide('t-log', p, {}), ('skip', 'up to date'))
+
+    def test_uncommitted_edit_older_than_quiet_triggers_build_for_built_head(self):
+        d = self.repo()
+        head, head_time = au.head_info(d)
+        f = Path(d, 'f.txt')
+        f.write_text('edited')
+        old_enough = time.time() - (au.QUIET_SECONDS + 30)
+        os.utime(f, (old_enough, old_enough))
+        entry = {'built_head': head, 'built_at': int(old_enough - 60)}
+        a, r = au.decide('t-dirty-built', self.proj(d), entry)
+        self.assertEqual((a, r), ('build', head))
+
+    def test_uncommitted_fix_after_failed_head_retries_build(self):
+        d = self.repo()
+        head, _ = au.head_info(d)
+        f = Path(d, 'f.txt')
+        f.write_text('fixed')
+        old_enough = time.time() - (au.QUIET_SECONDS + 30)
+        os.utime(f, (old_enough, old_enough))
+        entry = {'failed_head': head, 'failed_at': int(old_enough - 60)}
+        a, r = au.decide('t-dirty-retry', self.proj(d), entry)
+        self.assertEqual((a, r), ('build', head))
+
+    def test_nested_build_byproducts_do_not_trigger_rebuild(self):
+        d = self.repo()
+        head, _ = au.head_info(d)
+        target_bin = Path(d, 'crates/core/target/debug/core')
+        target_bin.parent.mkdir(parents=True, exist_ok=True)
+        target_bin.write_text('bin')
+        pycache = Path(d, 'tools/bridge/__pycache__/mod.cpython-314.pyc')
+        pycache.parent.mkdir(parents=True, exist_ok=True)
+        pycache.write_text('pyc')
+        entry = {'built_head': head, 'built_at': int(time.time() - 120)}
+        self.assertEqual(au.latest_dirty_mtime(d), 0.0)
+        self.assertEqual(au.decide('t-byproduct', self.proj(d), entry), ('skip', 'up to date'))
+
 
 if __name__ == '__main__':
     unittest.main()

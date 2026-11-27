@@ -22,7 +22,7 @@ STATE = DF / 'auto-update.json'
 QUEUE = DF / 'install-queue.json'
 LOGS = DF / 'logs'
 REPAIR_DIR = DF / 'repair-requests'
-QUIET_SECONDS = 15 * 60
+QUIET_SECONDS = 60
 BUILD_TIMEOUT = 45 * 60
 DF_DEPLOY = HOME / '.local/bin/df-deploy'
 
@@ -40,19 +40,41 @@ def tracked_dirty(root):
     return [l for l in _git(root, 'status', '--porcelain').stdout.splitlines() if l and not l.startswith('??')]
 
 
+IGNORED_DIRTY_PREFIXES = ('.deletefix/', 'build/', '.dart_tool/', '.build/')
+IGNORED_DIRTY_DIRS = {'target', '__pycache__', '.dart_tool', '.build', '.deletefix', 'build'}
+
+
+def _is_ignored_dirty(rel):
+    """True for build/cache/agent-runtime byproducts that should not block or retrigger auto-update."""
+    if any(rel.startswith(prefix) for prefix in IGNORED_DIRTY_PREFIXES):
+        return True
+    if rel.endswith('.pyc'):
+        return True
+    return any(part in IGNORED_DIRTY_DIRS for part in Path(rel).parts)
+
+
+def latest_dirty_mtime(root):
+    """Return max mtime of non-ignored modified/untracked files, or 0 if clean."""
+    best = 0.0
+    for line in _git(root, 'status', '--porcelain', '-uall').stdout.splitlines():
+        rel = line[3:].split(' -> ')[-1].strip('"')
+        if _is_ignored_dirty(rel):
+            continue
+        path = Path(root) / rel
+        try:
+            best = max(best, path.stat().st_mtime)
+        except OSError:
+            continue
+    return best
+
+
 def recently_edited(root, now=None, quiet=QUIET_SECONDS):
     """True when a non-ignored changed file was touched within `quiet` seconds."""
     now = now or time.time()
     if (Path(root) / '.git/index.lock').exists():
         return True
-    for line in _git(root, 'status', '--porcelain', '-uall').stdout.splitlines():
-        path = Path(root) / line[3:].split(' -> ')[-1].strip('"')
-        try:
-            if now - path.stat().st_mtime < quiet:
-                return True
-        except OSError:
-            continue
-    return False
+    dirty_mtime = latest_dirty_mtime(root)
+    return dirty_mtime > 0 and (now - dirty_mtime) < quiet
 
 
 def build_running(name):
@@ -61,17 +83,43 @@ def build_running(name):
     return any('pgrep' not in l for l in out.splitlines())
 
 
+SUCCESS_LOG_MARKERS = ('✓ 설치 readback 확인:', 'App installed:')
+
+
+def _log_succeeded(path):
+    """True when the tail of a deploy log contains an install-success marker."""
+    try:
+        with open(path, 'rb') as fp:
+            fp.seek(0, os.SEEK_END)
+            fp.seek(max(0, fp.tell() - 8192))
+            tail = fp.read().decode('utf-8', errors='replace')
+    except OSError:
+        return False
+    return any(marker in tail for marker in SUCCESS_LOG_MARKERS)
+
+
 def reference_time(name, bundle):
     """Last known successful build time when no state exists yet."""
     best = 0
     try:
         for f in LOGS.glob(f'{name}-*.log'):
-            best = max(best, f.stat().st_mtime)
-        for row in json.loads(QUEUE.read_text()).values():
+            try:
+                if _log_succeeded(f):
+                    best = max(best, f.stat().st_mtime)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    try:
+        rows = json.loads(QUEUE.read_text()).values()
+    except (OSError, ValueError):
+        rows = ()
+    for row in rows:
+        try:
             if row.get('bundle') == bundle and row.get('state') == 'installed':
                 best = max(best, Path(row['app']).stat().st_mtime)
-    except (OSError, ValueError, KeyError):
-        pass
+        except (OSError, KeyError, TypeError):
+            continue
     return best
 
 
@@ -146,10 +194,13 @@ def save_state(state):
     os.replace(tmp, STATE)
 
 
-def is_stale(entry, head, head_time, ref_time):
+def is_stale(entry, head, head_time, ref_time, dirty_mtime=0):
     if entry.get('built_head'):
-        return entry['built_head'] != head
-    return head_time > ref_time
+        if entry['built_head'] != head:
+            return True
+        last_built = max(entry.get('built_at', 0), ref_time)
+        return dirty_mtime > last_built
+    return max(head_time, dirty_mtime) > ref_time
 
 
 def decide(name, project, entry, now=None, installed_cache=None):
@@ -165,9 +216,12 @@ def decide(name, project, entry, now=None, installed_cache=None):
     head, head_time = head_info(root)
     if not head:
         return 'skip', 'no git history'
-    if not is_stale(entry, head, head_time, reference_time(name, bundle_id)):
+    dirty_mtime = latest_dirty_mtime(root)
+    ref_time = reference_time(name, bundle_id)
+    if not is_stale(entry, head, head_time, ref_time, dirty_mtime=dirty_mtime):
         return 'skip', 'up to date'
-    if entry.get('failed_head') == head:
+    failed_at = entry.get('failed_at', entry.get('checkedAt', 0))
+    if entry.get('failed_head') == head and dirty_mtime <= failed_at:
         return 'failed-known', 'already failed for this commit; waiting for a new commit'
     device_id = project['deviceId']
     if not device_connected(device_id):
@@ -184,9 +238,6 @@ def decide(name, project, entry, now=None, installed_cache=None):
         return 'skip', f'not installed on iPhone ({bundle_id})'
     if build_running(name) or recently_edited(root, now):
         return 'waiting', 'project is being edited/built right now'
-    dirty = tracked_dirty(root)
-    if dirty:
-        return 'waiting', f'{len(dirty)} uncommitted tracked change(s); committed source only'
     return 'build', head
 
 
@@ -242,7 +293,9 @@ def run_once(log=print):
         # exit 75 = queued as pending (phone not reachable): not a build failure.
         if rc in (0, 75):
             entry['built_head'] = head
+            entry['built_at'] = int(time.time())
             entry.pop('failed_head', None)
+            entry.pop('failed_at', None)
             entry.pop('transient', None)
             entry['status'] = 'built' if rc == 0 else 'built-pending-install'
             log(f'auto-update {name}: {entry["status"]}')
@@ -258,6 +311,7 @@ def run_once(log=print):
             log(f'auto-update {name}: {entry["reason"]}')
         else:
             entry['failed_head'] = head
+            entry['failed_at'] = int(time.time())
             entry['status'] = 'failed'
             req = write_repair_request(name, project, head, build_log)
             log(f'auto-update {name}: FAILED rc={rc}; OnlyChat repair request {req}')
