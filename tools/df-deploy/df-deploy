@@ -305,6 +305,20 @@ cmd_run() {
   ( "$script" 2>&1 ) | tee "$log"
   local rc=${PIPESTATUS[0]}
   set -e
+  if (( rc != 0 )) && grep -q "Changed binary needs a newer version/build" "$log" && [[ "${DELETEFIX_AUTO_BUMP_RETRIED:-0}" != "1" ]]; then
+    local root_path
+    root_path=$(_jq_or_python ".projects[\"$name\"].rootPath" < "$DF_MANIFEST" 2>/dev/null || true)
+    if [[ -n "$root_path" && -d "$root_path" ]]; then
+      local bump_out=""
+      if bump_out=$(python3 "$(dirname "$(realpath "$0")")/auto_bump_version.py" --project-root "$root_path" 2>/dev/null); then
+        _say "↻ 버전 가드 자동 해결: 빌드 번호 +1 증가 후 1회 재빌드·설치합니다 ($bump_out)."
+        set +e
+        ( DELETEFIX_AUTO_BUMP_RETRIED=1 "$script" 2>&1 ) | tee -a "$log"
+        rc=${PIPESTATUS[0]}
+        set -e
+      fi
+    fi
+  fi
   if (( rc == 0 )); then
     _say "✓ 완료 · $name (exit 0)"
   else
@@ -690,6 +704,7 @@ case "$cmd" in
   logs)   cmd_logs "$@" ;;
   install-app) cmd_install_app "$@" ;;
   install-queue) exec python3 "$(dirname "$(realpath "$0")")/install_queue.py" "$@" ;;
+  clean-byproducts) exec python3 "$(dirname "$(realpath "$0")")/byproduct_cleaner.py" "$@" ;;
   rm)     cmd_rm "$@" ;;
   doctor) cmd_doctor "$@" ;;
   ""|-h|--help|help)
@@ -705,6 +720,7 @@ USAGE
   df-deploy rm <name>
   df-deploy doctor
   df-deploy install-app --app /path/App.app --bundle com.example.app --device DEVICE_UDID
+  df-deploy clean-byproducts [--days 3] [--dry-run] [--force]
 
 FILES
   ~/.deletefix/projects.json       manifest

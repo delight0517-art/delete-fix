@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -10,6 +12,43 @@ import 'job_retry.dart';
 import 'jobs.dart';
 import 'only_chat_failure_diagnostic.dart';
 import 'only_chat_job_repair_launcher.dart';
+
+/// Looks up the `df-deploy` manifest project key whose `rootPath` matches [projectRoot].
+@visibleForTesting
+String? findDfDeployProjectNameForRoot(
+  String projectRoot, {
+  String? manifestPath,
+}) {
+  final String normalizedTarget = _normalizeDirPath(projectRoot);
+  if (normalizedTarget.isEmpty) return null;
+  final String home = Platform.environment['HOME'] ?? '';
+  final String resolvedManifest = manifestPath ?? '$home/.deletefix/projects.json';
+  final File file = File(resolvedManifest);
+  if (!file.existsSync()) return null;
+  try {
+    final Object? decoded = jsonDecode(file.readAsStringSync());
+    if (decoded is! Map<String, dynamic>) return null;
+    final Object? projects = decoded['projects'];
+    if (projects is! Map<String, dynamic>) return null;
+    for (final MapEntry<String, dynamic> entry in projects.entries) {
+      final Object? meta = entry.value;
+      if (meta is! Map<String, dynamic>) continue;
+      final String? root = meta['rootPath'] as String?;
+      if (root != null && _normalizeDirPath(root) == normalizedTarget) {
+        return entry.key;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+String _normalizeDirPath(String raw) {
+  String p = raw.trim();
+  while (p.length > 1 && p.endsWith('/')) {
+    p = p.substring(0, p.length - 1);
+  }
+  return p;
+}
 
 /// When a job fails, optionally re-run the same pipeline or trigger Only Chat AI fix
 /// without the user pressing **다시 시도**.
@@ -67,6 +106,91 @@ class JobAutoRetry {
         '로그의 실제 오류 원인을 확인한 뒤 필요한 복구 경로를 선택하세요.',
       );
       return;
+    }
+
+    final bool dirtySourceBlocked =
+        failureLogLooksLikeProjectInstallBlockedByDirtySource(logText);
+    if (dirtySourceBlocked) {
+      final String? dfProject = findDfDeployProjectNameForRoot(spec.projectRoot);
+      if (dfProject != null) {
+        final String home = Platform.environment['HOME'] ?? '';
+        final String dfDeployBin = '$home/.local/bin/df-deploy';
+        if (File(dfDeployBin).existsSync()) {
+          final int next = prior + 1;
+          _attemptsByLedgerKey[ledgerKey] = next;
+          job.autoRetryCount = next;
+          job.appendLine(
+            '▌ **df-deploy 자동 우회** ($next/$max회) — release_source_guard로 중단되어 '
+            '등록된 `df-deploy run $dfProject` 경로로 즉시 빌드·설치합니다.',
+          );
+          _inFlight.add(job.id);
+          unawaited(() async {
+            final Job fallbackJob = JobController.instance.add(
+              title: 'df-deploy 자동 우회',
+              subtitle: dfProject,
+            );
+            fallbackJob.appendLine(
+              '▶ $dfDeployBin run $dfProject (release_source_guard 우회)',
+            );
+            try {
+              final Process proc = await Process.start(
+                dfDeployBin,
+                <String>['run', dfProject],
+                environment: <String, String>{
+                  ...Platform.environment,
+                  'PATH':
+                      '${Platform.environment['HOME'] ?? ''}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${Platform.environment['PATH'] ?? ''}',
+                },
+              );
+              fallbackJob.bindActiveChildProcess(proc);
+              final Completer<void> outDone = Completer<void>();
+              final Completer<void> errDone = Completer<void>();
+              proc.stdout
+                  .transform(utf8.decoder)
+                  .transform(const LineSplitter())
+                  .listen(
+                    fallbackJob.appendLine,
+                    onDone: () => outDone.complete(),
+                    onError: (_) {
+                      if (!outDone.isCompleted) outDone.complete();
+                    },
+                  );
+              proc.stderr
+                  .transform(utf8.decoder)
+                  .transform(const LineSplitter())
+                  .listen(
+                    (String line) => fallbackJob.appendLine('stderr: $line'),
+                    onDone: () => errDone.complete(),
+                    onError: (_) {
+                      if (!errDone.isCompleted) errDone.complete();
+                    },
+                  );
+              final int exitCode = await proc.exitCode;
+              await Future.wait<void>(<Future<void>>[
+                outDone.future,
+                errDone.future,
+              ]);
+              if (exitCode == 0) {
+                fallbackJob.appendLine('✓ df-deploy 자동 우회 완료 ($dfProject)');
+                fallbackJob.markSucceeded();
+                clearLedgerFor(spec);
+              } else {
+                fallbackJob.appendLine(
+                  '✗ df-deploy 자동 우회 실패 ($dfProject, exit $exitCode)',
+                );
+                fallbackJob.markFailed();
+              }
+            } catch (e, st) {
+              debugPrint('JobAutoRetry df-deploy fallback: $e\n$st');
+              fallbackJob.appendLine('❌ df-deploy 실행 오류: $e');
+              fallbackJob.markFailed();
+            } finally {
+              _inFlight.remove(job.id);
+            }
+          }());
+          return;
+        }
+      }
     }
 
     final bool autoAiFix = await BuildRoutingPrefs.getAutoAiFixOnFailure();
