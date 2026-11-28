@@ -52,30 +52,8 @@ Future<void> main(List<String> args) async {
 }
 
 Future<void> _deleteFixMain(List<String> args) async {
-  unawaited(
-    DeleteFixDownloadRetention.prune(
-      home: Platform.environment['HOME'] ?? '',
-      tempDirectory: Directory.systemTemp.path,
-    ),
-  );
   await LocaleController.instance.load();
   await AppBuildIdentity.instance.ensureLoaded();
-  await FailureLogStore.instance.init();
-  await JobController.instance.restoreRetryableFailures();
-  await FailurePatternMemory.bootstrap();
-  await BuildSolutionMemory.bootstrap();
-  await DeployTrackStore.instance.load();
-  await MemorySafeModeController.instance.bootstrap();
-  await UiNagPrefs.refreshCache();
-  await JobController.refreshUiNagPrefs();
-  await CrashSessionTracker.installGlobalHandlers();
-  await UiResponsivenessMonitor.instance.bootstrap();
-  RuntimeActivityMonitor.instance.start();
-  // Detect when /Applications/Delete Fix.app is newer than us (zombie).
-  // Posts a 「지금 재실행」 banner via the messenger key on the first
-  // tick. The check has no side effects when we're already the freshest.
-  ZombieBuildSelfCheck.start();
-  ExternalTerminalBackgroundWatcher.start();
 
   if (Platform.isMacOS) {
     try {
@@ -84,37 +62,36 @@ Future<void> _deleteFixMain(List<String> args) async {
       if (sub.startsWith(LauncherIpc.windowArgPrefix)) {
         final String rest = sub.substring(LauncherIpc.windowArgPrefix.length);
         if (rest == 'iphone') {
-          await AppBuildIdentity.instance.ensureLoaded();
           runApp(
             _localizedMaterialApp(
               title: 'Delete Fix — 앱 런처',
+              enableCrashRecoveryHost: false,
               home: const IosAppLauncherScreen.ipcChild(),
             ),
           );
           return;
         }
         if (rest == 'build_shortcuts') {
-          await AppBuildIdentity.instance.ensureLoaded();
           runApp(
             _localizedMaterialApp(
               title: 'Delete Fix — 빌드 바로가기',
+              enableCrashRecoveryHost: false,
               home: const BuildShortcutsScreen.ipcChild(),
             ),
           );
           return;
         }
         if (rest == 'mac') {
-          await AppBuildIdentity.instance.ensureLoaded();
           runApp(
             _localizedMaterialApp(
               title: 'Delete Fix — Mac 런처',
+              enableCrashRecoveryHost: false,
               home: const MacAppLauncherScreen.ipcChild(),
             ),
           );
           return;
         }
         if (rest.startsWith('deploy_backlog|')) {
-          await AppBuildIdentity.instance.ensureLoaded();
           final String path = rest.substring('deploy_backlog|'.length);
           DeployBacklogWindowSpec spec = DeployBacklogWindowSpec();
           try {
@@ -134,6 +111,7 @@ Future<void> _deleteFixMain(List<String> args) async {
           runApp(
             _localizedMaterialApp(
               title: 'Delete Fix — 앱 일괄 업데이트',
+              enableCrashRecoveryHost: false,
               home: DeployBacklogWindowScreen(
                 standaloneWindow: true,
                 spec: spec,
@@ -143,7 +121,6 @@ Future<void> _deleteFixMain(List<String> args) async {
           return;
         }
         if (rest.startsWith('only_chat_repair|')) {
-          await AppBuildIdentity.instance.ensureLoaded();
           final String path = rest.substring('only_chat_repair|'.length);
           OnlyChatJobRepairWindowSpec? spec;
           try {
@@ -164,6 +141,7 @@ Future<void> _deleteFixMain(List<String> args) async {
             _localizedMaterialApp(
               title: 'Only Chat · Delete Fix 복구',
               showBuildCornerBadge: false,
+              enableCrashRecoveryHost: false,
               home: spec == null
                   ? const Scaffold(
                       body: Center(child: Text('실패 작업 정보를 읽지 못했습니다.')),
@@ -174,7 +152,6 @@ Future<void> _deleteFixMain(List<String> args) async {
           return;
         }
         if (rest.startsWith('ai_chat|')) {
-          await AppBuildIdentity.instance.ensureLoaded();
           final String path = rest.substring('ai_chat|'.length);
           AiChatWindowSpec spec = AiChatWindowSpec();
           try {
@@ -195,6 +172,7 @@ Future<void> _deleteFixMain(List<String> args) async {
             _localizedMaterialApp(
               title: 'Delete Fix AI',
               showBuildCornerBadge: false,
+              enableCrashRecoveryHost: false,
               home: AiChatScreen(
                 standaloneWindow: true,
                 seedPrompt: spec.seedPrompt,
@@ -211,6 +189,30 @@ Future<void> _deleteFixMain(List<String> args) async {
       // Plugin/window definition unavailable — normal single-window run.
     }
   }
+
+  // Primary main window only: initialize global daemons, crash tracking & job restore.
+  unawaited(
+    DeleteFixDownloadRetention.prune(
+      home: Platform.environment['HOME'] ?? '',
+      tempDirectory: Directory.systemTemp.path,
+    ),
+  );
+  await FailureLogStore.instance.init();
+  await JobController.instance.restoreRetryableFailures();
+  await FailurePatternMemory.bootstrap();
+  await BuildSolutionMemory.bootstrap();
+  await DeployTrackStore.instance.load();
+  await MemorySafeModeController.instance.bootstrap();
+  await UiNagPrefs.refreshCache();
+  await JobController.refreshUiNagPrefs();
+  await CrashSessionTracker.installGlobalHandlers();
+  await UiResponsivenessMonitor.instance.bootstrap();
+  RuntimeActivityMonitor.instance.start();
+  // Detect when /Applications/Delete Fix.app is newer than us (zombie).
+  // Posts a 「지금 재실행」 banner via the messenger key on the first
+  // tick. The check has no side effects when we're already the freshest.
+  ZombieBuildSelfCheck.start();
+  ExternalTerminalBackgroundWatcher.start();
 
   runApp(const DeleteFixApp());
 }
@@ -231,6 +233,7 @@ Widget _localizedMaterialApp({
   required String title,
   required Widget home,
   bool showBuildCornerBadge = true,
+  bool enableCrashRecoveryHost = true,
 }) {
   return ListenableBuilder(
     listenable: LocaleController.instance,
@@ -251,13 +254,14 @@ Widget _localizedMaterialApp({
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         builder: (BuildContext context, Widget? child) {
           if (child == null) return const SizedBox.shrink();
+          final Widget overlayChild = AppBuildIdentityOverlay(
+            showCornerBadge: showBuildCornerBadge,
+            child: child,
+          );
           return UiLagOverlayHost(
-            child: CrashRecoveryHost(
-              child: AppBuildIdentityOverlay(
-                showCornerBadge: showBuildCornerBadge,
-                child: child,
-              ),
-            ),
+            child: enableCrashRecoveryHost
+                ? CrashRecoveryHost(child: overlayChild)
+                : overlayChild,
           );
         },
         home: home,
