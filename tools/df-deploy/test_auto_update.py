@@ -11,7 +11,9 @@ def sh(root, *a):
 class AutoUpdateTests(unittest.TestCase):
     def setUp(self):
         self._connected = mock.patch.object(au, 'device_connected', return_value=True)
-        self._installed = mock.patch.object(au, 'installed_bundles', return_value={'b.nonexistent'})
+        self._installed = mock.patch.object(au, 'installed_apps', return_value={
+            'b.nonexistent': {'version': '1.0', 'bundleVersion': '1'}
+        })
         self._running = mock.patch.object(au, 'build_running', return_value=False)
         self.mock_connected = self._connected.start()
         self.mock_installed = self._installed.start()
@@ -60,6 +62,24 @@ class AutoUpdateTests(unittest.TestCase):
         d = self.repo(); head, _ = au.head_info(d)
         a, _ = au.decide('t-none', self.proj(d), {'built_head': head})
         self.assertEqual(a, 'skip')
+
+    def test_installed_version_matching_flutter_source_skips_doc_only_commit(self):
+        d = self.repo()
+        Path(d, 'pubspec.yaml').write_text('name: sample\nversion: 1.0.0+2\n')
+        sh(d, 'add', 'pubspec.yaml'); sh(d, 'commit', '-m', 'app version')
+        self.mock_installed.return_value = {'b.nonexistent': {'version': '1.0.0', 'bundleVersion': '2'}}
+        action, reason = au.decide('t-same-version', self.proj(d), {})
+        self.assertEqual(action, 'skip')
+        self.assertIn('matches source', reason)
+
+    def test_installed_older_version_still_builds(self):
+        d = self.repo()
+        Path(d, 'pubspec.yaml').write_text('name: sample\nversion: 1.0.0+2\n')
+        sh(d, 'add', 'pubspec.yaml'); sh(d, 'commit', '-m', 'app version')
+        self.mock_installed.return_value = {'b.nonexistent': {'version': '1.0.0', 'bundleVersion': '1'}}
+        action, reason = au.decide('t-older-version', self.proj(d), {})
+        self.assertEqual(action, 'build')
+        self.assertEqual(reason, au.head_info(d)[0])
 
     def test_transient_vs_real(self):
         self.assertTrue(au.is_transient(66, ''))
@@ -169,7 +189,7 @@ class AutoUpdateTests(unittest.TestCase):
                 'err_app': {'rootPath': d_err, 'platform': 'ios', 'deviceId': 'U2', 'bundleId': 'com.err.app'},
             }
         }))
-        self.mock_installed.side_effect = lambda udid: {'com.other.app'} if udid == 'U1' else None
+        self.mock_installed.side_effect = lambda udid: {'com.other.app': {}} if udid == 'U1' else None
         real_run = subprocess.run
         non_git_calls = []
 

@@ -11,6 +11,7 @@ Safety rules (never force a fix while an AI/human is still editing):
 """
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -132,8 +133,8 @@ def device_connected(udid):
     return any(udid in l and ' connected ' in l + ' ' for l in out.splitlines())
 
 
-def installed_bundles(udid):
-    """Return the set of installed bundle IDs on `udid`, or None if unreadable."""
+def installed_apps(udid):
+    """Return installed bundle metadata on `udid`, or None if unreadable."""
     try:
         proc = subprocess.run(
             ['/usr/bin/xcrun', 'devicectl', 'device', 'info', 'apps', '--device', udid, '--json-output', '-'],
@@ -158,14 +159,27 @@ def installed_bundles(udid):
     apps = result.get('apps')
     if not isinstance(apps, list):
         return None
-    bundles = set()
+    installed = {}
     for app in apps:
         if not isinstance(app, dict):
             return None
         bid = app.get('bundleIdentifier') or app.get('bundleID') or app.get('identifier')
         if isinstance(bid, str) and bid.strip():
-            bundles.add(bid.strip())
-    return bundles
+            installed[bid.strip()] = {
+                'version': app.get('version'),
+                'bundleVersion': app.get('bundleVersion'),
+            }
+    return installed
+
+
+def source_release_version(root):
+    """Read a Flutter source version used by the iOS install version guard."""
+    try:
+        text = (Path(root) / 'pubspec.yaml').read_text()
+    except OSError:
+        return None
+    match = re.search(r'(?m)^version:\s*([0-9]+(?:\.[0-9]+){1,2}\+[0-9]+)\s*(?:#.*)?$', text)
+    return match.group(1) if match else None
 
 
 TRANSIENT_RC = (66, 75, 124)
@@ -227,17 +241,24 @@ def decide(name, project, entry, now=None, installed_cache=None):
     if not device_connected(device_id):
         return 'waiting', 'iPhone not connected (devicectl)'
     if installed_cache is not None and device_id in installed_cache:
-        bundles = installed_cache[device_id]
+        apps = installed_cache[device_id]
     else:
-        bundles = installed_bundles(device_id)
+        apps = installed_apps(device_id)
         if installed_cache is not None:
-            installed_cache[device_id] = bundles
-    if bundles is None:
+            installed_cache[device_id] = apps
+    if apps is None:
         return 'waiting', 'cannot read installed apps on iPhone (devicectl)'
-    if bundle_id not in bundles:
+    if bundle_id not in apps:
         return 'skip', f'not installed on iPhone ({bundle_id})'
     if build_running(name) or recently_edited(root, now):
         return 'waiting', 'project is being edited/built right now'
+    source_version = source_release_version(root)
+    installed = apps[bundle_id]
+    installed_version = installed.get('version')
+    installed_build = installed.get('bundleVersion')
+    if source_version and installed_version and installed_build \
+            and source_version == f'{installed_version}+{installed_build}':
+        return 'skip', f'installed version {source_version} matches source; no newer app build'
     return 'build', head
 
 
