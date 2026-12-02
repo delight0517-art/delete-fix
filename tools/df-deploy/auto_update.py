@@ -42,7 +42,7 @@ def tracked_dirty(root):
 
 
 IGNORED_DIRTY_PREFIXES = ('.deletefix/', 'build/', '.dart_tool/', '.build/')
-IGNORED_DIRTY_DIRS = {'target', '__pycache__', '.dart_tool', '.build', '.deletefix', 'build'}
+IGNORED_DIRTY_DIRS = {'target', '__pycache__', '.dart_tool', '.build', '.deletefix', 'build', 'build_local_release'}
 
 
 def _is_ignored_dirty(rel):
@@ -194,6 +194,31 @@ def is_transient(rc, log_text):
     return not any(m in log_text for m in REAL_ERROR_MARKERS)
 
 
+def is_storage_preflight_failure(log_text):
+    text = str(log_text or '')
+    return '용량 부족:' in text or bool(re.search(
+        r'(?:storage[- ]guard|disk|storage).{0,100}(?:preflight|insufficient|not enough|free space|reserve|capacity)|'
+        r'(?:insufficient|not enough|free space).{0,100}(?:disk|storage|GiB|GB)|'
+        r'(?:required|requires|need).{0,60}\d+(?:\.\d+)?\s*(?:GiB|GB).{0,60}(?:free|available|reserve)',
+        text,
+        re.IGNORECASE | re.DOTALL,
+    ))
+
+
+def recover_inactive_build_outputs(project_name):
+    """Remove only age-qualified, idle build outputs for this project."""
+    try:
+        result = subprocess.run(
+            [str(DF_DEPLOY), 'clean-byproducts', '--days', '0.5', '--project', project_name, '--json'],
+            capture_output=True, text=True, timeout=180,
+        )
+        payload = json.loads(result.stdout) if result.returncode == 0 else {}
+        freed_bytes = payload.get('freed_bytes', 0) if isinstance(payload, dict) else 0
+        return int(freed_bytes) if isinstance(freed_bytes, (int, float)) and freed_bytes > 0 else 0
+    except (OSError, ValueError, subprocess.SubprocessError, TypeError):
+        return 0
+
+
 def load_state():
     try:
         return json.loads(STATE.read_text())
@@ -311,6 +336,25 @@ def run_once(log=print):
             rc = 124
         new_logs = sorted(set(LOGS.glob(f'{name}-*.log')) - before, key=lambda p: p.stat().st_mtime)
         build_log = new_logs[-1] if new_logs else ''
+        log_text = Path(build_log).read_text(errors='replace') if build_log else ''
+        if rc not in (0, 75) and is_storage_preflight_failure(log_text) \
+                and head_info(project['rootPath'])[0] == head \
+                and not recently_edited(project['rootPath']) and not build_running(name):
+            freed_bytes = recover_inactive_build_outputs(name)
+            if freed_bytes:
+                log(f'auto-update {name}: reclaimed {freed_bytes} bytes of inactive build output; retrying once')
+                before_retry = set(LOGS.glob(f'{name}-*.log'))
+                try:
+                    rc = subprocess.run([str(DF_DEPLOY), 'run', name], capture_output=True,
+                                        timeout=BUILD_TIMEOUT).returncode
+                except subprocess.TimeoutExpired:
+                    rc = 124
+                new_logs = sorted(set(LOGS.glob(f'{name}-*.log')) - before_retry, key=lambda p: p.stat().st_mtime)
+                if new_logs:
+                    build_log = new_logs[-1]
+                    log_text = Path(build_log).read_text(errors='replace')
+            else:
+                log(f'auto-update {name}: no inactive project build output was safe to reclaim')
         # exit 75 = queued as pending (phone not reachable): not a build failure.
         if rc in (0, 75):
             entry['built_head'] = head
@@ -324,7 +368,7 @@ def run_once(log=print):
             entry['status'] = 'waiting'
             entry['reason'] = 'build failed while project was changing; not repairing'
             log(f'auto-update {name}: {entry["reason"]}')
-        elif is_transient(rc, Path(build_log).read_text(errors='replace') if build_log else '') \
+        elif is_transient(rc, log_text) \
                 and entry.get('transient', 0) + 1 < MAX_TRANSIENT_RETRIES:
             entry['transient'] = entry.get('transient', 0) + 1
             entry['status'] = 'waiting'

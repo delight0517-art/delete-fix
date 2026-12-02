@@ -1,7 +1,7 @@
 name: app_delete_assistant
 description: "Delete Fix — Mac app for the indie iOS dev's reinstall-loop. Drop a folder, click reinstall, get a fresh build on your phone."
 publish_to: 'none'
-version: 1.2.0+9
+version: 1.2.0+10
 
 environment:
   sdk: ^3.11.5
