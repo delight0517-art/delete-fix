@@ -34,7 +34,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = REPO_ROOT / "scripts/build_release.sh"
 STORAGE_GUARD = Path.home() / "bin/storage-guard"
 TRASH = Path.home() / ".Trash"
-BUILD_PEAK_GIB = "4"
+BUILD_PEAK_GIB = "2"
+UPDATE_PEAK_GIB = "2.25"
 
 STATUS_SCHEMA_VERSION = 1
 MAX_STATUS_ITEMS = 50
@@ -190,12 +191,55 @@ def make_update_backup() -> None:
         raise DeleteFixCliError("Verified pre-update backup failed; update was not started.")
 
 
+def ensure_update_capacity() -> None:
+    """Preflight before touching the running app; reclaim eligible outputs once."""
+    require_storage_guard()
+    command = [
+        str(STORAGE_GUARD),
+        "preflight",
+        "--peak-gib",
+        UPDATE_PEAK_GIB,
+        "--target",
+        str(REPO_ROOT),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode == 0:
+        return
+    detail = (result.stderr or result.stdout).strip()
+    print(f"Storage preflight failed before app quit: {detail}", file=sys.stderr)
+
+    cleaner = REPO_ROOT / "tools/df-deploy/byproduct_cleaner.py"
+    if not cleaner.is_file():
+        raise DeleteFixCliError("Storage is insufficient and the safe byproduct cleaner is unavailable.")
+    cleanup = subprocess.run(
+        [sys.executable, str(cleaner), "--days", "0.5", "--json"],
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    try:
+        payload = json.loads(cleanup.stdout) if cleanup.returncode == 0 else {}
+        freed_bytes = int(payload.get("freed_bytes", 0)) if isinstance(payload, dict) else 0
+    except (ValueError, TypeError):
+        freed_bytes = 0
+    if freed_bytes <= 0:
+        raise DeleteFixCliError(
+            "Storage is insufficient; no inactive, age-qualified build output was safe to reclaim."
+        )
+    print(f"Reclaimed {freed_bytes} bytes of inactive build output; retrying preflight once.")
+    retry = subprocess.run(command, capture_output=True, text=True)
+    if retry.returncode != 0:
+        detail = (retry.stderr or retry.stdout).strip()
+        raise DeleteFixCliError(f"Storage remains insufficient after one cleanup: {detail}")
+
+
 def update_app(timeout_seconds: float) -> None:
     before = bundle_metadata(APP_PATH) if APP_PATH.exists() else None
     if before is None or before.get("CFBundleIdentifier") != APP_ID:
         raise DeleteFixCliError("A verified installed Delete Fix app is required for update.")
-    quit_app(timeout_seconds)
+    ensure_update_capacity()
     make_update_backup()
+    quit_app(timeout_seconds)
     run_guarded_build(
         "--fast",
         "--no-open",
