@@ -30,6 +30,26 @@
 
 set -euo pipefail
 
+# Keep every self-build inside StorageGuard's reserved capacity budget. The
+# guard is also the outer boundary for a full-clean retry; if it cannot reserve
+# the requested peak while preserving 20 GiB, stop before touching build output.
+if [[ "${DELETE_FIX_STORAGE_GUARD_ACTIVE:-0}" != "1" ]]; then
+  STORAGE_GUARD="/Users/rogan/bin/storage-guard"
+  if [[ ! -x "$STORAGE_GUARD" ]]; then
+    echo "error: StorageGuard is unavailable; refusing an unguarded Delete Fix build." >&2
+    exit 127
+  fi
+  PEAK_GIB=2
+  for ARG in "$@"; do
+    case "$ARG" in
+      --full-clean|--zip|--notarize) PEAK_GIB=4 ;;
+    esac
+  done
+  exec /usr/bin/env DELETE_FIX_STORAGE_GUARD_ACTIVE=1 "$STORAGE_GUARD" run \
+    --task deletefix-self-build --peak-gib "$PEAK_GIB" \
+    --target /System/Volumes/Data -- "$0" "$@"
+fi
+
 # Delete Fix.app (and other GUI launchers) often pass PATH without /usr/bin — then
 # `dirname`, `git`, and CocoaPods break before this script can self-heal.
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:${PATH:-}"
