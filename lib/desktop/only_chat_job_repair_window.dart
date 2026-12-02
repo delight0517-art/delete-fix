@@ -206,6 +206,8 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
         ..body = jsonEncode(<String, dynamic>{
           'prompt': text,
           'sessionId': _sessionId,
+          'modelSelection': 'gpt-6-luna',
+          'reasoningEffort': 'low',
           'fullAccess': false,
           'workspaceDir': widget.spec.projectRoot,
           'workspaceWriteApproval': true,
@@ -220,7 +222,23 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
           .send(request)
           .timeout(const Duration(minutes: 8));
       if (response.statusCode != HttpStatus.ok) {
-        throw StateError('Only Chat 요청 거부 · HTTP ${response.statusCode}');
+        final String failureBody = await response.stream.bytesToString();
+        String detail = 'HTTP ${response.statusCode}';
+        try {
+          final Map<String, dynamic> decoded =
+              jsonDecode(failureBody) as Map<String, dynamic>;
+          final String? message = decoded['error'] as String?;
+          final Map<String, dynamic>? diagnostics =
+              decoded['diagnostics'] as Map<String, dynamic>?;
+          final String? stage = diagnostics?['stage'] as String?;
+          if (message != null && message.isNotEmpty) {
+            detail += ' · ${message.length > 240 ? message.substring(0, 240) : message}';
+          }
+          if (stage != null && stage.isNotEmpty) detail += ' ($stage)';
+        } catch (_) {
+          // Keep the status code if the local API did not return its JSON error.
+        }
+        throw StateError('Only Chat 요청 거부 · $detail');
       }
       await for (final String line
           in response.stream

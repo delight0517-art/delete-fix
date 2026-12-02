@@ -317,6 +317,9 @@ void main() {
         code.contains("if (name == 'read_file' || name == 'edit_file')"),
         isTrue,
       );
+      expect(code, contains("'modelSelection': 'gpt-6-luna'"));
+      expect(code, contains("'reasoningEffort': 'low'"));
+      expect(code, contains('response.stream.bytesToString()'));
       expect(
         code.contains("await _decideTool(requestId, sessionId, 'approve');"),
         isTrue,
