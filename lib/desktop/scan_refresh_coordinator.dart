@@ -42,7 +42,33 @@ class ScanRefreshCoordinator {
 
   /// App returned to foreground — opportunistic refresh (still rate-limited).
   void onAppResumed() {
+    if (_hasIncompleteScan) {
+      unawaited(_retryIncompleteScans());
+      return;
+    }
     unawaited(_considerRefresh('app_resumed'));
+  }
+
+  bool get _hasIncompleteScan =>
+      ProjectStore.instance.scannedAt == null ||
+      MacAppStore.instance.scannedAt == null;
+
+  /// A scan cancelled by an app lifecycle transition leaves scannedAt null.
+  /// Retry once after any in-flight coordinated scan settles.
+  Future<void> _retryIncompleteScans() async {
+    Future<void> refreshMissing() async {
+      final bool projectsMissing = ProjectStore.instance.scannedAt == null;
+      final bool appsMissing = MacAppStore.instance.scannedAt == null;
+      if (!projectsMissing && !appsMissing) return;
+      await UnifiedScanCoordinator.instance.refresh(
+        scanProjects: projectsMissing,
+        scanMacApps: appsMissing,
+        force: true,
+      );
+    }
+
+    await refreshMissing();
+    await refreshMissing();
   }
 
   /// User switched to the Mac tab — catch up if scans are aging, then run
