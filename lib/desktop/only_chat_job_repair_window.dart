@@ -84,6 +84,8 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
     r'(?:HTTP\s*401|\b401\b|authentication_required|\bauthentication\b|unauthenticated|unauthorized|로그인\s*필요)',
     caseSensitive: false,
   );
+  static const String _appleLoginRequiredMarker =
+      '[DELETEFIX_USER_ACTION:APPLE_DEVELOPER_LOGIN]';
 
   @override
   void initState() {
@@ -352,6 +354,17 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
       }
       if (!turnComplete || !streamDone) {
         throw StateError('Only Chat 응답이 완료되지 않았습니다. 자동 재시도하지 않았습니다.');
+      }
+      final bool appleLoginRequired = _messages.any(
+        (OnlyChatRepairMessage message) =>
+            message.role == 'assistant' &&
+            message.text.contains(_appleLoginRequiredMarker),
+      );
+      if (appleLoginRequired) {
+        await SigningFailureNotification.notifyAppleDeveloperLoginRequired(
+          jobId: widget.spec.jobId,
+          appendLine: (String line) => _addMessage('progress', line),
+        );
       }
       if (!_hasInternalSessionId) {
         throw StateError('Only Chat 작업 세션을 확인하지 못해 후속 대화를 시작하지 않았습니다.');

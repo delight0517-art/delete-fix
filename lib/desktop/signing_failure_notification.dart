@@ -89,6 +89,21 @@ abstract final class SigningFailureNotification {
     );
   }
 
+  static Future<void> notifyAppleDeveloperLoginRequired({
+    required String jobId,
+    required void Function(String line) appendLine,
+  }) async {
+    if (!Platform.isMacOS || !_attemptedJobs.add('apple-auth:$jobId')) {
+      return;
+    }
+    await _send(
+      'apple-auth:$jobId',
+      'Delete Fix: Apple 개발자 계정 로그인 필요',
+      'Xcode → Settings → Accounts에서 Apple ID에 로그인한 뒤 Delete Fix 수리 창으로 돌아와 다시 시도하세요. 비밀번호나 인증 코드는 채팅에 보내지 마세요.',
+      appendLine,
+    );
+  }
+
   static Future<void> _send(
     String jobId,
     String title,
