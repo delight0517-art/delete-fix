@@ -69,28 +69,48 @@ abstract final class SigningFailureNotification {
     final SigningFailureNotice? notice = classify(job.log.join('\n'));
     if (notice == null) return;
     _attemptedJobs.add(job.id);
+    await _send(job.id, notice.title, notice.body, job.appendLine);
+  }
+
+  /// Notify the user when Only Chat cannot continue until its selected AI
+  /// provider is authenticated. Credentials stay in Only Chat's own sign-in UI.
+  static Future<void> notifyProviderLoginRequired({
+    required String jobId,
+    required void Function(String line) appendLine,
+  }) async {
+    if (!Platform.isMacOS || !_attemptedJobs.add('onlychat-auth:$jobId')) {
+      return;
+    }
+    await _send(
+      'onlychat-auth:$jobId',
+      'Delete Fix: Only Chat 로그인 필요',
+      'Only Chat에서 선택된 AI Router 계정에 로그인한 뒤, 이 수리 창에서 다시 시도하세요. 비밀번호나 인증 코드는 채팅에 보내지 마세요.',
+      appendLine,
+    );
+  }
+
+  static Future<void> _send(
+    String jobId,
+    String title,
+    String body,
+    void Function(String line) appendLine,
+  ) async {
     try {
       final String? result = await _channel.invokeMethod<String>(
         'notify',
-        <String, String>{
-          'jobId': job.id,
-          'title': notice.title,
-          'body': notice.body,
-        },
+        <String, String>{'jobId': jobId, 'title': title, 'body': body},
       );
       if (result != 'scheduled') {
-        job.appendLine(
-          '▌ macOS 알림을 표시할 수 없습니다. System Settings → Notifications → Delete Fix → Allow Notifications를 켜세요. 해결 경로: ${notice.body}',
+        appendLine(
+          '▌ macOS 알림을 표시할 수 없습니다. System Settings → Notifications → Delete Fix → Allow Notifications를 켜세요. 해결 경로: $body',
         );
       }
     } on PlatformException catch (error) {
-      job.appendLine(
-        '▌ macOS 알림을 보내지 못했습니다 (${error.code}). 작업 로그에 해결 경로를 남겼습니다: ${notice.body}',
+      appendLine(
+        '▌ macOS 알림을 보내지 못했습니다 (${error.code}). 작업 로그에 해결 경로를 남겼습니다: $body',
       );
     } on MissingPluginException {
-      job.appendLine(
-        '▌ macOS 알림 연결을 찾지 못했습니다. 작업 로그의 서명 안내를 확인하세요: ${notice.body}',
-      );
+      appendLine('▌ macOS 알림 연결을 찾지 못했습니다. 작업 로그의 안내를 확인하세요: $body');
     }
   }
 }

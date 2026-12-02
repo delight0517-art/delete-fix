@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'launcher_ipc.dart';
 import 'only_chat_job_repair_launcher.dart';
 import 'only_chat_repair_journal.dart';
+import 'signing_failure_notification.dart';
 
 class OnlyChatJobRepairWindow extends StatefulWidget {
   const OnlyChatJobRepairWindow({super.key, required this.spec});
@@ -78,6 +79,11 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
   bool _retryRequested = false;
   bool _copiedRecently = false;
   String _status = 'Only Chat에 실패 로그를 전달합니다.';
+
+  static final RegExp _providerLoginRequired = RegExp(
+    r'(?:HTTP\s*401|\b401\b|authentication_required|\bauthentication\b|unauthenticated|unauthorized|로그인\s*필요)',
+    caseSensitive: false,
+  );
 
   @override
   void initState() {
@@ -372,6 +378,12 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
     } catch (error, stackTrace) {
       if (mounted) {
         setState(() => _status = '요청이 실패했습니다 · 같은 요청을 자동 반복하지 않았습니다.');
+      }
+      if (_providerLoginRequired.hasMatch(error.toString())) {
+        await SigningFailureNotification.notifyProviderLoginRequired(
+          jobId: widget.spec.jobId,
+          appendLine: (String line) => _addMessage('progress', line),
+        );
       }
       _addMessage('progress', '실패: $error');
       _persistJournal('$error\n$stackTrace');
