@@ -206,7 +206,7 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
         ..body = jsonEncode(<String, dynamic>{
           'prompt': text,
           'sessionId': _sessionId,
-          'modelSelection': 'gpt-6-luna',
+          'modelSelection': 'account-router:gpt-6-luna',
           'reasoningEffort': 'low',
           'fullAccess': false,
           'workspaceDir': widget.spec.projectRoot,

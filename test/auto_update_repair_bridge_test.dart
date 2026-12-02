@@ -317,7 +317,7 @@ void main() {
         code.contains("if (name == 'read_file' || name == 'edit_file')"),
         isTrue,
       );
-      expect(code, contains("'modelSelection': 'gpt-6-luna'"));
+      expect(code, contains("'modelSelection': 'account-router:gpt-6-luna'"));
       expect(code, contains("'reasoningEffort': 'low'"));
       expect(code, contains('response.stream.bytesToString()'));
       expect(
