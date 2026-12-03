@@ -78,9 +78,9 @@ def main() -> int:
     print(f"▌ Delete Fix 자동 분석: {title}")
     print(f"▌ 해결 안내: {guidance}")
     if notify(title, f"{args.log.stem}: {guidance}"):
-        print("▌ macOS 알림이 표시되지 않아도 해결 경로는 이 작업 로그에 남겼어요.")
+        print("▌ macOS 알림 요청이 전달됐어요. 실제 배너 표시는 알림 설정과 집중 모드에 따라 달라질 수 있어요.")
     else:
-        print("▌ macOS 알림 전달을 확인할 수 없어 안내를 이 작업 로그에 남겼습니다.")
+        print("▌ macOS 알림 요청이 실패했어요. 해결 경로는 이 작업 로그에 남겼어요.")
     return 0
 
 
