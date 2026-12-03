@@ -324,6 +324,11 @@ cmd_run() {
   else
     _say "✗ 실패 · $name (exit $rc) · 마지막 로그:"
     tail -20 "$log" | sed 's/^/    /'
+    local notice_helper
+    notice_helper="$(dirname "$(realpath "$0")")/signing_failure_notice.py"
+    if [[ -f "$notice_helper" ]]; then
+      python3 "$notice_helper" --log "$log" || _say "서명 오류 알림 보조 기능 실행에 실패했어요. 전체 로그에서 오류 원인과 해결 안내를 확인하세요: $log"
+    fi
   fi
   exit "$rc"
 }
