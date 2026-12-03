@@ -78,7 +78,7 @@ def main() -> int:
     print(f"▌ Delete Fix 자동 분석: {title}")
     print(f"▌ 해결 안내: {guidance}")
     if notify(title, f"{args.log.stem}: {guidance}"):
-        print("▌ macOS 알림을 요청했습니다. 표시되지 않으면 System Settings → Notifications → Script Editor/osascript 알림 설정을 확인하세요.")
+        print("▌ macOS 알림이 표시되지 않아도 해결 경로는 이 작업 로그에 남겼어요.")
     else:
         print("▌ macOS 알림 전달을 확인할 수 없어 안내를 이 작업 로그에 남겼습니다.")
     return 0
