@@ -24,6 +24,13 @@ abstract final class SigningFailureNotification {
   static final Set<String> _attemptedJobs = <String>{};
 
   static SigningFailureNotice? classify(String logText) {
+    if (failureLogLooksLikePlaUpdateRequired(logText)) {
+      return const SigningFailureNotice(
+        title: 'Delete Fix: Apple 개발자 약관 확인 필요',
+        body:
+            'developer.apple.com/account의 Membership에서 최신 Apple Developer Program License Agreement를 확인하세요. 조직 계정이면 Account Holder가 검토하고 동의해야 합니다. 동의한 뒤 Delete Fix에서 다시 시도하세요.',
+      );
+    }
     if (failureLogLooksLikeIosNoXcodeAccount(logText)) {
       return const SigningFailureNotice(
         title: 'Delete Fix: Xcode 로그인 필요',

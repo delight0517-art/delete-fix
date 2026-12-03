@@ -3,6 +3,18 @@ import 'package:app_delete_assistant/desktop/signing_failure_notification.dart';
 
 void main() {
   group('SigningFailureNotification.classify', () {
+    test('routes a PLA update to the account holder agreement step', () {
+      final notice = SigningFailureNotification.classify('''
+Unable to process request - PLA Update available: You currently don't have access to this membership resource. To resolve this issue, agree to the latest Program License Agreement in your developer account.
+''');
+
+      expect(notice, isNotNull);
+      expect(notice!.title, contains('약관 확인'));
+      expect(notice.body, contains('developer.apple.com/account'));
+      expect(notice.body, contains('Program License Agreement'));
+      expect(notice.body, contains('Account Holder'));
+    });
+
     test('gives exact Xcode Accounts login steps for No Accounts failures', () {
       final notice = SigningFailureNotification.classify(
         'Error (Xcode): No Accounts: Add a new account in Accounts settings.',
