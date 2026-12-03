@@ -26,6 +26,8 @@ enum TerminalBuildLogKind {
   networkExtensionSigning,
   deviceConnectionWait,
   macIosPlatformMismatch,
+  applePlaAgreement,
+  diskSpaceLow,
   provisioningTeam,
   cocoapods,
   xcodeBuild,
@@ -274,6 +276,34 @@ TerminalBuildLogDiagnosis? diagnoseTerminalBuildLog(String logText) {
           'Delete Fix 최신 빌드는 Mac 탭 Terminal도 `generic/platform=iOS` + '
           'USB iPhone 자동 설치로 교정합니다 — 「Mac 빌드 (Terminal)」을 다시 누르세요.',
       playbookTag: 'terminal_platform_mismatch',
+    );
+  }
+
+  if (logText.contains('용량 부족') ||
+      logText.contains('shortfallGiB') ||
+      logText.contains('No space left on device')) {
+    return const TerminalBuildLogDiagnosis(
+      kind: TerminalBuildLogKind.diskSpaceLow,
+      headlineKo: 'Mac 디스크 여유 공간 부족',
+      detailKo:
+          'iOS 빌드 여유 공간 가드(약 33GB 필요)에 걸렸습니다.\n'
+          'Delete Fix 상단의 용량 정리 또는 Xcode DerivedData / 빌드 캐시를 비운 뒤 다시 시도하세요.',
+      playbookTag: 'disk_space_low',
+    );
+  }
+
+  if (logText.contains('PLA Update available') ||
+      logText.contains('Program License Agreement')) {
+    return const TerminalBuildLogDiagnosis(
+      kind: TerminalBuildLogKind.applePlaAgreement,
+      headlineKo: 'Apple 개발자 약관(PLA) 동의 필요',
+      detailKo:
+          'Apple Developer Program License Agreement(PLA)가 업데이트되어 '
+          '서명·프로비저닝 프로파일 갱신이 차단되었습니다.\n'
+          '1) https://developer.apple.com/account 에 로그인\n'
+          '2) 상단 안내의 최신 Program License Agreement 약관에 동의(Agree)\n'
+          '3) 완료 후 Delete Fix에서 다시 설치를 실행하세요.',
+      playbookTag: 'apple_pla_agreement',
     );
   }
 
