@@ -28,6 +28,7 @@ enum TerminalBuildLogKind {
   macIosPlatformMismatch,
   applePlaAgreement,
   diskSpaceLow,
+  iosMissingBundleExecutable,
   provisioningTeam,
   cocoapods,
   xcodeBuild,
@@ -276,6 +277,19 @@ TerminalBuildLogDiagnosis? diagnoseTerminalBuildLog(String logText) {
           'Delete Fix 최신 빌드는 Mac 탭 Terminal도 `generic/platform=iOS` + '
           'USB iPhone 자동 설치로 교정합니다 — 「Mac 빌드 (Terminal)」을 다시 누르세요.',
       playbookTag: 'terminal_platform_mismatch',
+    );
+  }
+
+  if (logText.contains('MissingBundleExecutable') ||
+      logText.contains('missing or invalid CFBundleExecutable')) {
+    return const TerminalBuildLogDiagnosis(
+      kind: TerminalBuildLogKind.iosMissingBundleExecutable,
+      headlineKo: 'iOS 앱/확장 Info.plist CFBundleExecutable 누락',
+      detailKo:
+          '로그에 적힌 .app 또는 .appex(PlugIns/*.appex)의 Info.plist에 '
+          '`CFBundleExecutable` (`\$(EXECUTABLE_NAME)`) 키가 누락되었습니다.\n'
+          '해당 타깃의 Info.plist에 CFBundleExecutable을 추가한 뒤 다시 빌드·설치하세요.',
+      playbookTag: 'ios_missing_bundle_executable',
     );
   }
 
