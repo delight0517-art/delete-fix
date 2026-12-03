@@ -13,10 +13,10 @@ class MacDiskSpaceRecovery {
   /// Rough minimum free space before starting a heavy iOS/Xcode build.
   static const int recommendedBytesForIosBuild = 8 * 1024 * 1024 * 1024;
 
-  /// Automatic iPhone update budget: reserve 15 GiB for the build and keep
-  /// 20 GiB free afterward. Larger jobs must provide their own estimate.
-  static const double autoIosUpdateEstimateGb = 15;
-  static const double minimumPostOperationReserveGb = 20;
+  /// Automatic iPhone update budget: reserve 8 GiB for the build and keep
+  /// 10 GiB free afterward. Larger jobs must provide their own estimate.
+  static const double autoIosUpdateEstimateGb = 8;
+  static const double minimumPostOperationReserveGb = 10;
 
   static bool hasDiskBudget({
     required double? freeGb,
@@ -389,6 +389,7 @@ class MacDiskSpaceRecovery {
       final String root = await Directory(path).resolveSymbolicLinks();
       for (final Object? value in decoded.values) {
         if (value is! Map) continue;
+        if (value['state'] == 'installed') continue;
         final Object? rawApp = value['app'];
         if (rawApp is! String || rawApp.isEmpty) continue;
         final FileSystemEntityType type = await FileSystemEntity.type(

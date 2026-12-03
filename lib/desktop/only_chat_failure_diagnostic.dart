@@ -25,8 +25,7 @@ abstract final class OnlyChatFailureDiagnostic {
     port: 8899,
     path: '/api/admin-manager/status',
   );
-  static const String _model = 'qwen2.5:3b';
-  static const String _modelTierId = 'ollama-local-qwen25-3b';
+  static const String _model = 'auto';
   static const Duration _connectTimeout = Duration(seconds: 8);
   static const Duration _turnTimeout = Duration(seconds: 90);
 
@@ -156,10 +155,13 @@ abstract final class OnlyChatFailureDiagnostic {
       if (failureCategory != null) {
         throw _categoryFailure(failureCategory!);
       }
-      if (resolvedTierId != _modelTierId || resolvedModel != _model) {
+      if (resolvedTierId == null ||
+          resolvedTierId!.isEmpty ||
+          resolvedModel == null ||
+          resolvedModel!.isEmpty) {
         throw const OnlyChatDiagnosticException(
           'model_mismatch',
-          '요청한 로컬 Qwen 모델이 실제 실행 모델로 확인되지 않아 결과를 사용하지 않았습니다.',
+          'Only Chat 실행 모델이 확인되지 않아 결과를 사용하지 않았습니다.',
         );
       }
       if (!turnComplete || !streamDone) {
