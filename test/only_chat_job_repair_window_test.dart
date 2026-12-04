@@ -99,5 +99,99 @@ void main() {
       expect(mdText, contains('Terminal 빌드·설치'));
       expect(mdText, contains('StateError: Only Chat 응답 실패'));
     });
+
+    test('supports optional entryId, failureKind, and jobId metadata', () async {
+      final Directory tempRoot =
+          Directory.systemTemp.createTempSync('only_chat_debug_backlog_opt_');
+      addTearDown(() => tempRoot.deleteSync(recursive: true));
+
+      final Directory backlogDir = Directory('${tempRoot.path}/dot_deletefix');
+      final Directory logsDir = Directory('${tempRoot.path}/logs');
+
+      final File? written =
+          await OnlyChatRepairJournal.recordDebugBacklogFailure(
+        sessionId: 'session_456',
+        jobTitle: 'risesync 자동 업데이트 빌드 실패',
+        projectRoot: '/tmp/risesync',
+        error: 'Only Chat이 파일을 수정하지 못했습니다',
+        entryId: 'dbg_custom_456',
+        failureKind: 'only_chat_no_edits',
+        jobId: 'job_456',
+        backlogDirOverride: backlogDir,
+        logsDirOverride: logsDir,
+      );
+
+      expect(written, isNotNull);
+      final List<dynamic> decoded =
+          jsonDecode(written!.readAsStringSync()) as List<dynamic>;
+      final Map<String, dynamic> entry = decoded.first as Map<String, dynamic>;
+      expect(entry['id'], 'dbg_custom_456');
+      expect(entry['failureKind'], 'only_chat_no_edits');
+      expect(entry['jobId'], 'job_456');
+    });
+  });
+
+  group('shouldTriggerAntigravityAfterOnlyChatTurn', () {
+    test('triggers only on initial auto turn with zero edits and no handoff', () {
+      expect(
+        shouldTriggerAntigravityAfterOnlyChatTurn(
+          initialAutoTurn: true,
+          managerMode: false,
+          handoffToScopedManager: false,
+          appleLoginRequired: false,
+          successfulEditCount: 0,
+          antigravityFallbackAttempted: false,
+        ),
+        isTrue,
+      );
+
+      expect(
+        shouldTriggerAntigravityAfterOnlyChatTurn(
+          initialAutoTurn: true,
+          managerMode: false,
+          handoffToScopedManager: false,
+          appleLoginRequired: false,
+          successfulEditCount: 1,
+          antigravityFallbackAttempted: false,
+        ),
+        isFalse,
+      );
+
+      expect(
+        shouldTriggerAntigravityAfterOnlyChatTurn(
+          initialAutoTurn: true,
+          managerMode: false,
+          handoffToScopedManager: true,
+          appleLoginRequired: false,
+          successfulEditCount: 0,
+          antigravityFallbackAttempted: false,
+        ),
+        isFalse,
+      );
+
+      expect(
+        shouldTriggerAntigravityAfterOnlyChatTurn(
+          initialAutoTurn: true,
+          managerMode: false,
+          handoffToScopedManager: false,
+          appleLoginRequired: true,
+          successfulEditCount: 0,
+          antigravityFallbackAttempted: false,
+        ),
+        isFalse,
+      );
+
+      expect(
+        shouldTriggerAntigravityAfterOnlyChatTurn(
+          initialAutoTurn: false,
+          managerMode: false,
+          handoffToScopedManager: false,
+          appleLoginRequired: false,
+          successfulEditCount: 0,
+          antigravityFallbackAttempted: false,
+        ),
+        isFalse,
+      );
+    });
   });
 }

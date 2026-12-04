@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import 'antigravity_repair_fallback.dart';
 import 'launcher_ipc.dart';
 import 'only_chat_job_repair_launcher.dart';
 import 'only_chat_repair_journal.dart';
@@ -54,6 +55,21 @@ int appendOnlyChatAssistantDelta(
   return messages.length - 1;
 }
 
+@visibleForTesting
+bool shouldTriggerAntigravityAfterOnlyChatTurn({
+  required bool initialAutoTurn,
+  required bool managerMode,
+  required bool handoffToScopedManager,
+  required bool appleLoginRequired,
+  required int successfulEditCount,
+  required bool antigravityFallbackAttempted,
+}) {
+  if (antigravityFallbackAttempted) return false;
+  if (handoffToScopedManager || appleLoginRequired) return false;
+  if (successfulEditCount > 0) return false;
+  return initialAutoTurn && !managerMode;
+}
+
 class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
   static final Uri _turnUri = Uri(
     scheme: 'http',
@@ -82,6 +98,12 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
   bool _managerTaskAccepted = false;
   String? _managerTaskKey;
   bool _copiedRecently = false;
+  bool _antigravityFallbackAttempted = false;
+  int _toolFailureCount = 0;
+  String? _pendingAntigravityFailureReason;
+  String? _pendingAntigravityFailureKind;
+  String? _pendingAntigravityStackTrace;
+  String? _pendingAntigravityEntryId;
   String _status = 'Only Chat에 실패 로그를 전달합니다.';
 
   static final RegExp _providerLoginRequired = RegExp(
@@ -96,7 +118,9 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
     super.initState();
     _persistJournal();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_sendText(widget.spec.initialPrompt));
+      if (mounted) {
+        unawaited(_sendText(widget.spec.initialPrompt, initialAutoTurn: true));
+      }
     });
   }
 
@@ -154,21 +178,23 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
     }
   }
 
-  void _persistJournal([String? failureReason]) {
+  Future<void> _persistJournalAsync([String? failureReason]) async {
     final List<Map<String, String>> serialized = _messages
         .map((m) => <String, String>{'role': m.role, 'text': m.text})
         .toList();
-    unawaited(
-      OnlyChatRepairJournal.saveSessionLog(
-        sessionId: _sessionId,
-        jobTitle: widget.spec.jobTitle,
-        projectRoot: widget.spec.projectRoot,
-        status: _status,
-        messages: serialized,
-        successfulEdits: _successfulEdits,
-        failureReason: failureReason,
-      ),
+    await OnlyChatRepairJournal.saveSessionLog(
+      sessionId: _sessionId,
+      jobTitle: widget.spec.jobTitle,
+      projectRoot: widget.spec.projectRoot,
+      status: _status,
+      messages: serialized,
+      successfulEdits: _successfulEdits,
+      failureReason: failureReason,
     );
+  }
+
+  void _persistJournal([String? failureReason]) {
+    unawaited(_persistJournalAsync(failureReason));
   }
 
   Future<void> _sendFromInput() async {
@@ -203,7 +229,11 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
     }
   }
 
-  Future<void> _sendText(String text, {bool managerMode = false}) async {
+  Future<void> _sendText(
+    String text, {
+    bool managerMode = false,
+    bool initialAutoTurn = false,
+  }) async {
     if (_running) return;
     if (managerMode) {
       _sessionId = 'session_${DateTime.now().microsecondsSinceEpoch}';
@@ -211,6 +241,7 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
     }
     setState(() {
       _running = true;
+      _toolFailureCount = 0;
       _status = 'Only Chat 응답 중…';
     });
     _addMessage('user', text);
@@ -322,6 +353,9 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
             final bool failed =
                 result is Map<String, dynamic> &&
                 (result['error'] != null || result['blocked'] == true);
+            if (failed) {
+              _toolFailureCount++;
+            }
             if (name == 'edit_file') {
               final Map<String, dynamic> args =
                   call?['args'] as Map<String, dynamic>? ?? <String, dynamic>{};
@@ -437,6 +471,40 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
               ? '✅ [수정 완료 보고]\n• 수정된 파일: $editedFiles\n• Delete Fix에 새 빌드·설치 작업이 전달되었습니다.\n• 아래 [다시 설치하기] 버튼을 눌러 언제든지 재설치할 수 있습니다.'
               : '✅ [수정 완료 보고]\n• 수정된 파일: $editedFiles\n• 자동 재빌드 연결이 대기 상태입니다. 아래 [다시 설치하기] 버튼을 눌러주세요.',
         );
+      } else if (shouldTriggerAntigravityAfterOnlyChatTurn(
+            initialAutoTurn: initialAutoTurn,
+            managerMode: managerMode,
+            handoffToScopedManager: handoffToScopedManager,
+            appleLoginRequired: appleLoginRequired,
+            successfulEditCount: _successfulEdits.length,
+            antigravityFallbackAttempted: _antigravityFallbackAttempted,
+          ) ||
+          (managerMode &&
+              !_managerTaskAccepted &&
+              _successfulEdits.isEmpty &&
+              !_antigravityFallbackAttempted)) {
+        final String failureKind = managerMode
+            ? 'only_chat_manager_rejected'
+            : 'only_chat_no_edits';
+        final String reason = managerMode
+            ? 'Only Chat BBS 작업이 접수되지 않았습니다.'
+            : 'Only Chat이 파일을 수정하지 못했습니다 (도구 실패 $_toolFailureCount건).';
+        final String entryId = 'dbg_${DateTime.now().microsecondsSinceEpoch}';
+        _pendingAntigravityFailureReason = reason;
+        _pendingAntigravityFailureKind = failureKind;
+        _pendingAntigravityStackTrace = null;
+        _pendingAntigravityEntryId = entryId;
+        unawaited(
+          OnlyChatRepairJournal.recordDebugBacklogFailure(
+            sessionId: _sessionId,
+            jobTitle: widget.spec.jobTitle,
+            projectRoot: widget.spec.projectRoot,
+            error: reason,
+            entryId: entryId,
+            failureKind: failureKind,
+            jobId: widget.spec.jobId,
+          ),
+        );
       }
       if (mounted) setState(() => _status = '응답 완료 · 아래 입력창에서 계속 대화할 수 있습니다.');
     } catch (error, stackTrace) {
@@ -451,6 +519,13 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
       }
       _addMessage('progress', '실패: $error');
       _persistJournal('$error\n$stackTrace');
+      final String entryId = 'dbg_${DateTime.now().microsecondsSinceEpoch}';
+      if (!_antigravityFallbackAttempted) {
+        _pendingAntigravityFailureReason = '$error';
+        _pendingAntigravityFailureKind = 'only_chat_error';
+        _pendingAntigravityStackTrace = '$stackTrace';
+        _pendingAntigravityEntryId = entryId;
+      }
       unawaited(
         OnlyChatRepairJournal.recordDebugBacklogFailure(
           sessionId: _sessionId,
@@ -458,6 +533,9 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
           projectRoot: widget.spec.projectRoot,
           error: '$error',
           stackTrace: '$stackTrace',
+          entryId: entryId,
+          failureKind: 'only_chat_error',
+          jobId: widget.spec.jobId,
         ),
       );
       _addMessage(
@@ -475,6 +553,25 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
           'Only Chat의 파일 쓰기 lease가 없어 직접 편집되지 않았습니다. 동일한 파일 범위를 BBS 작업 lease로 넘겨 AI 수리를 계속합니다.',
         );
         unawaited(_sendText(managerPrompt, managerMode: true));
+      } else if (_pendingAntigravityFailureReason != null &&
+          !_antigravityFallbackAttempted &&
+          mounted) {
+        final String reason = _pendingAntigravityFailureReason!;
+        final String kind = _pendingAntigravityFailureKind ?? 'only_chat_error';
+        final String? entryId = _pendingAntigravityEntryId;
+        final String? trace = _pendingAntigravityStackTrace;
+        _pendingAntigravityFailureReason = null;
+        _pendingAntigravityFailureKind = null;
+        _pendingAntigravityStackTrace = null;
+        _pendingAntigravityEntryId = null;
+        unawaited(
+          _runAntigravityFallback(
+            failureReason: reason,
+            failureKind: kind,
+            backlogEntryId: entryId,
+            stackTrace: trace,
+          ),
+        );
       }
       if (managerMode && _managerTaskAccepted && _managerTaskKey != null) {
         unawaited(_watchScopedManagerRepair(_managerTaskKey!));
@@ -508,10 +605,10 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
             payload['task'] as Map<String, dynamic>? ?? payload;
         final String status = task['status'] as String? ?? '';
         if (status == 'blocked' || status == 'failed') {
-          _addMessage(
-            'progress',
-            'Only Chat 작업 $taskKey가 $status 상태로 멈췄습니다. 저장된 차단 사유를 확인하세요.',
-          );
+          final String reason =
+              'Only Chat 작업 $taskKey가 $status 상태로 멈췄습니다. 저장된 차단 사유를 확인하세요.';
+          _addMessage('progress', reason);
+          await _handoffManagerFailureToAntigravity(reason);
           return;
         }
         if (status != 'completed') continue;
@@ -533,10 +630,10 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
         }
         if (plannedFiles.length != _ownershipBlockedEdits.length ||
             !plannedFiles.containsAll(_ownershipBlockedEdits)) {
-          _addMessage(
-            'progress',
-            'Only Chat 작업 완료 경로가 승인된 파일 범위와 달라 자동 재빌드를 보류했습니다.',
-          );
+          const String reason =
+              'Only Chat 작업 완료 경로가 승인된 파일 범위와 달라 자동 재빌드를 보류했습니다.';
+          _addMessage('progress', reason);
+          await _handoffManagerFailureToAntigravity(reason);
           return;
         }
         _retryRequested = true;
@@ -555,10 +652,139 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
       }
     }
     if (mounted && !_retryRequested) {
-      _addMessage(
-        'progress',
-        'Only Chat BBS 작업은 접수됐지만 이 화면의 제한 시간 안에 완료되지 않았습니다. 작업 상태를 완료로 확인할 때만 재빌드가 시작됩니다.',
+      const String reason =
+          'Only Chat BBS 작업은 접수됐지만 이 화면의 제한 시간 안에 완료되지 않았습니다. 작업 상태를 완료로 확인할 때만 재빌드가 시작됩니다.';
+      _addMessage('progress', reason);
+      await _handoffManagerFailureToAntigravity(reason);
+    }
+  }
+
+  Future<void> _handoffManagerFailureToAntigravity(String reason) async {
+    if (!mounted || _antigravityFallbackAttempted) return;
+    final String entryId = 'dbg_${DateTime.now().microsecondsSinceEpoch}';
+    await OnlyChatRepairJournal.recordDebugBacklogFailure(
+      sessionId: _sessionId,
+      jobTitle: widget.spec.jobTitle,
+      projectRoot: widget.spec.projectRoot,
+      error: reason,
+      entryId: entryId,
+      failureKind: 'only_chat_manager_failed',
+      jobId: widget.spec.jobId,
+    );
+    if (!mounted) return;
+    await _runAntigravityFallback(
+      failureReason: reason,
+      failureKind: 'only_chat_manager_failed',
+      backlogEntryId: entryId,
+    );
+  }
+
+  Future<void> _runAntigravityFallback({
+    required String failureReason,
+    required String failureKind,
+    String? backlogEntryId,
+    String? stackTrace,
+    bool manualTrigger = false,
+  }) async {
+    if (!mounted || _running) return;
+    if (!manualTrigger && _antigravityFallbackAttempted) return;
+
+    setState(() {
+      _antigravityFallbackAttempted = true;
+      _running = true;
+      _status = 'Antigravity Orchestrator (Neon)로 자동 디버깅 인계 중…';
+    });
+
+    _addMessage(
+      'progress',
+      '🤖 Antigravity Orchestrator (Neon)로 자동 디버깅을 인계합니다 (실패 시 Gemini 4 Hydrogen High 폴백).',
+    );
+    final String combinedFailure = stackTrace != null && stackTrace.isNotEmpty
+        ? '$failureReason\n$stackTrace'
+        : failureReason;
+    await _persistJournalAsync(combinedFailure);
+    final String reportPath = OnlyChatRepairJournal.reportFilePathForSession(
+      _sessionId,
+    );
+
+    try {
+      final AntigravityRepairResult result = await AntigravityRepairFallback.run(
+        projectRoot: widget.spec.projectRoot,
+        jobTitle: widget.spec.jobTitle,
+        sessionId: _sessionId,
+        onlyChatError: '[$failureKind] $failureReason',
+        initialPrompt: widget.spec.initialPrompt,
+        repairReportPath: File(reportPath).existsSync() ? reportPath : null,
+        backlogEntryId: backlogEntryId,
       );
+
+      if (!mounted) return;
+
+      if (result.fallbackUsed) {
+        _addMessage(
+          'progress',
+          '↪️ 1차 Orchestrator (Neon) 실패(${result.primaryError})로 Gemini 4 Hydrogen (High)로 자동 전환했습니다.',
+        );
+      }
+
+      if (result.summary.isNotEmpty) {
+        final String header = result.conversationId.isNotEmpty
+            ? '[Antigravity · ${result.modelUsed} · ${result.conversationId}]'
+            : '[Antigravity · ${result.modelUsed}]';
+        _addMessage('assistant', '$header\n${result.summary}');
+      }
+
+      if (result.appleLoginRequired) {
+        await SigningFailureNotification.notifyAppleDeveloperLoginRequired(
+          jobId: widget.spec.jobId,
+          appendLine: (String line) => _addMessage('progress', line),
+        );
+      }
+
+      if (result.fixed && result.changedFiles.isNotEmpty) {
+        setState(() {
+          _successfulEdits.addAll(result.changedFiles);
+        });
+        final String editedFiles = result.changedFiles.join(', ');
+        bool accepted = false;
+        if (!_retryRequested) {
+          _retryRequested = true;
+          accepted = await LauncherIpcClient.instance.retryFailedJob(
+            widget.spec.jobId,
+          );
+        }
+        if (mounted) {
+          setState(
+            () => _status =
+                'Antigravity (${result.modelUsed}) 수정 완료 · 재빌드·설치 요청됨',
+          );
+        }
+        _addMessage(
+          'progress',
+          accepted
+              ? '✅ [수정 완료 보고]\n• 수정된 파일: $editedFiles\n• Antigravity (${result.modelUsed})가 자동 수정을 완료해 Delete Fix에 새 빌드·설치 작업을 전달했습니다.\n• 아래 [다시 설치하기] 버튼을 눌러 언제든지 재설치할 수 있습니다.'
+              : '✅ [수정 완료 보고]\n• 수정된 파일: $editedFiles\n• Antigravity (${result.modelUsed})가 수정을 완료했습니다. 아래 [다시 설치하기] 버튼을 눌러주세요.',
+        );
+      } else {
+        final String detail = result.error.isNotEmpty
+            ? result.error
+            : '파일 변경이 감지되지 않았습니다.';
+        _addMessage(
+          'progress',
+          '⚠️ Antigravity 디버깅 종료 (${result.modelUsed}): $detail',
+        );
+        if (mounted) {
+          setState(() => _status = 'Antigravity 디버깅 완료 (수정 미적용 또는 실패)');
+        }
+      }
+    } catch (error) {
+      _addMessage('progress', '❌ Antigravity 자동 디버깅 실행 중 오류: $error');
+      if (mounted) {
+        setState(() => _status = 'Antigravity 디버깅 실패');
+      }
+    } finally {
+      await _persistJournalAsync();
+      if (mounted) setState(() => _running = false);
     }
   }
 
@@ -707,6 +933,19 @@ class _OnlyChatJobRepairWindowState extends State<OnlyChatJobRepairWindow> {
           ],
         ),
         actions: <Widget>[
+          IconButton(
+            tooltip: 'Antigravity Orchestrator로 바로 디버깅',
+            icon: const Icon(Icons.auto_fix_high_rounded, size: 20),
+            onPressed: _running
+                ? null
+                : () => unawaited(
+                      _runAntigravityFallback(
+                        failureReason: '사용자가 수동으로 Antigravity 디버깅을 실행했습니다.',
+                        failureKind: 'manual_trigger',
+                        manualTrigger: true,
+                      ),
+                    ),
+          ),
           // 우측 상단 대화내용 전체 복사 버튼
           IconButton(
             tooltip: _copiedRecently ? '복사 완료!' : '대화 내용 전체 복사',

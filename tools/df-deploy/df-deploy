@@ -710,6 +710,7 @@ case "$cmd" in
   install-app) cmd_install_app "$@" ;;
   install-queue) exec python3 "$(dirname "$(realpath "$0")")/install_queue.py" "$@" ;;
   clean-byproducts) exec python3 "$(dirname "$(realpath "$0")")/byproduct_cleaner.py" "$@" ;;
+  antigravity-repair|debug-backlog) exec python3 "$(dirname "$(realpath "$0")")/antigravity_repair.py" "$@" ;;
   rm)     cmd_rm "$@" ;;
   doctor) cmd_doctor "$@" ;;
   ""|-h|--help|help)
@@ -726,6 +727,7 @@ USAGE
   df-deploy doctor
   df-deploy install-app --app /path/App.app --bundle com.example.app --device DEVICE_UDID
   df-deploy clean-byproducts [--days 3] [--dry-run] [--force]
+  df-deploy antigravity-repair <status|drain|repair-one> [options]
 
 FILES
   ~/.deletefix/projects.json       manifest

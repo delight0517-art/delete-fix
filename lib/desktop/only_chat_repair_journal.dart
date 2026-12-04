@@ -93,6 +93,17 @@ abstract final class OnlyChatRepairJournal {
     } catch (_) {}
   }
 
+  static String reportFilePathForSession(
+    String sessionId, {
+    Directory? logsDirOverride,
+  }) {
+    final String home = Platform.environment['HOME'] ?? '';
+    final Directory logsDir =
+        logsDirOverride ?? Directory('$home/Library/Logs/Delete Fix');
+    final String safeId = sessionId.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    return '${logsDir.path}/only_chat_repairs/repair_$safeId.md';
+  }
+
   /// 요청 실패가 발생하면 디버깅 대기열(`~/.deletefix/debug_backlog.json` 및
   /// `~/Library/Logs/Delete Fix/debug_backlog.md`)에 자동 등록한다.
   static Future<File?> recordDebugBacklogFailure({
@@ -101,6 +112,9 @@ abstract final class OnlyChatRepairJournal {
     required String projectRoot,
     required String error,
     String? stackTrace,
+    String? entryId,
+    String? failureKind,
+    String? jobId,
     Directory? backlogDirOverride,
     Directory? logsDirOverride,
   }) async {
@@ -117,10 +131,10 @@ abstract final class OnlyChatRepairJournal {
         logsDir.createSync(recursive: true);
       }
 
-      final String safeId =
-          sessionId.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-      final String reportPath =
-          '${logsDir.path}/only_chat_repairs/repair_$safeId.md';
+      final String reportPath = reportFilePathForSession(
+        sessionId,
+        logsDirOverride: logsDir,
+      );
       final DateTime now = DateTime.now();
       final String clippedTrace = stackTrace == null
           ? ''
@@ -140,10 +154,13 @@ abstract final class OnlyChatRepairJournal {
       }
 
       entries.add(<String, dynamic>{
-        'id': 'dbg_${now.microsecondsSinceEpoch}',
+        'id': entryId ?? 'dbg_${now.microsecondsSinceEpoch}',
         'recordedAt': now.toIso8601String(),
         'source': 'delete_fix_only_chat_repair',
         'status': 'pending_debug',
+        if (failureKind != null && failureKind.isNotEmpty)
+          'failureKind': failureKind,
+        if (jobId != null && jobId.isNotEmpty) 'jobId': jobId,
         'sessionId': sessionId,
         'jobTitle': jobTitle,
         'projectRoot': projectRoot,
