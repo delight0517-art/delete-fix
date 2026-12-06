@@ -1396,6 +1396,15 @@ class BuildAutoFixRegistry {
     }
 
     for (final BuildAutoFixPattern p in plan.patternsToRun) {
+      if (p.id == 'swift_compiler_error_ai_fix' &&
+          matches.any(
+            (BuildAutoFixOutcome m) =>
+                m.ranRemediation &&
+                m.reason == null &&
+                m.patternId.startsWith('swift_'),
+          )) {
+        continue;
+      }
       final bool budget = await _AutoFixBudget.hasRoom(p.id, project);
       if (!budget) {
         job.appendLine('');

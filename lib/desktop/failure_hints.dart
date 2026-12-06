@@ -19,6 +19,7 @@ import 'ios_cocoapods_prepare.dart';
 import 'ios_coredevice_tunnel_warmup.dart';
 import 'ios_entitlement_provisioning_fix.dart';
 import 'ios_profile_dev_fast_path.dart';
+import 'job_auto_retry.dart';
 import 'project_ios_install_script.dart';
 import 'project_rebuild_script.dart';
 import 'receive_sharing_intent_extension_fix.dart';
@@ -2772,8 +2773,10 @@ class FailureHints {
         job.canonicalProjectRoot ??
         job.retrySpec?.projectRoot ??
         inferProjectRootFromJobLogLines(job.log);
-    final String? bundleId = _inferBundleIdFromJobLog(job.log);
-    final String? deviceId = inferDeviceIdFromJobLogLines(job.log);
+    final String? bundleId =
+        _inferBundleIdFromJobLog(job.log) ?? job.retrySpec?.bundleId;
+    final String? deviceId =
+        inferDeviceIdFromJobLogLines(job.log) ?? job.retrySpec?.deviceId;
     final String joined = job.log.join('\n');
 
     if (projectRoot != null && DartCompileAutofix.isEligible(joined)) {
@@ -2813,6 +2816,27 @@ class FailureHints {
     }
 
     Future<void> autoRetry() async {
+      if (projectRoot != null &&
+          (job.title == 'df-deploy 자동 우회' ||
+              job.title == 'df-deploy 자동 재시도')) {
+        final String? dfProject = findDfDeployProjectNameForRoot(projectRoot);
+        final String home = Platform.environment['HOME'] ?? '';
+        final String dfDeployBin = '$home/.local/bin/df-deploy';
+        if (dfProject != null && File(dfDeployBin).existsSync()) {
+          unawaited(
+            launchDfDeployJob(
+              title: 'df-deploy 자동 재시도',
+              dfProject: dfProject,
+              projectRoot: projectRoot,
+              bundleId: bundleId,
+              deviceId: deviceId,
+              retrySpec: job.retrySpec,
+              reasonLabel: '자동 수리 후 재시도',
+            ),
+          );
+          return;
+        }
+      }
       if (projectRoot == null ||
           bundleId == null ||
           deviceId == null ||
@@ -2842,13 +2866,18 @@ class FailureHints {
     }
   }
 
-  /// Pulls the iOS bundle identifier out of `flutter build` log lines like:
-  ///   `Building com.example.videoEditorAutoSync for device (ios-release)...`
+  /// Pulls the iOS bundle identifier out of `flutter build` or `df-deploy` log lines.
   /// Returns null if not found.
   static String? _inferBundleIdFromJobLog(List<String> lines) {
-    final RegExp re = RegExp(r'Building (?<id>[A-Za-z0-9._\-]+) for device');
+    final RegExp buildingRe = RegExp(
+      r'Building (?<id>[A-Za-z0-9._\-]+) for device',
+    );
+    final RegExp markerRe = RegExp(
+      r'▌\s*번들:\s*(?<id>[A-Za-z0-9._\-]+)',
+    );
     for (final String l in lines) {
-      final RegExpMatch? m = re.firstMatch(l);
+      final RegExpMatch? m =
+          buildingRe.firstMatch(l) ?? markerRe.firstMatch(l);
       if (m == null) continue;
       final String? id = m.namedGroup('id');
       if (id != null && id.contains('.')) return id;

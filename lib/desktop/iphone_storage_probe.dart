@@ -193,14 +193,17 @@ class IphoneStorageProbe {
   }
 }
 
-/// Parses `xcrun devicectl … --device <id>` from job log lines.
+/// Parses `--device <id>` or `▌ 기기: <id>` (CoreDevice UUID or 25-char Hardware UDID)
+/// from job log lines.
 String? inferDeviceIdFromJobLogLines(List<String> log) {
+  final RegExp flagRe = RegExp(
+    r'--device\s+([0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{16}))',
+  );
+  final RegExp markerRe = RegExp(
+    r'▌\s*기기:\s*([0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{16}))',
+  );
   for (final String line in log) {
-    final RegExp re = RegExp(
-      r'--device\s+([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-'
-      r'[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})',
-    );
-    final RegExpMatch? m = re.firstMatch(line);
+    final RegExpMatch? m = flagRe.firstMatch(line) ?? markerRe.firstMatch(line);
     if (m != null) return m.group(1);
   }
   return null;

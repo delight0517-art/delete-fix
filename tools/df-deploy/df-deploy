@@ -567,6 +567,9 @@ DEVICE='$device'
 BUNDLE='$bundle'
 
 echo "▶ $name · iOS deploy · \$(date '+%H:%M:%S')"
+echo "▌ 프로젝트: \$SRC"
+echo "▌ 번들: \$BUNDLE"
+echo "▌ 기기: \$DEVICE"
 
 EOS
   if [[ -n "$mirror" ]]; then

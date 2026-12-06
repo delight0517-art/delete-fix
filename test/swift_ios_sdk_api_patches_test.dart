@@ -264,6 +264,15 @@ Encountered error while building for device.
       expect(parsed.first.column, 17);
       expect(parsed.first.message, "Type 'Foo' has no member 'bar'");
     });
+
+    test('does not block AI Swift fallback for non-catalog Cannot find in scope errors', () {
+      const String log = '''
+Swift Compiler Error (Xcode): Cannot find 'CustomUnknownHelper' in scope
+/Users/example/app/ios/Runner/Foo.swift:18:9
+''';
+      expect(failureLogLooksLikeSwiftMissingAppleFrameworkImport(log), isFalse);
+      expect(failureLogLooksLikeSwiftUnknownCompilerError(log), isTrue);
+    });
   });
 }
 

@@ -260,7 +260,7 @@ String? extractSwiftMissingSymbolName(String logText) {
   return re.firstMatch(logText)?.group(1);
 }
 
-/// Known Apple Screen Time / system framework symbols -> module name.
+/// Known Apple Screen Time / iOS system framework symbols -> module name.
 const Map<String, String> kAppleSwiftSymbolToFramework = <String, String>{
   'DeviceActivityCenter': 'DeviceActivity',
   'DeviceActivityName': 'DeviceActivity',
@@ -279,6 +279,23 @@ const Map<String, String> kAppleSwiftSymbolToFramework = <String, String>{
   'ApplicationToken': 'ManagedSettings',
   'ActivityCategoryToken': 'ManagedSettings',
   'WebDomainToken': 'ManagedSettings',
+  'WidgetCenter': 'WidgetKit',
+  'TimelineProvider': 'WidgetKit',
+  'BGTaskScheduler': 'BackgroundTasks',
+  'BGAppRefreshTask': 'BackgroundTasks',
+  'BGProcessingTask': 'BackgroundTasks',
+  'UNUserNotificationCenter': 'UserNotifications',
+  'UNMutableNotificationContent': 'UserNotifications',
+  'SFSafariViewController': 'SafariServices',
+  'SFContentBlockerManager': 'SafariServices',
+  'WKWebView': 'WebKit',
+  'WKWebViewConfiguration': 'WebKit',
+  'CLLocationManager': 'CoreLocation',
+  'UTType': 'UniformTypeIdentifiers',
+  'LAContext': 'LocalAuthentication',
+  'PHPhotoLibrary': 'Photos',
+  'PHPickerViewController': 'PhotosUI',
+  'AnyCancellable': 'Combine',
 };
 
 /// True when `Cannot find '<Symbol>' in scope` names a known Apple framework
@@ -462,7 +479,7 @@ bool failureLogLooksLikeSwiftUnknownCompilerError(String logText) {
 
   // Already handled by rule-based patterns — do not escalate to AI.
   if (failureLogLooksLikeIosSwiftSdkApiMismatch(logText)) return false;
-  if (failureLogLooksLikeSwiftCannotFindInScope(logText)) return false;
+  if (failureLogLooksLikeSwiftMissingAppleFrameworkImport(logText)) return false;
 
   // Must have at least one parseable Swift error at a known source location
   // that is not inside Pods or DerivedData (those we can't patch).

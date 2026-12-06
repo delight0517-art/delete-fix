@@ -14,7 +14,6 @@ import 'only_chat_failure_diagnostic.dart';
 import 'only_chat_job_repair_launcher.dart';
 
 /// Looks up the `df-deploy` manifest project key whose `rootPath` matches [projectRoot].
-@visibleForTesting
 String? findDfDeployProjectNameForRoot(
   String projectRoot, {
   String? manifestPath,
@@ -48,6 +47,87 @@ String _normalizeDirPath(String raw) {
     p = p.substring(0, p.length - 1);
   }
   return p;
+}
+
+/// Runs `~/.local/bin/df-deploy run <dfProject>` inside a tracked [Job].
+/// Returns true if the process exited with 0.
+Future<bool> launchDfDeployJob({
+  required String title,
+  required String dfProject,
+  required String projectRoot,
+  String? bundleId,
+  String? deviceId,
+  JobRetrySpec? retrySpec,
+  required String reasonLabel,
+}) async {
+  final String home = Platform.environment['HOME'] ?? '';
+  final String dfDeployBin = '$home/.local/bin/df-deploy';
+  final Job dfJob = JobController.instance.add(
+    title: title,
+    subtitle: dfProject,
+  );
+  dfJob.bindProjectRoot(projectRoot);
+  if (retrySpec != null) {
+    dfJob.setRetrySpec(retrySpec);
+  }
+  dfJob.autoRetryAllowed = false;
+  dfJob.appendLine('▶ $dfDeployBin run $dfProject ($reasonLabel)');
+  dfJob.appendLine('▌ 프로젝트: $projectRoot');
+  if (bundleId != null && bundleId.trim().isNotEmpty) {
+    dfJob.appendLine('▌ 번들: $bundleId');
+  }
+  if (deviceId != null && deviceId.trim().isNotEmpty) {
+    dfJob.appendLine('▌ 기기: $deviceId');
+  }
+  try {
+    final Process proc = await Process.start(
+      dfDeployBin,
+      <String>['run', dfProject],
+      environment: <String, String>{
+        ...Platform.environment,
+        'PATH':
+            '$home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${Platform.environment['PATH'] ?? ''}',
+      },
+    );
+    dfJob.bindActiveChildProcess(proc);
+    final Completer<void> outDone = Completer<void>();
+    final Completer<void> errDone = Completer<void>();
+    proc.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(
+          dfJob.appendLine,
+          onDone: () => outDone.complete(),
+          onError: (_) {
+            if (!outDone.isCompleted) outDone.complete();
+          },
+        );
+    proc.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(
+          (String line) => dfJob.appendLine('stderr: $line'),
+          onDone: () => errDone.complete(),
+          onError: (_) {
+            if (!errDone.isCompleted) errDone.complete();
+          },
+        );
+    final int exitCode = await proc.exitCode;
+    await Future.wait<void>(<Future<void>>[outDone.future, errDone.future]);
+    if (exitCode == 0) {
+      dfJob.appendLine('✓ $title 완료 ($dfProject)');
+      dfJob.markSucceeded();
+      return true;
+    }
+    dfJob.appendLine('✗ $title 실패 ($dfProject, exit $exitCode)');
+    dfJob.markFailed();
+    return false;
+  } catch (e, st) {
+    debugPrint('launchDfDeployJob($dfProject): $e\n$st');
+    dfJob.appendLine('❌ df-deploy 실행 오류: $e');
+    dfJob.markFailed();
+    return false;
+  }
 }
 
 /// When a job fails, optionally re-run the same pipeline or trigger Only Chat AI fix
@@ -125,67 +205,17 @@ class JobAutoRetry {
           );
           _inFlight.add(job.id);
           unawaited(() async {
-            final Job fallbackJob = JobController.instance.add(
-              title: 'df-deploy 자동 우회',
-              subtitle: dfProject,
-            );
-            fallbackJob.bindProjectRoot(spec.projectRoot);
-            fallbackJob.appendLine(
-              '▶ $dfDeployBin run $dfProject (release_source_guard 우회)',
-            );
-            fallbackJob.appendLine('▌ 프로젝트: ${spec.projectRoot}');
             try {
-              final Process proc = await Process.start(
-                dfDeployBin,
-                <String>['run', dfProject],
-                environment: <String, String>{
-                  ...Platform.environment,
-                  'PATH':
-                      '${Platform.environment['HOME'] ?? ''}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${Platform.environment['PATH'] ?? ''}',
-                },
+              final bool ok = await launchDfDeployJob(
+                title: 'df-deploy 자동 우회',
+                dfProject: dfProject,
+                projectRoot: spec.projectRoot,
+                bundleId: spec.bundleId,
+                deviceId: spec.deviceId,
+                retrySpec: spec,
+                reasonLabel: 'release_source_guard 우회',
               );
-              fallbackJob.bindActiveChildProcess(proc);
-              final Completer<void> outDone = Completer<void>();
-              final Completer<void> errDone = Completer<void>();
-              proc.stdout
-                  .transform(utf8.decoder)
-                  .transform(const LineSplitter())
-                  .listen(
-                    fallbackJob.appendLine,
-                    onDone: () => outDone.complete(),
-                    onError: (_) {
-                      if (!outDone.isCompleted) outDone.complete();
-                    },
-                  );
-              proc.stderr
-                  .transform(utf8.decoder)
-                  .transform(const LineSplitter())
-                  .listen(
-                    (String line) => fallbackJob.appendLine('stderr: $line'),
-                    onDone: () => errDone.complete(),
-                    onError: (_) {
-                      if (!errDone.isCompleted) errDone.complete();
-                    },
-                  );
-              final int exitCode = await proc.exitCode;
-              await Future.wait<void>(<Future<void>>[
-                outDone.future,
-                errDone.future,
-              ]);
-              if (exitCode == 0) {
-                fallbackJob.appendLine('✓ df-deploy 자동 우회 완료 ($dfProject)');
-                fallbackJob.markSucceeded();
-                clearLedgerFor(spec);
-              } else {
-                fallbackJob.appendLine(
-                  '✗ df-deploy 자동 우회 실패 ($dfProject, exit $exitCode)',
-                );
-                fallbackJob.markFailed();
-              }
-            } catch (e, st) {
-              debugPrint('JobAutoRetry df-deploy fallback: $e\n$st');
-              fallbackJob.appendLine('❌ df-deploy 실행 오류: $e');
-              fallbackJob.markFailed();
+              if (ok) clearLedgerFor(spec);
             } finally {
               _inFlight.remove(job.id);
             }

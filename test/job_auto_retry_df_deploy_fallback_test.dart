@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:app_delete_assistant/desktop/iphone_storage_probe.dart';
 import 'package:app_delete_assistant/desktop/job_auto_retry.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -49,6 +50,24 @@ void main() {
           manifestPath: manifest.path,
         ),
         isNull,
+      );
+    });
+  });
+
+  group('inferDeviceIdFromJobLogLines', () {
+    test('parses both CoreDevice UUID and 25-char hardware UDID markers', () {
+      expect(
+        inferDeviceIdFromJobLogLines(<String>[
+          '▶ detox · iOS deploy · 14:00:38',
+          '▌ 기기: 00008120-000C0DA902D8C01E',
+        ]),
+        '00008120-000C0DA902D8C01E',
+      );
+      expect(
+        inferDeviceIdFromJobLogLines(<String>[
+          'xcrun devicectl device install app --device FF688590-6923-5264-8C92-DEA3F99775A5 Runner.app',
+        ]),
+        'FF688590-6923-5264-8C92-DEA3F99775A5',
       );
     });
   });
