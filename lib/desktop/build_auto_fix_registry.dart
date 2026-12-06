@@ -1233,6 +1233,43 @@ class BuildAutoFixRegistry {
       },
     ),
     BuildAutoFixPattern(
+      id: 'swift_missing_apple_framework_import',
+      koTitle: 'Swift Apple 프레임워크 import 누락',
+      koOneLineCause:
+          '원인: `DeviceActivityCenter` 등 Apple 시스템 프레임워크 심볼을 참조하는 `.swift` '
+          '파일에 `#if canImport(...) import ... #endif` 가 빠져 컴파일이 멈춥니다. '
+          'Delete Fix가 누락된 프레임워크 import를 자동 추가합니다.',
+      detector: failureLogLooksLikeSwiftMissingAppleFrameworkImport,
+      safety: AutoFixSafety.cacheOnly,
+      autoRetryAfterFix: true,
+      remediation:
+          ({
+        void Function(String)? log,
+        String? projectRoot,
+        String? logText,
+      }) async {
+        final void Function(String) put = log ?? (_) {};
+        if (projectRoot == null || projectRoot.isEmpty) {
+          put('▌ ⚠ 프로젝트 루트를 알 수 없어 프레임워크 import 자동 수리를 건너뜁니다.');
+          return 'missing_project_root';
+        }
+        if (logText == null || logText.isEmpty) {
+          return 'missing_log_text';
+        }
+        final int n =
+            await SwiftIosSdkApiPatches.addMissingAppleFrameworkImports(
+          projectRoot: projectRoot,
+          logText: logText,
+          log: put,
+        );
+        if (n == 0) {
+          return 'no_missing_framework_import_applied';
+        }
+        put('▌ ✓ $n 개 파일 import 추가 완료 (.bak 백업 보관).');
+        return null;
+      },
+    ),
+    BuildAutoFixPattern(
       id: 'swift_target_membership_missing',
       koTitle: 'Swift 심볼 누락 (Target Membership 자동 복구)',
       koOneLineCause:
@@ -1326,13 +1363,17 @@ class BuildAutoFixRegistry {
   }) async {
     final String joined = job.log.join('\n');
     final String project = job.subtitle;
+    final String? projectRoot =
+        job.canonicalProjectRoot ??
+        job.retrySpec?.projectRoot ??
+        inferProjectRootFromJobLogLines(job.log);
     final List<BuildAutoFixOutcome> matches = <BuildAutoFixOutcome>[];
 
     final SelfHealJobPlan plan = await SelfHealOrchestrator.planJobRemediations(
       logText: joined,
       registry: _registry,
       generatorBuild: SelfHealOrchestrator.parseGeneratorBuildFromLog(joined),
-      projectRoot: job.canonicalProjectRoot,
+      projectRoot: projectRoot,
     );
 
     final String staleHint = SelfHealOrchestrator.generatorStaleScriptHint(
@@ -1384,7 +1425,7 @@ class BuildAutoFixRegistry {
       try {
         failure = await p.remediation(
           log: job.appendLine,
-          projectRoot: job.canonicalProjectRoot,
+          projectRoot: projectRoot,
           logText: joined,
         );
       } catch (e) {
@@ -1412,11 +1453,10 @@ class BuildAutoFixRegistry {
       final String? ledgerId = SelfHealCatalog.ledgerRemedyIdForRegistryPattern(
         p.id,
       );
-      final String? root = job.canonicalProjectRoot;
-      if (ledgerId != null && root != null && root.isNotEmpty) {
+      if (ledgerId != null && projectRoot != null && projectRoot.isNotEmpty) {
         await SelfHealRemedyLedger.recordApplied(
           remedyId: ledgerId,
-          projectRoot: root,
+          projectRoot: projectRoot,
           generatorBuild: plan.generatorBuild,
         );
       }

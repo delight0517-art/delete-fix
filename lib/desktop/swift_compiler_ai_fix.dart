@@ -33,20 +33,19 @@ List<SwiftCompilerError> parseSwiftCompilerErrors(String logText) {
   final RegExp inlineRe = RegExp(
     r'(/[^\s:]+\.swift):(\d+):(\d+):\s*error:\s*(.+)',
   );
+  final RegExp flutterHeaderRe = RegExp(
+    r'Swift Compiler Error \(Xcode\):\s*(.+)',
+  );
+  final RegExp flutterLocRe = RegExp(
+    r'^(/[^\s:]+\.swift):(\d+):(\d+)\s*$',
+  );
 
   final Set<String> seen = <String>{};
   final List<SwiftCompilerError> results = <SwiftCompilerError>[];
+  final List<String> lines = logText.split('\n');
+  String? pendingFlutterMsg;
 
-  for (final String rawLine in logText.split('\n')) {
-    final String line = rawLine.trim();
-    final RegExpMatch? m = inlineRe.firstMatch(line);
-    if (m == null) continue;
-
-    final String filePath = m.group(1)!;
-    final int lineNum = int.tryParse(m.group(2)!) ?? 0;
-    final int colNum = int.tryParse(m.group(3)!) ?? 0;
-    final String message = m.group(4)!.trim();
-
+  void addError(String filePath, int lineNum, int colNum, String message) {
     final String key = '$filePath:$lineNum:$message';
     if (seen.add(key) && lineNum > 0) {
       results.add(SwiftCompilerError(
@@ -55,6 +54,46 @@ List<SwiftCompilerError> parseSwiftCompilerErrors(String logText) {
         column: colNum,
         message: message,
       ));
+    }
+  }
+
+  for (final String rawLine in lines) {
+    final String line = rawLine.trim();
+    final RegExpMatch? m = inlineRe.firstMatch(line);
+    if (m != null) {
+      pendingFlutterMsg = null;
+      addError(
+        m.group(1)!,
+        int.tryParse(m.group(2)!) ?? 0,
+        int.tryParse(m.group(3)!) ?? 0,
+        m.group(4)!.trim(),
+      );
+      continue;
+    }
+
+    final RegExpMatch? header = flutterHeaderRe.firstMatch(line);
+    if (header != null) {
+      pendingFlutterMsg = header.group(1)!.trim();
+      continue;
+    }
+
+    if (pendingFlutterMsg != null) {
+      final RegExpMatch? loc = flutterLocRe.firstMatch(line);
+      if (loc != null) {
+        addError(
+          loc.group(1)!,
+          int.tryParse(loc.group(2)!) ?? 0,
+          int.tryParse(loc.group(3)!) ?? 0,
+          pendingFlutterMsg,
+        );
+        pendingFlutterMsg = null;
+      } else if (line.isEmpty ||
+          line.startsWith('Encountered error') ||
+          line.startsWith('Failed to build')) {
+        pendingFlutterMsg = null;
+      } else {
+        pendingFlutterMsg = '$pendingFlutterMsg $line';
+      }
     }
   }
 

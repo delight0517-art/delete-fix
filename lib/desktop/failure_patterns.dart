@@ -1,6 +1,8 @@
 /// Shared string matching for Xcode / Flutter failure logs (no Flutter UI).
 library;
 
+import 'dart:io';
+
 import 'native_ios_build_speed_self_heal.dart';
 
 /// A same-version candidate is a policy stop, not an installer failure.
@@ -258,6 +260,44 @@ String? extractSwiftMissingSymbolName(String logText) {
   return re.firstMatch(logText)?.group(1);
 }
 
+/// Known Apple Screen Time / system framework symbols -> module name.
+const Map<String, String> kAppleSwiftSymbolToFramework = <String, String>{
+  'DeviceActivityCenter': 'DeviceActivity',
+  'DeviceActivityName': 'DeviceActivity',
+  'DeviceActivitySchedule': 'DeviceActivity',
+  'DeviceActivityEvent': 'DeviceActivity',
+  'DeviceActivityMonitor': 'DeviceActivity',
+  'DeviceActivityReport': 'DeviceActivity',
+  'DeviceActivityFilter': 'DeviceActivity',
+  'DeviceActivityData': 'DeviceActivity',
+  'DeviceActivityResults': 'DeviceActivity',
+  'FamilyActivitySelection': 'FamilyControls',
+  'FamilyActivityPicker': 'FamilyControls',
+  'AuthorizationCenter': 'FamilyControls',
+  'FamilyControlsError': 'FamilyControls',
+  'ManagedSettingsStore': 'ManagedSettings',
+  'ApplicationToken': 'ManagedSettings',
+  'ActivityCategoryToken': 'ManagedSettings',
+  'WebDomainToken': 'ManagedSettings',
+};
+
+/// True when `Cannot find '<Symbol>' in scope` names a known Apple framework
+/// type whose `import <Framework>` is missing in the referencing `.swift` file.
+bool failureLogLooksLikeSwiftMissingAppleFrameworkImport(String logText) {
+  if (!failureLogLooksLikeSwiftCannotFindInScope(logText)) return false;
+  final RegExp re = RegExp(
+    r"cannot find '(\w+)' in scope",
+    caseSensitive: false,
+  );
+  for (final RegExpMatch m in re.allMatches(logText)) {
+    final String? sym = m.group(1);
+    if (sym != null && kAppleSwiftSymbolToFramework.containsKey(sym)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Newer iOS SDK: `CMTimeMultiplyByFloat64` requires `multiplier:` label.
 bool failureLogLooksLikeCmTimeMultiplyMissingLabel(String logText) {
   final String t = logText;
@@ -426,8 +466,14 @@ bool failureLogLooksLikeSwiftUnknownCompilerError(String logText) {
 
   // Must have at least one parseable Swift error at a known source location
   // that is not inside Pods or DerivedData (those we can't patch).
-  final RegExp re = RegExp(r'(/[^\s:]+\.swift):(\d+):\d+:\s*error:');
-  for (final RegExpMatch m in re.allMatches(logText)) {
+  final RegExp inlineRe = RegExp(r'(/[^\s:]+\.swift):(\d+):\d+:\s*error:');
+  final RegExp flutterLocRe = RegExp(r'^(/[^\s:]+\.swift):(\d+):\d+\s*$', multiLine: true);
+  final Iterable<RegExpMatch> matches = <RegExpMatch>[
+    ...inlineRe.allMatches(logText),
+    if (logText.contains('Swift Compiler Error (Xcode):'))
+      ...flutterLocRe.allMatches(logText),
+  ];
+  for (final RegExpMatch m in matches) {
     final String path = m.group(1)!;
     if (path.contains('/Pods/')) continue;
     if (path.contains('/DerivedData/')) continue;
@@ -767,7 +813,8 @@ bool failureLogLooksLikeFlutterVersionMismatch(String logText) {
           logText.contains('MISMATCH'));
 }
 
-/// Parses `(cwd: /path)` from Flutter / shell job log lines.
+/// Parses `(cwd: /path)` from Flutter / shell job log lines, falling back to
+/// terminal project markers or verified on-disk source paths in compiler logs.
 String? inferProjectRootFromJobLogLines(List<String> log) {
   for (final String line in log) {
     const String needle = '(cwd: ';
@@ -781,6 +828,24 @@ String? inferProjectRootFromJobLogLines(List<String> log) {
   }
   final String? terminalCanon = inferCanonicalProjectRootFromJobLogLines(log);
   if (terminalCanon != null) return terminalCanon;
+  final RegExp sourcePathRe = RegExp(
+    r'(/[^\s:]+?)/(?:ios|macos|android|lib|test)/[^\s:]+\.(?:swift|dart|kt|m|mm|h)\b',
+  );
+  for (final String line in log) {
+    final RegExpMatch? m = sourcePathRe.firstMatch(line);
+    if (m == null) continue;
+    final String candidate = m.group(1)!.trim();
+    if (!_looksLikeAbsoluteProjectPath(candidate)) continue;
+    if (candidate.contains('/Pods') || candidate.contains('/DerivedData')) {
+      continue;
+    }
+    try {
+      if (File('$candidate/pubspec.yaml').existsSync() ||
+          Directory('$candidate/ios').existsSync()) {
+        return candidate;
+      }
+    } catch (_) {}
+  }
   return null;
 }
 

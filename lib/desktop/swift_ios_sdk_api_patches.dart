@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'failure_patterns.dart';
+
 /// Deterministic, rule-based Swift source patches for known iOS SDK API drift.
 ///
 /// These run BEFORE the AI fallback in [BuildAutoFixRegistry]. They are 100 %
@@ -132,6 +134,112 @@ abstract final class SwiftIosSdkApiPatches {
       if (next == src) continue;
       await _backupAndWrite(f, src, next, put);
       put('▌ ✓ Swift init 모호성 자동 교정: ${_shortName(f.path)}');
+      patched++;
+    }
+    return patched;
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 4. Missing Apple framework import (`Cannot find 'DeviceActivityCenter' in scope`).
+  // ───────────────────────────────────────────────────────────────────────────
+
+  /// Adds missing `#if canImport(<Framework>) / import <Framework> / #endif`
+  /// blocks to `.swift` files under `<projectRoot>/ios/` when the compiler
+  /// reports `Cannot find '<AppleSymbol>' in scope`.
+  static Future<int> addMissingAppleFrameworkImports({
+    required String projectRoot,
+    required String logText,
+    void Function(String)? log,
+  }) async {
+    final void Function(String) put = log ?? (_) {};
+    final List<File> swiftFiles = _swiftFilesUnder(projectRoot);
+    if (swiftFiles.isEmpty) return 0;
+
+    final RegExp symRe = RegExp(
+      r"cannot find '(\w+)' in scope",
+      caseSensitive: false,
+    );
+    final RegExp pathRe = RegExp(r'(/[^\s:]+\.swift):(\d+):(\d+)');
+    final Map<String, Set<String>> neededByBasename = <String, Set<String>>{};
+
+    final List<String> lines = logText.split('\n');
+    String? pendingSymbol;
+    for (final String rawLine in lines) {
+      final String line = rawLine.trim();
+      final RegExpMatch? sm = symRe.firstMatch(line);
+      if (sm != null) {
+        final String? sym = sm.group(1);
+        final String? fw = sym == null ? null : kAppleSwiftSymbolToFramework[sym];
+        final RegExpMatch? pmSame = pathRe.firstMatch(line);
+        if (fw != null && pmSame != null) {
+          final String base = pmSame.group(1)!.split('/').last;
+          (neededByBasename[base] ??= <String>{}).add(fw);
+          pendingSymbol = null;
+        } else {
+          pendingSymbol = fw;
+        }
+        continue;
+      }
+      if (pendingSymbol != null) {
+        final RegExpMatch? pmNext = pathRe.firstMatch(line);
+        if (pmNext != null) {
+          final String base = pmNext.group(1)!.split('/').last;
+          (neededByBasename[base] ??= <String>{}).add(pendingSymbol);
+          pendingSymbol = null;
+        } else if (line.isEmpty || line.startsWith('Encountered error')) {
+          pendingSymbol = null;
+        }
+      }
+    }
+
+    if (neededByBasename.isEmpty) return 0;
+
+    int patched = 0;
+    for (final File f in swiftFiles) {
+      final String base = f.path.split('/').last;
+      final Set<String>? frameworks = neededByBasename[base];
+      if (frameworks == null || frameworks.isEmpty) continue;
+
+      final String src = await f.readAsString();
+      final List<String> missing = frameworks
+          .where((String fw) =>
+              !RegExp('^\\s*import\\s+$fw\\b', multiLine: true).hasMatch(src))
+          .toList()
+        ..sort();
+      if (missing.isEmpty) continue;
+
+      final List<String> srcLines = src.split('\n');
+      int insertAt = 0;
+      for (int i = 0; i < srcLines.length && i < 40; i++) {
+        final String t = srcLines[i].trim();
+        if (t.startsWith('import ')) {
+          insertAt = i + 1;
+        } else if (t == '#endif' && insertAt > 0 && i - insertAt <= 2) {
+          insertAt = i + 1;
+        }
+      }
+
+      final List<String> block = <String>[
+        for (final String fw in missing) ...<String>[
+          '',
+          '#if canImport($fw)',
+          'import $fw',
+          '#endif',
+        ],
+      ];
+      final List<String> nextLines = <String>[
+        ...srcLines.sublist(0, insertAt),
+        ...block,
+        ...srcLines.sublist(insertAt),
+      ];
+      final String next = nextLines.join('\n');
+      if (next == src) continue;
+
+      await _backupAndWrite(f, src, next, put);
+      put(
+        '▌ ✓ Apple 프레임워크 import 추가 (${missing.join(", ")}): '
+        '${_shortName(f.path)}',
+      );
       patched++;
     }
     return patched;

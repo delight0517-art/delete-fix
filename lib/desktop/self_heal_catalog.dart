@@ -315,6 +315,14 @@ abstract final class SelfHealCatalog {
       terminalAutofixId: 'swiftapi',
       mutatesPbxproj: false,
     ),
+    SelfHealRemedySpec(
+      id: 'ios_swift_missing_apple_import',
+      layer: SelfHealLayer.inAppJob,
+      exclusionGroup: SelfHealExclusionGroup.iosSwiftCompile,
+      priority: 88,
+      registryPatternId: 'swift_missing_apple_framework_import',
+      mutatesPbxproj: false,
+    ),
     // Source file exists on disk but was never added to the Runner target
     // (`Cannot find 'X' in scope`). Adds the missing PBXFileReference /
     // PBXBuildFile / group / Sources entries, anchored on the referencing file.

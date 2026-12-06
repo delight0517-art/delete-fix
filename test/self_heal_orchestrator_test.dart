@@ -1,5 +1,4 @@
 import 'package:app_delete_assistant/desktop/build_auto_fix_registry.dart';
-import 'package:app_delete_assistant/desktop/failure_patterns.dart';
 import 'package:app_delete_assistant/desktop/self_heal_catalog.dart';
 import 'package:app_delete_assistant/desktop/self_heal_orchestrator.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +50,20 @@ Embedded binary's bundle identifier is not prefixed
           })
           .length;
       expect(mutators, lessThanOrEqualTo(1));
+    });
+
+    test('prefers missing Apple framework import over target membership', () async {
+      const String log = '''
+Swift Compiler Error (Xcode): Cannot find 'DeviceActivityCenter' in scope
+/Users/example/app/ios/Runner/AppLimitPlugin.swift:107:28
+''';
+      final plan = await SelfHealOrchestrator.planJobRemediations(
+        logText: log,
+        registry: BuildAutoFixRegistry.knownPatterns,
+      );
+      final ids = plan.patternsToRun.map((p) => p.id).toList();
+      expect(ids, contains('swift_missing_apple_framework_import'));
+      expect(ids, isNot(contains('swift_target_membership_missing')));
     });
   });
 

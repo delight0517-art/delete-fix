@@ -129,9 +129,11 @@ class JobAutoRetry {
               title: 'df-deploy 자동 우회',
               subtitle: dfProject,
             );
+            fallbackJob.bindProjectRoot(spec.projectRoot);
             fallbackJob.appendLine(
               '▶ $dfDeployBin run $dfProject (release_source_guard 우회)',
             );
+            fallbackJob.appendLine('▌ 프로젝트: ${spec.projectRoot}');
             try {
               final Process proc = await Process.start(
                 dfDeployBin,

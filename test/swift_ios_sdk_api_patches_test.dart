@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:app_delete_assistant/desktop/failure_patterns.dart';
+import 'package:app_delete_assistant/desktop/swift_compiler_ai_fix.dart';
 import 'package:app_delete_assistant/desktop/swift_ios_sdk_api_patches.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -203,6 +204,65 @@ final class Bridge {
       } finally {
         await tmp.delete(recursive: true);
       }
+    });
+  });
+
+  group('SwiftIosSdkApiPatches.addMissingAppleFrameworkImports', () {
+    test('adds missing DeviceActivity import when DeviceActivityCenter is not in scope', () async {
+      final Directory tmp = await _makeIosProjectWithFile(
+        'Runner/AppLimitPlugin.swift',
+        '''
+import Flutter
+import UIKit
+
+#if canImport(FamilyControls)
+import FamilyControls
+#endif
+
+final class AppLimitPlugin {}
+''',
+      );
+      try {
+        final String log = '''
+Swift Compiler Error (Xcode): Cannot find 'DeviceActivityCenter' in scope
+${tmp.path}/ios/Runner/AppLimitPlugin.swift:107:28
+''';
+        expect(failureLogLooksLikeSwiftMissingAppleFrameworkImport(log), isTrue);
+        expect(
+          inferProjectRootFromJobLogLines(log.split('\n')),
+          tmp.path,
+        );
+        final int n = await SwiftIosSdkApiPatches.addMissingAppleFrameworkImports(
+          projectRoot: tmp.path,
+          logText: log,
+        );
+        expect(n, 1);
+        final String patched =
+            await File('${tmp.path}/ios/Runner/AppLimitPlugin.swift')
+                .readAsString();
+        expect(patched, contains('#if canImport(DeviceActivity)'));
+        expect(patched, contains('import DeviceActivity'));
+      } finally {
+        await tmp.delete(recursive: true);
+      }
+    });
+  });
+
+  group('parseSwiftCompilerErrors & failureLogLooksLikeSwiftUnknownCompilerError', () {
+    test('parses two-line Flutter Swift Compiler Error (Xcode) format', () {
+      const String log = '''
+Failed to build iOS app
+Swift Compiler Error (Xcode): Type 'Foo' has no member 'bar'
+/Users/example/app/ios/Runner/Foo.swift:42:17
+Encountered error while building for device.
+''';
+      expect(failureLogLooksLikeSwiftUnknownCompilerError(log), isTrue);
+      final List<SwiftCompilerError> parsed = parseSwiftCompilerErrors(log);
+      expect(parsed, hasLength(1));
+      expect(parsed.first.filePath, '/Users/example/app/ios/Runner/Foo.swift');
+      expect(parsed.first.line, 42);
+      expect(parsed.first.column, 17);
+      expect(parsed.first.message, "Type 'Foo' has no member 'bar'");
     });
   });
 }
