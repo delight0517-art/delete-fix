@@ -39,7 +39,9 @@ example, version `1.2.0+19` uses tag `v1.2.0-build19`. The GitHub Actions
 workflow checks the tag, performs a Mac build, then publishes the tagged source
 ZIP and checksum. It uses GitHub's temporary workflow identity and requires no
 personal access token or repository signing secret. Pushing the tag uses the
-maintainer's existing GitHub access.
+maintainer's existing GitHub access. If a tag event does not start a run, select
+**Publish Delete Fix for macOS → Run workflow** in GitHub Actions and provide
+the existing tag.
 
 ## Build locally
 
