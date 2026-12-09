@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import antigravity_repair as ar  # noqa: E402
+import repair_providers as providers  # noqa: E402
 
 
 def _make_paths(tmp: Path) -> ar.RepairPaths:
@@ -224,6 +226,33 @@ class AntigravityRepairTests(unittest.TestCase):
             codex.assert_not_called()
             self.assertFalse(result['fixed'])
             self.assertEqual(result['changedFiles'], ['pubspec.yaml'])
+
+    def test_router_uses_an_explicit_gpt_model_and_read_only_tools(self):
+        status = {'routerModels': ['gpt-oss:20b', 'ollama/qwen', 'gpt-6-luna'],
+                  'accountRouterReadiness': {'connected': True, 'available': None}}
+        events = (
+            b'data: {"type":"message_delta","delta":"proposal"}\n'
+            b'data: {"type":"turn_complete"}\n'
+            b'data: [DONE]\n'
+        )
+        with mock.patch.object(providers._HTTP, 'open', side_effect=[
+            io.BytesIO(json.dumps(status).encode()), io.BytesIO(events),
+        ]) as request:
+            result = providers.router_proposal(project_root='/repo', prompt='test', timeout_seconds=10)
+        self.assertTrue(result['ok'])
+        body = json.loads(request.call_args.args[0].data)
+        self.assertEqual(body['modelSelection'], 'account-router:gpt-6-luna')
+        self.assertEqual(body['allowedTools'], ['read_file'])
+        self.assertEqual(body['approvalPolicy'], 'read-only')
+        self.assertNotIn('workspaceWriteApproval', body)
+
+    def test_router_does_not_dispatch_when_only_local_models_exist(self):
+        status = {'routerModels': ['gpt-oss:20b', 'ollama/qwen'],
+                  'accountRouterReadiness': {'connected': True}}
+        with mock.patch.object(providers._HTTP, 'open', return_value=io.BytesIO(json.dumps(status).encode())) as request:
+            result = providers.router_proposal(project_root='/repo', prompt='test', timeout_seconds=10)
+        self.assertFalse(result['ok'])
+        request.assert_called_once()
 
     def test_no_changes_and_apple_login_marker_semantics(self):
         with tempfile.TemporaryDirectory() as td:
