@@ -5,6 +5,12 @@ A Mac app for the indie iOS developer's reinstall loop.
 
 Built with Flutter, talks to the iPhone through Apple's `xcrun devicectl`.
 
+Open-source software by GeunHu Kim (김근후), licensed under GPL-3.0-only.
+Download the [macOS source installer](https://github.com/delight0517-art/delete-fix/releases/latest)
+and run `bash install.command` from the extracted folder. Run
+`bash uninstall.command` from the same folder to move the app to Trash and keep
+your settings. See the [installation requirements](DISTRIBUTION.md).
+
 > Inspired by a daily problem: stuck Flutter test apps that won't uninstall from the home screen, and the painful round-trip between editor → terminal → phone whenever you want to retry a build.
 
 ---

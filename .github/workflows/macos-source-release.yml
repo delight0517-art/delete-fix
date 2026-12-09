@@ -1,0 +1,63 @@
+name: Publish Delete Fix for macOS
+
+on:
+  push:
+    tags:
+      - 'v*-build*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check tag against app version
+        run: |
+          version="$(sed -n 's/^version: //p' pubspec.yaml)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "v${version/+/-build}"
+      - name: Set up Flutter 3.44.8
+        run: |
+          git clone --depth 1 --branch 3.44.8 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = 058e0af2c2b57e369d905a03ac9748b0ebf543c6
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build and verify app without signing credentials
+        run: |
+          bash -n install.command
+          bash -n uninstall.command
+          bash -n scripts/macos_distribution.sh
+          bash install.command --build-only
+          bash uninstall.command --dry-run
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Package the tagged source and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="Delete-Fix-${GITHUB_REF_NAME}-macOS-source"
+          cd "$RUNNER_TEMP"
+          git -C "$GITHUB_WORKSPACE" archive --format=zip --prefix="$name/" \
+            --output="$name.zip" "$GITHUB_SHA"
+          sha256sum "$name.zip" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "$name.zip" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Delete Fix ${GITHUB_REF_NAME} for macOS" \
+            --notes "Download the macOS source installer ZIP, extract it, and run bash install.command. It builds on your Mac with Xcode, Flutter and CocoaPods. Run bash uninstall.command to move the app to Trash and keep your data. No account or manually configured token is required for download or Mac installation."
