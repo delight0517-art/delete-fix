@@ -145,6 +145,86 @@ class AntigravityRepairTests(unittest.TestCase):
             self.assertIn('quota exhausted', res['primaryError'])
             self.assertEqual(res['changedFiles'], ['pubspec.yaml'])
 
+    def test_router_exhaustion_uses_chatgpt_and_applies_a_checked_proposal(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            repo = tmp / 'repo'
+            _init_git_repo(repo)
+            patch = (
+                'diff --git a/pubspec.yaml b/pubspec.yaml\n'
+                '--- a/pubspec.yaml\n+++ b/pubspec.yaml\n'
+                '@@ -1,2 +1,2 @@\n name: demo\n'
+                '-version: 1.0.0+1\n+version: 1.0.0+2\n'
+            )
+            with mock.patch.object(ar, 'resolve_agy_bin', return_value='/usr/local/bin/agy'), \
+                 mock.patch.object(ar, '_invoke_single_agy', return_value={
+                     'ok': False, 'model': 'Gemini', 'error': 'quota exhausted',
+                 }) as gemini, \
+                 mock.patch.object(ar, 'router_proposal', return_value={
+                     'ok': False, 'model': 'Only Chat Account Router', 'error': 'unavailable',
+                 }) as router, \
+                 mock.patch.object(ar, 'codex_proposal', return_value={
+                     'ok': True, 'model': 'ChatGPT · signed-in Codex',
+                     'response': json.dumps({'summary': 'Fixed version', 'patch': patch}),
+                 }) as codex:
+                result = ar.run_agy_with_fallback(
+                    paths=_make_paths(tmp), project_root=str(repo), job_title='test', session_id='t',
+                )
+            self.assertEqual(gemini.call_count, 2)
+            router.assert_called_once()
+            codex.assert_called_once()
+            self.assertTrue(result['fixed'])
+            self.assertEqual(result['modelUsed'], 'ChatGPT · signed-in Codex')
+            self.assertEqual(result['changedFiles'], ['pubspec.yaml'])
+            self.assertIn('version: 1.0.0+2', (repo / 'pubspec.yaml').read_text())
+
+    def test_router_is_used_without_antigravity_and_blocks_creation(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            repo = tmp / 'repo'
+            _init_git_repo(repo)
+            patch = (
+                'diff --git a/unrequested b/unrequested\n'
+                'new file mode 100644\n--- /dev/null\n+++ b/unrequested\n'
+                '@@ -0,0 +1 @@\n+not an authorized file\n'
+            )
+            with mock.patch.object(ar, 'resolve_agy_bin', return_value=None), \
+                 mock.patch.object(ar, 'router_proposal', return_value={
+                     'ok': True, 'model': 'Only Chat Account Router',
+                     'response': json.dumps({'summary': 'Invalid', 'patch': patch}),
+                 }) as router, mock.patch.object(ar, 'codex_proposal') as codex:
+                result = ar.run_agy_with_fallback(
+                    paths=_make_paths(tmp), project_root=str(repo), job_title='test', session_id='t',
+                )
+            router.assert_called_once()
+            codex.assert_not_called()
+            self.assertFalse(result['fixed'])
+            self.assertFalse((repo / 'unrequested').exists())
+            self.assertIn('existing text files', result['error'])
+
+    def test_provider_that_modified_source_does_not_trigger_another_provider(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            repo = tmp / 'repo'
+            _init_git_repo(repo)
+
+            def incomplete_edit(**_):
+                (repo / 'pubspec.yaml').write_text('name: demo\nversion: 1.0.0+2\n')
+                return {'ok': False, 'model': 'Gemini', 'error': 'quota exhausted'}
+
+            with mock.patch.object(ar, 'resolve_agy_bin', return_value='/usr/local/bin/agy'), \
+                 mock.patch.object(ar, '_invoke_single_agy', side_effect=incomplete_edit) as gemini, \
+                 mock.patch.object(ar, 'router_proposal') as router, \
+                 mock.patch.object(ar, 'codex_proposal') as codex:
+                result = ar.run_agy_with_fallback(
+                    paths=_make_paths(tmp), project_root=str(repo), job_title='test', session_id='t',
+                )
+            gemini.assert_called_once()
+            router.assert_not_called()
+            codex.assert_not_called()
+            self.assertFalse(result['fixed'])
+            self.assertEqual(result['changedFiles'], ['pubspec.yaml'])
+
     def test_no_changes_and_apple_login_marker_semantics(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

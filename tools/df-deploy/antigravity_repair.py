@@ -25,6 +25,14 @@ import sys
 import time
 from typing import Any
 
+from repair_providers import (
+    APPLE_LOGIN_MARKER,
+    apply_proposal,
+    codex_proposal,
+    router_proposal,
+    unavailable,
+)
+
 PRIMARY_MODEL = os.environ.get('DELETEFIX_AGY_PRIMARY_MODEL', 'gemini-pro-orchestrator-neon')
 FALLBACK_MODEL = os.environ.get('DELETEFIX_AGY_FALLBACK_MODEL', 'gemini-4-hydrogen-high')
 DEFAULT_TIMEOUT_SECONDS = int(os.environ.get('DELETEFIX_AGY_TIMEOUT_SECONDS', '480'))
@@ -58,7 +66,6 @@ STRIP_ENV_KEYS = (
     'ANTIGRAVITY_SOURCE_METADATA',
 )
 
-APPLE_LOGIN_MARKER = '[DELETEFIX_USER_ACTION:APPLE_DEVELOPER_LOGIN]'
 
 _AUTO_UPDATE_MODULE: Any | None = None
 
@@ -584,22 +591,6 @@ def run_agy_with_fallback(
         }
 
     agy_bin = resolve_agy_bin()
-    if not agy_bin:
-        return {
-            'ok': False,
-            'fixed': False,
-            'modelUsed': '',
-            'fallbackUsed': False,
-            'conversationId': '',
-            'changedFiles': [],
-            'headChanged': False,
-            'appleLoginRequired': False,
-            'summary': '',
-            'primaryError': '',
-            'error': 'Antigravity CLI(agy) 실행 파일을 찾지 못했습니다.',
-            'reportPath': '',
-        }
-
     prompt = build_antigravity_prompt(
         job_title=job_title,
         project_root=project_root,
@@ -611,30 +602,44 @@ def run_agy_with_fallback(
     clean_env = build_clean_env()
     before_snap = snapshot_workspace(project_root)
 
-    primary_res = _invoke_single_agy(
-        agy_bin=agy_bin,
-        model=primary_model,
-        project_root=project_root,
-        prompt=prompt,
-        timeout_seconds=timeout_seconds,
-        env=clean_env,
-    )
+    def safe_to_try_next(result: dict[str, Any]) -> bool:
+        if result.get('ok') or APPLE_LOGIN_MARKER in str(result.get('response', '')):
+            return False
+        return not any(diff_workspace_snapshots(before_snap, snapshot_workspace(project_root)))
 
-    fallback_used = False
-    primary_error = ''
-    chosen = primary_res
-
-    if not primary_res['ok'] and fallback_model and fallback_model != primary_model:
-        fallback_used = True
-        primary_error = primary_res.get('error', 'primary failed')
+    chosen = {'ok': False, 'model': primary_model, 'error': 'Antigravity CLI(agy) 실행 파일을 찾지 못했습니다.'}
+    if agy_bin:
         chosen = _invoke_single_agy(
-            agy_bin=agy_bin,
-            model=fallback_model,
-            project_root=project_root,
-            prompt=prompt,
-            timeout_seconds=timeout_seconds,
-            env=clean_env,
+            agy_bin=agy_bin, model=primary_model, project_root=project_root,
+            prompt=prompt, timeout_seconds=timeout_seconds, env=clean_env,
         )
+
+    primary_error = ''
+    attempts = []
+    if agy_bin and fallback_model and fallback_model != primary_model and safe_to_try_next(chosen):
+        primary_error = str(chosen.get('error') or '')
+        attempts.append((primary_model, primary_error))
+        chosen = _invoke_single_agy(
+            agy_bin=agy_bin, model=fallback_model, project_root=project_root,
+            prompt=prompt, timeout_seconds=timeout_seconds, env=clean_env,
+        )
+    if safe_to_try_next(chosen) and unavailable(str(chosen.get('error', ''))):
+        attempts.append((str(chosen.get('model')), str(chosen.get('error'))))
+        if not primary_error:
+            primary_error = str(chosen.get('error') or '')
+        chosen = router_proposal(project_root=project_root, prompt=prompt, timeout_seconds=timeout_seconds)
+        if safe_to_try_next(chosen) and unavailable(str(chosen.get('error', ''))):
+            attempts.append((str(chosen.get('model')), str(chosen.get('error'))))
+            chosen = codex_proposal(
+                project_root=project_root, prompt=prompt, timeout_seconds=timeout_seconds, env=clean_env,
+            )
+        if chosen.get('ok'):
+            try:
+                if any(diff_workspace_snapshots(before_snap, snapshot_workspace(project_root))):
+                    raise ValueError('Workspace changed during the read-only repair; patch was not applied')
+                chosen['response'] = apply_proposal(project_root, str(chosen.get('response') or ''))
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                chosen.update(ok=False, error=f'Repair proposal was not applied: {exc}')
 
     after_snap = snapshot_workspace(project_root)
     changed_files, head_changed = diff_workspace_snapshots(before_snap, after_snap)
@@ -652,14 +657,14 @@ def run_agy_with_fallback(
     fixed = bool(ok and not apple_login_required and (changed_files or head_changed))
 
     err_msg = '' if ok else str(chosen.get('error') or 'Antigravity 실행 실패')
-    if fallback_used and not ok and primary_error:
-        err_msg = f'1차({primary_model}): {primary_error} | 2차({fallback_model}): {err_msg}'
+    if attempts and not ok:
+        err_msg = ' | '.join(f'{model}: {error}' for model, error in [*attempts, (str(chosen.get('model')), err_msg)])
 
     result: dict[str, Any] = {
         'ok': ok,
         'fixed': fixed,
         'modelUsed': str(chosen.get('model') or primary_model),
-        'fallbackUsed': fallback_used,
+        'fallbackUsed': bool(attempts),
         'conversationId': str(chosen.get('conversationId') or ''),
         'changedFiles': changed_files,
         'headChanged': head_changed,
