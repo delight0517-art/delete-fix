@@ -66,7 +66,7 @@ jobs:
           name="Delete-Fix-${RELEASE_TAG}-macOS-source"
           cd "$RUNNER_TEMP"
           git -C "$GITHUB_WORKSPACE" archive --format=zip --prefix="$name/" \
-            --output="$name.zip" HEAD
+            --output="$RUNNER_TEMP/$name.zip" HEAD
           sha256sum "$name.zip" > SHA256SUMS.txt
           gh release create "$RELEASE_TAG" "$name.zip" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
