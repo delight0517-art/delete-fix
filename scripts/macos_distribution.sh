@@ -36,11 +36,10 @@ trash_bundle() {
   /usr/bin/osascript -l JavaScript - "$1" <<'JXA'
 ObjC.import("Foundation");
 function run(argv) {
-  const error = Ref();
   const moved = $.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError(
-    $.NSURL.fileURLWithPath(argv[0]), null, error
+    $.NSURL.fileURLWithPath(argv[0]), null, null
   );
-  if (!moved) throw Error(ObjC.unwrap(error[0].localizedDescription));
+  if (!moved) throw Error("Could not move the app to Trash.");
 }
 JXA
 }
