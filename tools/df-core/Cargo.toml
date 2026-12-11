@@ -1,0 +1,9 @@
+[package]
+name = "df-core"
+version = "0.1.0"
+edition = "2021"
+description = "Fast, zero-dependency Rust core for Delete Fix deploy queue, failure classification, version guard, and atomic state health."
+
+[[bin]]
+name = "df-core"
+path = "src/main.rs"

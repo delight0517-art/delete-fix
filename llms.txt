@@ -1,0 +1,31 @@
+# Delete Fix
+
+> A free and open-source macOS app for managing developer-installed iPhone
+> apps from Flutter and Xcode projects. Delete Fix uses Apple's `xcrun
+> devicectl` locally and includes an AI chat that sends the context the user
+> submits to the configured AI provider.
+
+## Build
+
+Requirements: macOS 13+, Xcode 15+, Flutter, and a trusted iPhone for device
+operations.
+
+```sh
+flutter pub get
+./scripts/build_release.sh --no-install
+```
+
+The app can install or reinstall developer-signed apps from supported source
+projects. It cannot install arbitrary App Store apps. AI providers and Google
+Drive receive data only when the user chooses a feature that contacts them.
+
+## License
+
+GNU General Public License v3.0 only. Modified versions distributed to others
+must provide the corresponding source under the same license. See `LICENSE`.
+
+## Links
+
+- Source: https://github.com/delight0517/delete-fix
+- Releases: https://github.com/delight0517/delete-fix/releases
+- License: https://github.com/delight0517/delete-fix/blob/main/LICENSE

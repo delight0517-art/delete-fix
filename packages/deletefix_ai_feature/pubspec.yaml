@@ -1,0 +1,22 @@
+name: deletefix_ai_feature
+description: Compile-time AI feature module for Delete Fix.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+
+environment:
+  sdk: ^3.11.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.6
+  flutter_secure_storage: ^9.2.4
+  http: ^1.2.2
+  jose: ^0.3.5+2
+  shared_preferences: ^2.5.5
+  url_launcher: ^6.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
