@@ -185,10 +185,32 @@ def source_release_version(root):
 TRANSIENT_RC = (66, 75, 124)
 MAX_TRANSIENT_RETRIES = 3
 REAL_ERROR_MARKERS = ('error:', '✗', 'BUILD FAILED', 'FAILED', 'Exception')
+DEVICE_DISCONNECT_MARKERS = (
+    'CoreDeviceError error 3002',
+    'IXRemoteErrorDomain error 6',
+    'Connection with the remote side was unexpectedly closed',
+    'Connection interrupted',
+    'kAMDRemoteConnectError',
+    '0xE8000112',
+)
+
+
+def is_device_disconnect_after_build(log_text):
+    text = str(log_text or '')
+    built = ('Signed artifact:' in text or '✓ Built ' in text or 'BUILD SUCCEEDED' in text)
+    if not built:
+        return False
+    install_phase = ('devicectl' in text or 'Failed to install the app on the device' in text
+                     or 'iPhone 설치 시작' in text or 'install-app' in text)
+    if not install_phase:
+        return False
+    return any(marker in text for marker in DEVICE_DISCONNECT_MARKERS)
 
 
 def is_transient(rc, log_text):
     """Phone/storage/timeouts or an empty log are not evidence of a code failure."""
+    if is_storage_preflight_failure(log_text) or is_device_disconnect_after_build(log_text):
+        return True
     if rc in TRANSIENT_RC and not any(m in log_text for m in ('error:', 'BUILD FAILED')):
         return True
     return not any(m in log_text for m in REAL_ERROR_MARKERS)
@@ -206,17 +228,23 @@ def is_storage_preflight_failure(log_text):
 
 
 def recover_inactive_build_outputs(project_name):
-    """Remove only age-qualified, idle build outputs for this project."""
-    try:
-        result = subprocess.run(
-            [str(DF_DEPLOY), 'clean-byproducts', '--days', '0.5', '--project', project_name, '--json'],
-            capture_output=True, text=True, timeout=180,
-        )
-        payload = json.loads(result.stdout) if result.returncode == 0 else {}
-        freed_bytes = payload.get('freed_bytes', 0) if isinstance(payload, dict) else 0
-        return int(freed_bytes) if isinstance(freed_bytes, (int, float)) and freed_bytes > 0 else 0
-    except (OSError, ValueError, subprocess.SubprocessError, TypeError):
-        return 0
+    """Remove age-qualified, idle build outputs for this project, then all stale outputs if still 0."""
+    total_freed = 0
+    for cmd in (
+        [str(DF_DEPLOY), 'clean-byproducts', '--days', '0.5', '--project', project_name, '--json'],
+        [str(DF_DEPLOY), 'clean-byproducts', '--days', '1', '--json'],
+    ):
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            payload = json.loads(result.stdout) if result.returncode == 0 else {}
+            freed_bytes = payload.get('freed_bytes', 0) if isinstance(payload, dict) else 0
+            if isinstance(freed_bytes, (int, float)) and freed_bytes > 0:
+                total_freed += int(freed_bytes)
+                if total_freed >= 1024 ** 3:
+                    break
+        except (OSError, ValueError, subprocess.SubprocessError, TypeError):
+            continue
+    return total_freed
 
 
 def load_state():
@@ -287,6 +315,21 @@ def decide(name, project, entry, now=None, installed_cache=None):
     return 'build', head
 
 
+def retire_pending_repair_requests(name, keep_head=None):
+    if not REPAIR_DIR.is_dir():
+        return
+    short_keep = (keep_head or '')[:8]
+    for candidate in REPAIR_DIR.glob(f'{name}-*.json'):
+        if candidate.name.endswith('.handled.json'):
+            continue
+        if short_keep and candidate.name == f'{name}-{short_keep}.json':
+            continue
+        try:
+            candidate.rename(candidate.with_name(candidate.stem + '.handled.json'))
+        except OSError:
+            pass
+
+
 def write_repair_request(name, project, head, log):
     REPAIR_DIR.mkdir(parents=True, exist_ok=True)
     tail = ''
@@ -325,6 +368,11 @@ def run_once(log=print):
         entry['status'], entry['reason'], entry['checkedAt'] = action, reason, int(time.time())
         results[name] = (action, reason)
         if action != 'build':
+            if action == 'skip':
+                entry.pop('failed_head', None)
+                entry.pop('failed_at', None)
+                entry.pop('transient', None)
+                retire_pending_repair_requests(name)
             log(f'auto-update {name}: {action} ({reason})')
             continue
         head = reason
@@ -362,6 +410,7 @@ def run_once(log=print):
             entry.pop('failed_head', None)
             entry.pop('failed_at', None)
             entry.pop('transient', None)
+            retire_pending_repair_requests(name)
             entry['status'] = 'built' if rc == 0 else 'built-pending-install'
             log(f'auto-update {name}: {entry["status"]}')
         elif recently_edited(project['rootPath']) or head_info(project['rootPath'])[0] != head:
@@ -373,6 +422,18 @@ def run_once(log=print):
             entry['transient'] = entry.get('transient', 0) + 1
             entry['status'] = 'waiting'
             entry['reason'] = f'transient failure rc={rc} (attempt {entry["transient"]}); retrying later, no repair'
+            log(f'auto-update {name}: {entry["reason"]}')
+        elif is_storage_preflight_failure(log_text):
+            entry['status'] = 'blocked-capacity'
+            entry['reason'] = 'disk capacity preflight blocked build; clean disk and retry later without code repair'
+            entry.pop('failed_head', None)
+            entry.pop('failed_at', None)
+            log(f'auto-update {name}: {entry["reason"]}')
+        elif is_device_disconnect_after_build(log_text):
+            entry['status'] = 'waiting-device'
+            entry['reason'] = 'signed build succeeded but iPhone CoreDevice connection dropped mid-install; retry install without code repair'
+            entry.pop('failed_head', None)
+            entry.pop('failed_at', None)
             log(f'auto-update {name}: {entry["reason"]}')
         else:
             entry['failed_head'] = head

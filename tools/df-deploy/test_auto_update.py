@@ -271,6 +271,36 @@ class AutoUpdateTests(unittest.TestCase):
         self.assertEqual(au.latest_dirty_mtime(d), 0.0)
         self.assertEqual(au.decide('t-byproduct', self.proj(d), entry), ('skip', 'up to date'))
 
+    def test_post_build_coredevice_3002_is_transient_and_no_code_repair(self):
+        sample = (
+            '✓ Built build/ios/iphoneos/Runner.app\n'
+            'Signed artifact: /tmp/Runner.app\n'
+            'iPhone 설치 시작 · detox\n'
+            'ERROR: Failed to install the app on the device. (com.apple.dt.CoreDeviceError error 3002)\n'
+            'IXRemoteErrorDomain error 6 Connection with the remote side was unexpectedly closed\n'
+        )
+        self.assertTrue(au.is_device_disconnect_after_build(sample))
+        self.assertTrue(au.is_transient(3, sample))
+
+    def test_skip_clears_stale_failed_head_and_retires_old_repair_request(self):
+        d = self.repo()
+        with tempfile.TemporaryDirectory() as td:
+            tmp_dir = Path(td)
+            old_req = tmp_dir / 't-skip-olddead01.json'
+            old_req.write_text('{"project": "t-skip"}', encoding='utf-8')
+            proj = self.proj(d)
+            proj['deviceId'] = ''  # forces skip
+            entry = {'failed_head': 'olddead01', 'failed_at': 123, 'transient': 2}
+            with mock.patch.object(au, 'REPAIR_DIR', tmp_dir), \
+                 mock.patch.object(au, 'load_state', return_value={'t-skip': entry}), \
+                 mock.patch.object(au, 'save_state'), \
+                 mock.patch.object(au, 'MANIFEST', tmp_dir / 'manifest.json'):
+                au.MANIFEST.write_text(json.dumps({'projects': {'t-skip': proj}}), encoding='utf-8')
+                au.run_once(log=lambda *a: None)
+            self.assertNotIn('failed_head', entry)
+            self.assertFalse(old_req.exists())
+            self.assertTrue((tmp_dir / 't-skip-olddead01.handled.json').exists())
+
 
 if __name__ == '__main__':
     unittest.main()
